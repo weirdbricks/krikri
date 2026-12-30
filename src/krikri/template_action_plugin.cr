@@ -579,6 +579,7 @@ module Krikri
         nil
       end
 
+      search_stack = extend_ansible_search_path(template_path)
       template_scope = prepare_template_vars_json(template_path, parsed_template)
       template_vars = template_scope.vars
 
@@ -587,7 +588,7 @@ module Krikri
       # #emit_template_deprecation_probes); the gate that emission walks
       # needs this render's own engine and scope up front (see
       # #prepare_frame_gate).
-      template_loader = build_template_loader(template_path)
+      template_loader = build_template_loader(search_stack)
       @template_loader = template_loader
       engine = KrikriJinja.derive_engine(
         template_loader, options,
@@ -2146,45 +2147,52 @@ module Krikri
       end
     end
 
-    # Loader holding Ansible's own template search path for an
-    # `{% include %}`/`{% import %}`/`{% extends %}` name. The engine's
-    # default loader searches only the CWD, so the action plugin hands it
-    # this one; the ORDER is what decides which of two same-named files
-    # wins, so it is built exactly the way ansible-core's template action
-    # does (`plugins/action/template.py`):
+    # Ansible's template action builds the Jinja include search path and
+    # mutates `ansible_search_path` in one step
+    # (`plugins/action/template.py`):
     #
     #   searchpath = task_vars.get('ansible_search_path', [])
     #   searchpath.extend([self._loader._basedir, os.path.dirname(source)])
     #   for p in searchpath: [p/templates, p]
     #
-    # A play task's `ansible_search_path` is just the playbook dir, so its
-    # `templates/` subdir comes BEFORE the template's own directory - a
-    # `{% include "inc.j2" %}` inside `<pb>/roles/r/templates/x.j2` resolves
-    # to `<pb>/templates/inc.j2` when both exist (live-verified vs 2.21.6).
-    # A role task's list adds the role root and its tasks/ dir, which is
-    # how a role template can include a file shipped in the playbook's own
-    # templates/ dir at all. Duplicates are kept: real's TemplateNotFound
-    # message prints the list verbatim, duplicates and all.
-    private def build_template_loader(template_path : String) : TemplateSearchPathLoader?
+    # The extend happens IN PLACE on task_vars' list object before task_vars
+    # is copied for the render, so a template that reads `ansible_search_path`
+    # sees the appended basedir and template directory. An absent list stays
+    # unbound there (the extend target is a fresh local list, never stored
+    # back), so only an existing list is mutated; the loader still searches
+    # the basedir and template directory. A play task's list is just the
+    # playbook dir, so its `templates/` subdir comes BEFORE the template's own
+    # directory - a `{% include "inc.j2" %}` inside
+    # `<pb>/roles/r/templates/x.j2` resolves to `<pb>/templates/inc.j2` when
+    # both exist (live-verified vs 2.21.6). A role task's list adds the role
+    # root and its tasks/ dir, which is how a role template can include a
+    # file shipped in the playbook's own templates/ dir at all. Duplicates
+    # are kept: real's TemplateNotFound message prints the list verbatim,
+    # duplicates and all.
+    private def extend_ansible_search_path(template_path : String) : Array(String)
       source_dir = File.dirname(File.expand_path(template_path))
-      return nil unless source_dir.starts_with?("/")
-
-      stack = [] of String
-      if paths = @vars["ansible_search_path"]?.try(&.as_a?)
-        paths.each do |entry|
-          if value = entry.as_s?
-            stack << value
-          end
-        end
-      end
-      # Ansible appends its DataLoader basedir unconditionally - which
-      # duplicates the playbook dir a play task's own stack already holds,
-      # exactly as real's list does.
+      appended = [] of String
       if basedir = playbook_basedir
-        stack << basedir
+        appended << basedir
       end
-      stack << source_dir
+      appended << source_dir
 
+      if paths = @vars["ansible_search_path"]?.try(&.as_a?)
+        appended.each { |entry| paths << JSON::Any.new(entry) }
+        paths.compact_map(&.as_s?)
+      else
+        appended
+      end
+    end
+
+    # Loader holding Ansible's own template search path for an
+    # `{% include %}`/`{% import %}`/`{% extends %}` name. The engine's
+    # default loader searches only the CWD, so the action plugin hands it
+    # this one; the ORDER is what decides which of two same-named files
+    # wins, so it is built exactly the way ansible-core's template action
+    # does (`plugins/action/template.py`): every entry expanded to
+    # `<p>/templates` then `<p>`.
+    private def build_template_loader(stack : Array(String)) : TemplateSearchPathLoader
       searchpaths = [] of String
       stack.each do |entry|
         expanded = File.expand_path(entry)
