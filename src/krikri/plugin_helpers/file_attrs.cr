@@ -171,7 +171,7 @@ module Krikri
           return apply_mode_change(path, numeric, current)
         end
 
-        if clause = invalid_symbolic_clause(mode)
+        if clause = FileAttrs.invalid_symbolic_clause(mode)
           return {false, mode_failure(path, clause)}
         end
         return {false, nil} unless stat
@@ -210,7 +210,7 @@ module Krikri
       # empty user list or "a" means all) and PERMS_RE ^[rwxXstugo]*$ for each
       # operator-separated permission section. Returns the offending clause,
       # which the ValueError text names verbatim.
-      private def invalid_symbolic_clause(mode : String) : String?
+      def self.invalid_symbolic_clause(mode : String) : String?
         mode.split(',').each do |clause|
           sections = clause.split(/[+=-]/, remove_empty: true)
           users = sections.shift? || ""

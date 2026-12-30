@@ -2375,6 +2375,7 @@ test/fixtures/divergence/3746-file-symbolic-x-directory/	divergence-case	corpus:
 test/fixtures/divergence/3747-file-attributes-diff-equals/	divergence-case	corpus:3747-file-attributes-diff-equals	pending	-	-	-	-	-
 test/fixtures/divergence/3748-base-plugin-true-strip/	divergence-case	corpus:3748-base-plugin-true-strip	pending	-	-	-	-	-
 test/fixtures/divergence/3749-copy-staged-src-remote-tmp/	divergence-case	corpus:3749-copy-staged-src-remote-tmp	pending	-	-	-	-	-
+test/fixtures/divergence/3750-apply-owner-group-mode-failures/	divergence-case	corpus:3750-apply-owner-group-mode-failures	pending	-	-	-	-	-
 test/fixtures/divergence/3751-chdir-error-errno/	divergence-case	corpus:3751-chdir-error-errno	pending	-	-	-	-	-
 test/fixtures/divergence/3752-chdir-bytes-repr-escaping/	divergence-case	corpus:3752-chdir-bytes-repr-escaping	pending	-	-	-	-	-
 test/fixtures/divergence/3753-get-url-unknown-shake-algorithm/	divergence-case	corpus:3753-get-url-unknown-shake-algorithm	pending	-	-	-	-	-
@@ -4359,6 +4360,7 @@ test/integration/divergence_cases/3746-file-symbolic-x-directory.cr	divergence-c
 test/integration/divergence_cases/3747-file-attributes-diff-equals.cr	divergence-case	corpus:3747-file-attributes-diff-equals	pending	-	-	-	-	-
 test/integration/divergence_cases/3748-base-plugin-true-strip.cr	divergence-case	corpus:3748-base-plugin-true-strip	pending	-	-	-	-	-
 test/integration/divergence_cases/3749-copy-staged-src-remote-tmp.cr	divergence-case	corpus:3749-copy-staged-src-remote-tmp	pending	-	-	-	-	-
+test/integration/divergence_cases/3750-apply-owner-group-mode-failures.cr	divergence-case	corpus:3750-apply-owner-group-mode-failures	pending	-	-	-	-	-
 test/integration/divergence_cases/3751-chdir-error-errno.cr	divergence-case	corpus:3751-chdir-error-errno	pending	-	-	-	-	-
 test/integration/divergence_cases/3752-chdir-bytes-repr-escaping.cr	divergence-case	corpus:3752-chdir-bytes-repr-escaping	pending	-	-	-	-	-
 test/integration/divergence_cases/3753-get-url-unknown-shake-algorithm.cr	divergence-case	corpus:3753-get-url-unknown-shake-algorithm	pending	-	-	-	-	-

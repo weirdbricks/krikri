@@ -80,3 +80,106 @@ describe "template plugin - refused chown syscall" do
     FileUtils.rm_rf(dir) if dir
   end
 end
+
+private def attr_syscall_lstat_gid(path : String) : UInt32
+  s = uninitialized LibC::Stat
+  LibC.lstat(path, pointerof(s))
+  s.st_gid
+end
+
+private def attr_syscall_stat_gid(path : String) : UInt32
+  s = uninitialized LibC::Stat
+  LibC.stat(path, pointerof(s))
+  s.st_gid
+end
+
+private ATTR_SYSCALL_EXTRA_GROUP = begin
+  primary = `id -gn`.strip
+  `id -Gn`.split.find { |group| group != primary }
+end
+
+# BasePlugin#apply_owner_group_mode (shared by the community.crypto file
+# plugins and apt_repository) is basic.py's set_fs_attributes_if_different
+# owner/group/mode tail: a refused chown/chgrp fails the task, a symlink is
+# lchown'd rather than its target changed, and a symbolic mode is resolved
+# the way _symbolic_mode_to_octal does instead of a blind chmod(1).
+describe "openssl_publickey plugin - shared file attribute failures" do
+  it "fails a fresh write whose chown is refused with basic.py's failure shape" do
+    skip "chown to root always succeeds when running as root" if PluginSpecHelper.running_as_root?
+    key = PluginSpecHelper.tmp_path("chown-fresh.key")
+    pub = PluginSpecHelper.tmp_path("chown-fresh.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+
+    result = PluginSpecHelper.run("openssl_publickey", {
+      "path"            => pub,
+      "privatekey_path" => key,
+      "owner"           => "root",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("chown failed")
+    result["exception"].as_s.must_match(/Operation not permitted/)
+    result["path"].as_s.must_equal(pub)
+    result["owner"].as_s.must_equal((System::User.find_by?(id: LibC.getuid.to_s) || raise "unexpected nil").username)
+    result["mode"].as_s.must_equal("0%03o" % (File.info(pub).permissions.value.to_i & 0o7777))
+  end
+
+  it "fails the idempotent attribute reconciliation on a refused chown" do
+    skip "chown to root always succeeds when running as root" if PluginSpecHelper.running_as_root?
+    key = PluginSpecHelper.tmp_path("chown-idem.key")
+    pub = PluginSpecHelper.tmp_path("chown-idem.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+    PluginSpecHelper.run("openssl_publickey", {"path" => pub, "privatekey_path" => key})
+
+    result = PluginSpecHelper.run("openssl_publickey", {
+      "path"            => pub,
+      "privatekey_path" => key,
+      "owner"           => "root",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("chown failed")
+    result["exception"].as_s.must_match(/Operation not permitted/)
+  end
+
+  it "resolves a symbolic mode natively without shelling to chmod(1)" do
+    key = PluginSpecHelper.tmp_path("symbolic-mode.key")
+    pub = PluginSpecHelper.tmp_path("symbolic-mode.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+    PluginSpecHelper.run("openssl_publickey", {"path" => pub, "privatekey_path" => key})
+    File.chmod(pub, 0o640)
+
+    result = PluginSpecHelper.run("openssl_publickey", {
+      "path"            => pub,
+      "privatekey_path" => key,
+      "mode"            => "go-rwx",
+    })
+
+    result["failed"]?.must_be_nil
+    result["changed"].as_bool.must_equal(true)
+    (File.info(pub).permissions.value.to_i & 0o7777).must_equal(0o600)
+  end
+
+  it "lchowns a symlink path itself without touching its target" do
+    skip "needs a supplementary group distinct from the primary one" unless grp = ATTR_SYSCALL_EXTRA_GROUP
+    key = PluginSpecHelper.tmp_path("symlink-owner.key")
+    target = PluginSpecHelper.tmp_path("symlink-owner-target.pub")
+    link = PluginSpecHelper.tmp_path("symlink-owner-link.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+    PluginSpecHelper.run("openssl_publickey", {"path" => target, "privatekey_path" => key})
+    File.symlink(target, link)
+    target_gid = attr_syscall_stat_gid(target)
+    group_gid = `getent group #{grp} | cut -d: -f3`.strip.to_u32
+
+    result = PluginSpecHelper.run("openssl_publickey", {
+      "path"            => link,
+      "privatekey_path" => key,
+      "group"           => grp,
+    })
+
+    result["failed"]?.must_be_nil
+    attr_syscall_lstat_gid(link).must_equal(group_gid)
+    attr_syscall_stat_gid(target).must_equal(target_gid)
+  end
+end

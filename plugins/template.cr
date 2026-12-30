@@ -431,7 +431,7 @@ module Krikri
             # applies owner:/group:/directory_mode: to what it created -
             # not a bare mkdir.
             create_missing_dest_dir(dest_dir, @params["owner"]?, @params["group"]?, @params["directory_mode"]?)
-          rescue ex : OwnerLookupFailure
+          rescue ex : OwnerLookupFailure | FileAttrSyscallFailure | FileAttrInvalidModeFailure | FileAttrModeCrash
             raise ex
           rescue ex
             return PluginResult.new(
