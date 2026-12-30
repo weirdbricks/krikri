@@ -1,0 +1,147 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [urlsplit signed port +80 is a cast failure] ******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port could not be cast to integer value as '+80'
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: urlsplit signed port +80 is a cast failure
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: urlsplit signed port +80 is a cast failure
+6       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port could not be cast to integer value as '+80'
+Origin: <WORK>/playbook.yml:7:14
+
+5     - name: urlsplit signed port +80 is a cast failure
+6       debug:
+7         msg: "{{ 'http://host:+80/' | urlsplit('port') | to_json }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port could not be cast to integer value as '+80'"}
+...ignoring
+
+TASK [urlsplit signed port -1 is a cast failure] *******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port could not be cast to integer value as '-1'
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8       ignore_errors: true
+ 9
+10     - name: urlsplit signed port -1 is a cast failure
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9
+10     - name: urlsplit signed port -1 is a cast failure
+11       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port could not be cast to integer value as '-1'
+Origin: <WORK>/playbook.yml:12:14
+
+10     - name: urlsplit signed port -1 is a cast failure
+11       debug:
+12         msg: "{{ 'http://host:-1/' | urlsplit('port') | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port could not be cast to integer value as '-1'"}
+...ignoring
+
+TASK [urlsplit spaced port is a cast failure] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port could not be cast to integer value as ' 80'
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14
+15     - name: urlsplit spaced port is a cast failure
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14
+15     - name: urlsplit spaced port is a cast failure
+16       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port could not be cast to integer value as ' 80'
+Origin: <WORK>/playbook.yml:17:14
+
+15     - name: urlsplit spaced port is a cast failure
+16       debug:
+17         msg: "{{ 'http://host: 80/' | urlsplit('port') | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port could not be cast to integer value as ' 80'"}
+...ignoring
+
+TASK [urlsplit leading zeros and empty port] ***********************************
+ok: [localhost] => {
+    "msg": "[80, \"none\"]"
+}
+
+TASK [urlsplit huge port is out of range] **************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port out of range 0-65535
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22         msg: "{{ ['http://host:00080/' | urlsplit('port'), 'http://host:/' | urlsplit('port') | default('none', tr...
+23
+24     - name: urlsplit huge port is out of range
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23
+24     - name: urlsplit huge port is out of range
+25       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port out of range 0-65535
+Origin: <WORK>/playbook.yml:26:14
+
+24     - name: urlsplit huge port is out of range
+25       debug:
+26         msg: "{{ 'http://host:99999999999999999999999/' | urlsplit('port') | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Port out of range 0-65535"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

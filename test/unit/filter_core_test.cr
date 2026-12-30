@@ -149,6 +149,18 @@ describe Krikri::VariableSubstitutor::FilterCore do
     core.commonpath(["/common", "/commondir"]).must_equal("/")
   end
 
+  it "urlsplit rejects signed and spaced ports as cast failures" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    ["http://host:+80/", "http://host:-1/", "http://host: 80/", "http://host:１２/"].each do |url|
+      ex = assert_raises(Exception) { core.urlsplit(url, "port") }
+      ex.message.to_s.must_include("Port could not be cast to integer value as")
+    end
+    core.urlsplit("http://host:00080/", "port").raw.must_equal(80_i64)
+    core.urlsplit("http://host:/", "port").raw.must_be_nil
+    ex = assert_raises(Exception) { core.urlsplit("http://host:99999999999999999999999/", "port") }
+    ex.message.to_s.must_equal("Port out of range 0-65535")
+  end
+
   it "path_join resets on absolute components" do
     core = Krikri::VariableSubstitutor::FilterCore
     core.path_join(["a", "b", "c"]).must_equal("a/b/c")

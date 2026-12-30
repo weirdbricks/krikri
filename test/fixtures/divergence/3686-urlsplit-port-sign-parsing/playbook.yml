@@ -1,0 +1,27 @@
+# Issue #3686: urlsplit accepts signed ports and words out-of-range errors differently
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: urlsplit signed port +80 is a cast failure
+      debug:
+        msg: "{{ 'http://host:+80/' | urlsplit('port') | to_json }}"
+      ignore_errors: true
+
+    - name: urlsplit signed port -1 is a cast failure
+      debug:
+        msg: "{{ 'http://host:-1/' | urlsplit('port') | to_json }}"
+      ignore_errors: true
+
+    - name: urlsplit spaced port is a cast failure
+      debug:
+        msg: "{{ 'http://host: 80/' | urlsplit('port') | to_json }}"
+      ignore_errors: true
+
+    - name: urlsplit leading zeros and empty port
+      debug:
+        msg: "{{ ['http://host:00080/' | urlsplit('port'), 'http://host:/' | urlsplit('port') | default('none', true)] | to_json }}"
+
+    - name: urlsplit huge port is out of range
+      debug:
+        msg: "{{ 'http://host:99999999999999999999999/' | urlsplit('port') | to_json }}"
+      ignore_errors: true
