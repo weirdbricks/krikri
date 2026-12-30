@@ -1385,23 +1385,163 @@ module Krikri
                           self.params[alias] = raw_args[alias]
                   if key not in self.params and key not in raw_args:
                       self.params[key] = None
+              # Real's ArgumentSpecValidator runs _validate_sub_spec after the
+              # outer spec, recursively enforcing options on dict and
+              # list/elements=dict parameters (unsupported keys, required,
+              # types/elements, choices and deeper nesting).
+              unsupported_entries = [(k, sorted(self.argument_spec.keys()), sorted(alias_names))
+                                     for k in sorted(k for k in raw_args
+                                                     if not k.startswith('_ansible_') and
+                                                     not k.startswith('__krikri_') and
+                                                     not k.startswith('_krikri_') and
+                                                     k not in legal_inputs)]
+              self._validate_sub_spec(self.argument_spec, self.params,
+                                      options_context=[], unsupported=unsupported_entries)
               # Real appends its UnsupportedError after every other validation
               # error, and only basic.py looks at errors[0] - so a missing
               # required or badly typed value wins over an unknown key, and the
               # unknown-key message prints last (basic.py's
               # "Unsupported parameters for (<name>) module: <sorted keys>.
               #  Supported parameters include: <sorted spec>[ (<aliases>)]").
-              unsupported = sorted(k for k in raw_args
-                                   if not k.startswith('_ansible_') and
-                                   not k.startswith('__krikri_') and
-                                   not k.startswith('_krikri_') and
-                                   k not in legal_inputs)
-              if unsupported:
-                  supported = ', '.join(sorted(self.argument_spec.keys()))
-                  if alias_names:
-                      supported += ' (%s)' % ', '.join(sorted(alias_names))
+              if unsupported_entries:
+                  names = sorted('.'.join(entry[0]) if isinstance(entry[0], tuple) else entry[0]
+                                 for entry in unsupported_entries)
+                  _, supported_keys, supported_aliases = unsupported_entries[-1]
+                  supported = ', '.join(supported_keys)
+                  if supported_aliases:
+                      supported += ' (%s)' % ', '.join(supported_aliases)
                   self.fail_json(msg='Unsupported parameters for (%s) module: %s. Supported parameters include: %s.'
-                                 % (self._name, ', '.join(unsupported), supported))
+                                 % (self._name, ', '.join(names), supported))
+
+          def _apply_fallbacks(self, spec, params):
+              for key, param_spec in spec.items():
+                  if key in params or 'fallback' not in param_spec:
+                      continue
+                  fallback = param_spec['fallback']
+                  if not fallback:
+                      continue
+                  fallback_args = []
+                  fallback_kwargs = {}
+                  for item in fallback[1:]:
+                      if isinstance(item, dict):
+                          fallback_kwargs = item
+                      else:
+                          fallback_args = item
+                  try:
+                      value = fallback[0](*fallback_args, **fallback_kwargs)
+                  except AnsibleFallbackNotFound:
+                      continue
+                  params[key] = value
+
+          def _apply_non_null_defaults(self, spec, params):
+              for key, param_spec in spec.items():
+                  if key not in params and param_spec.get('default') is not None:
+                      params[key] = param_spec['default']
+
+          def _validate_sub_spec(self, spec, parameters, options_context, unsupported):
+              for param, param_spec in spec.items():
+                  wanted = param_spec.get('type')
+                  if wanted == 'dict' or (wanted == 'list' and param_spec.get('elements', '') == 'dict'):
+                      sub_spec = param_spec.get('options')
+                      if param_spec.get('apply_defaults', False):
+                          if sub_spec is not None:
+                              if parameters.get(param) is None:
+                                  parameters[param] = {}
+                          else:
+                              continue
+                      elif sub_spec is None or param not in parameters or parameters[param] is None:
+                          continue
+                      options_context.append(param)
+                      value = parameters[param]
+                      if not isinstance(value, collections.abc.Sequence) or isinstance(value, str):
+                          elements = [value]
+                      else:
+                          elements = value
+                      for sub_parameters in elements:
+                          if not isinstance(sub_parameters, dict):
+                              self.fail_json(msg="value of '%s' must be of type dict or list of dicts" % param)
+                          self._validate_sub_parameters(sub_spec, sub_parameters,
+                                                        options_context, unsupported)
+                      options_context.pop()
+
+          def _validate_sub_parameters(self, sub_spec, sub_parameters, options_context, unsupported):
+              self._apply_fallbacks(sub_spec, sub_parameters)
+              legal_inputs = set()
+              alias_names = []
+              for key, param_spec in sub_spec.items():
+                  legal_inputs.add(key)
+                  for alias in param_spec.get('aliases', []) or []:
+                      legal_inputs.add(alias)
+                      alias_names.append(alias)
+                      if alias in sub_parameters and key not in sub_parameters:
+                          sub_parameters[key] = sub_parameters[alias]
+              for key in sub_parameters:
+                  if key not in legal_inputs:
+                      unsupported.append((tuple(options_context + [key]),
+                                          sorted(sub_spec.keys()),
+                                          sorted(alias_names)))
+              self._apply_non_null_defaults(sub_spec, sub_parameters)
+              missing = [key for key, param_spec in sub_spec.items()
+                         if param_spec.get('required') and key not in sub_parameters]
+              if missing:
+                  self.fail_json(msg='missing required arguments: %s found in %s'
+                                 % (', '.join(sorted(missing)), ' -> '.join(options_context)))
+              for key, param_spec in sub_spec.items():
+                  if key not in sub_parameters:
+                      continue
+                  value = sub_parameters[key]
+                  if value is None and not param_spec.get('required') and param_spec.get('default') is None:
+                      continue
+                  original = value
+                  try:
+                      value = self._cast(key, value, param_spec)
+                  except TypeError as e:
+                      self.fail_json(msg="argument '%s' is of type %s found in '%s'. and we were unable to convert to %s: %s"
+                                     % (key, type(original).__name__, ' -> '.join(options_context),
+                                        param_spec.get('type') or 'str', e))
+                  if param_spec.get('type') == 'list' and param_spec.get('elements'):
+                      element_type = param_spec['elements']
+                      element_spec = {'type': element_type}
+                      converted_elements = []
+                      for element in value:
+                          try:
+                              converted_elements.append(self._cast(key, element, element_spec))
+                          except TypeError as e:
+                              self.fail_json(msg="Elements value for option '%s' found in '%s' is of type %s and we were unable to convert to %s: %s"
+                                             % (key, ' -> '.join(options_context),
+                                                type(element).__name__, element_type, e))
+                      value = converted_elements
+                  sub_parameters[key] = value
+              for key, param_spec in sub_spec.items():
+                  choices = param_spec.get('choices')
+                  if choices is None or key not in sub_parameters:
+                      continue
+                  value = sub_parameters[key]
+                  if isinstance(value, list):
+                      diff = [item for item in value if item not in choices]
+                      if diff:
+                          self.fail_json(msg='value of %s must be one or more of: %s. Got no match for: %s found in %s'
+                                         % (key, ', '.join(str(c) for c in choices),
+                                            ', '.join(str(d) for d in diff),
+                                            ' -> '.join(options_context)))
+                  elif value not in choices:
+                      if value == 'False':
+                          overlap = BOOLEANS_FALSE.intersection(choices)
+                          if len(overlap) == 1:
+                              (value,) = overlap
+                      if value == 'True':
+                          overlap = BOOLEANS_TRUE.intersection(choices)
+                          if len(overlap) == 1:
+                              (value,) = overlap
+                      if value not in choices:
+                          self.fail_json(msg='value of %s must be one of: %s, got: %s found in %s'
+                                         % (key, ', '.join(str(c) for c in choices), value,
+                                            ' -> '.join(options_context)))
+                      sub_parameters[key] = value
+              for key in sub_spec:
+                  if key not in sub_parameters:
+                      sub_parameters[key] = None
+              self._validate_sub_spec(sub_spec, sub_parameters, options_context, unsupported)
 
           def _pull_global_warnings(self):
               try:

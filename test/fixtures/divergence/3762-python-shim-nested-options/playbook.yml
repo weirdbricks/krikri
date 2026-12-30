@@ -1,0 +1,5 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - probe_sub:
+        x: ['b=1']
