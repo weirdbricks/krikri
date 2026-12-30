@@ -162,3 +162,42 @@ describe "file plugin follow symlinks default (file_attributes_test.cr)" do
     FileUtils.rm_rf(dir) if dir
   end
 end
+
+# Issue #3755: current_attr_flags ran a bare `lsattr` through the shell,
+# whose PATH lookup searches a trailing empty entry as the cwd, while
+# Ansible's get_file_attributes resolves lsattr through get_bin_path (which
+# skips falsy PATH entries and adds the sbin dirs).
+describe "file plugin lsattr resolution (file_attributes_test.cr)" do
+  it "resolves lsattr via get_bin_path, skipping the shell's cwd PATH lookup" do
+    sbin_lsattr = {"/sbin", "/usr/sbin", "/usr/local/sbin"}.any? do |dir|
+      path = File.join(dir, "lsattr")
+      File.exists?(path) && File::Info.executable?(path)
+    end
+    skip "host has lsattr in an sbin dir, so get_bin_path would find it" if sbin_lsattr
+
+    dir = PluginSpecHelper.tmp_path("file-lsattr-resolution", Random::Secure.hex(4))
+    emptybin = File.join(dir, "emptybin")
+    FileUtils.mkdir_p(emptybin)
+    lsattr = File.join(dir, "lsattr")
+    File.write(lsattr, "#!/bin/sh\nprintf -- '--------------e------- %s\\n' \"$2\"\n")
+    File.chmod(lsattr, 0o755)
+    chattr = File.join(emptybin, "chattr")
+    File.write(chattr, "#!/bin/sh\nexit 0\n")
+    File.chmod(chattr, 0o755)
+    target = File.join(dir, "attr")
+    File.write(target, "")
+
+    result = PluginSpecHelper.run("file", {
+      "path"                => target,
+      "attributes"          => "i",
+      "_ansible_check_mode" => "true",
+      "_ansible_diff"       => "true",
+    }, chdir: dir, env: {"PATH" => "#{emptybin}:"})
+
+    result["failed"]?.must_be_nil
+    result["diff"]["before"]["attributes"].raw.must_be_nil
+    result["diff"]["after"]["attributes"].as_s.must_equal("=i")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+end

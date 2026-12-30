@@ -1,0 +1,12 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/emptybin:"
+  tasks:
+    - ansible.builtin.file: {path: "{{ playbook_dir }}/attr", state: touch}
+    - ansible.builtin.file: {path: "{{ playbook_dir }}/attr", attributes: i}
+      check_mode: true
+      diff: true
+      register: attrres
+    - ansible.builtin.debug: {var: attrres.diff}

@@ -229,8 +229,9 @@ module Krikri
     end
 
     private def add_attributes(stat_hash : Hash(String, JSON::Any), path : String) : Nil
-      result = remote_exec("lsattr -vd #{shell_single_quote(path)}")
-      version, attr_flags, attributes = result[:exit_code] == 0 ? PluginHelpers::FileAttributes.parse_lsattr(result[:stdout]) : {nil, "", [] of String}
+      lsattr = lsattr_binary
+      result = lsattr.nil? ? nil : remote_exec("#{shell_single_quote(lsattr)} -vd #{shell_single_quote(path)}")
+      version, attr_flags, attributes = result && result[:exit_code] == 0 ? PluginHelpers::FileAttributes.parse_lsattr(result[:stdout]) : {nil, "", [] of String}
       stat_hash["version"] = version ? JSON::Any.new(version) : JSON::Any.new(nil)
       stat_hash["attributes"] = JSON::Any.new(attributes.map { |attribute| JSON::Any.new(attribute) })
       stat_hash["attr_flags"] = JSON::Any.new(attr_flags)

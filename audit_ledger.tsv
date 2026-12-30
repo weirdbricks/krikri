@@ -2372,6 +2372,7 @@ test/fixtures/divergence/3751-chdir-error-errno/	divergence-case	corpus:3751-chd
 test/fixtures/divergence/3752-chdir-bytes-repr-escaping/	divergence-case	corpus:3752-chdir-bytes-repr-escaping	pending	-	-	-	-	-
 test/fixtures/divergence/3753-get-url-unknown-shake-algorithm/	divergence-case	corpus:3753-get-url-unknown-shake-algorithm	pending	-	-	-	-	-
 test/fixtures/divergence/3754-remote-tmp-makedirs-mode/	divergence-case	corpus:3754-remote-tmp-makedirs-mode	pending	-	-	-	-	-
+test/fixtures/divergence/3755-file-attributes-lsattr-sbin/	divergence-case	corpus:3755-file-attributes-lsattr-sbin	pending	-	-	-	-	-
 test/fixtures/divergence/3756-copy-preserve-special-mode-bits/	divergence-case	corpus:3756-copy-preserve-special-mode-bits	pending	-	-	-	-	-
 test/fixtures/divergence/3762-python-shim-nested-options/	divergence-case	corpus:3762-python-shim-nested-options	pending	-	-	-	-	-
 test/fixtures/divergence/3763-lazy-copy-method-owner/	divergence-case	corpus:3763-lazy-copy-method-owner	pending	-	-	-	-	-
@@ -4349,6 +4350,7 @@ test/integration/divergence_cases/3751-chdir-error-errno.cr	divergence-case	corp
 test/integration/divergence_cases/3752-chdir-bytes-repr-escaping.cr	divergence-case	corpus:3752-chdir-bytes-repr-escaping	pending	-	-	-	-	-
 test/integration/divergence_cases/3753-get-url-unknown-shake-algorithm.cr	divergence-case	corpus:3753-get-url-unknown-shake-algorithm	pending	-	-	-	-	-
 test/integration/divergence_cases/3754-remote-tmp-makedirs-mode.cr	divergence-case	corpus:3754-remote-tmp-makedirs-mode	pending	-	-	-	-	-
+test/integration/divergence_cases/3755-file-attributes-lsattr-sbin.cr	divergence-case	corpus:3755-file-attributes-lsattr-sbin	pending	-	-	-	-	-
 test/integration/divergence_cases/3756-copy-preserve-special-mode-bits.cr	divergence-case	corpus:3756-copy-preserve-special-mode-bits	pending	-	-	-	-	-
 test/integration/divergence_cases/3762-python-shim-nested-options.cr	divergence-case	corpus:3762-python-shim-nested-options	pending	-	-	-	-	-
 test/integration/divergence_cases/3763-lazy-copy-method-owner.cr	divergence-case	corpus:3763-lazy-copy-method-owner	pending	-	-	-	-	-

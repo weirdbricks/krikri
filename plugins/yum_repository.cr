@@ -648,7 +648,7 @@ module Krikri
         attributes = attributes[1..]
       end
       return {false, nil} if attributes.empty?
-      return {false, nil} unless current_attr_flags(path) != attributes || attr_mod == '-'
+      return {false, nil} unless attr_flags_differ?(current_attr_flags(path), attributes, attr_mod)
 
       chattr = chattr_binary || return {false, nil}
       return {true, nil} if check_mode

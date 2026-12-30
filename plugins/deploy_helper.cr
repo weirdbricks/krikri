@@ -648,19 +648,8 @@ module Krikri
       end
     end
 
-    private def attributes_differ?(existing : String, flags : String, mod : Char) : Bool
-      !flags.empty? && (existing != flags || mod == '-')
-    end
-
-    # get_file_attributes(include_version=False): `lsattr -d <path>`'s first
-    # whitespace field with the dash padding stripped; an lsattr failure is
-    # empty flags, never an error.
-    private def current_attr_flags(path : String) : String
-      result = remote_exec("lsattr -d #{shell_single_quote(path)}")
-      return "" unless result[:exit_code] == 0
-      fields = result[:stdout].strip.split
-      return "" if fields.empty?
-      fields[0].delete('-').strip
+    private def attributes_differ?(existing : String?, flags : String, mod : Char) : Bool
+      !flags.empty? && ((existing || "") != flags || mod == '-')
     end
 
     # os.makedirs' OSError is uncaught inside real's module, so ansible-core
