@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: unknown kwarg
+      debug: {msg: "{{ [1,2,3] | shuffle(foo=1) | to_json }}"}
+      ignore_errors: true
+    - name: extra positional
+      debug: {msg: "{{ [1,2,3] | shuffle(1, 2) | to_json }}"}
+      ignore_errors: true

@@ -454,6 +454,21 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ [1, 2, 3, 4, 5] | shuffle(true) | join(',') }}").must_equal("3,4,5,1,2")
   end
 
+  it "rejects shuffle's invalid arguments like randomize_list" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() got an unexpected keyword argument 'foo'") do
+      render("{{ [1, 2, 3] | shuffle(foo=1) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() takes from 1 to 2 positional arguments but 3 were given") do
+      render("{{ [1, 2, 3] | shuffle(1, 2) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() got multiple values for argument 'seed'") do
+      render("{{ [1, 2, 3] | shuffle(1, seed=2) }}")
+    end
+  end
+
   it "raises on first/last of an empty sequence" do
     assert_raises_message(KrikriJinja::TemplateError, "No first item, sequence was empty.") do
       render("{{ [] | first }}")

@@ -1,0 +1,74 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [unknown kwarg] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() got an unexpected keyword argument 'foo'
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: unknown kwarg
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: unknown kwarg
+6       debug: {msg: "{{ [1,2,3] | shuffle(foo=1) | to_json }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() got an unexpected keyword argument 'foo'
+Origin: <WORK>/playbook.yml:6:20
+
+4   tasks:
+5     - name: unknown kwarg
+6       debug: {msg: "{{ [1,2,3] | shuffle(foo=1) | to_json }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() got an unexpected keyword argument 'foo'"}
+...ignoring
+
+TASK [extra positional] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() takes from 1 to 2 positional arguments but 3 were given
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       debug: {msg: "{{ [1,2,3] | shuffle(foo=1) | to_json }}"}
+7       ignore_errors: true
+8     - name: extra positional
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ignore_errors: true
+8     - name: extra positional
+9       debug: {msg: "{{ [1,2,3] | shuffle(1, 2) | to_json }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() takes from 1 to 2 positional arguments but 3 were given
+Origin: <WORK>/playbook.yml:9:20
+
+7       ignore_errors: true
+8     - name: extra positional
+9       debug: {msg: "{{ [1,2,3] | shuffle(1, 2) | to_json }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() takes from 1 to 2 positional arguments but 3 were given"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
