@@ -2333,6 +2333,7 @@ test/fixtures/divergence/3683-urlsplit-preprocessing/	divergence-case	corpus:368
 test/fixtures/divergence/3689-hash-missing-hashlib-algorithms/	divergence-case	corpus:3689-hash-missing-hashlib-algorithms	pending	-	-	-	-	-
 test/fixtures/divergence/3690-to-uuid-brace-namespace/	divergence-case	corpus:3690-to-uuid-brace-namespace	pending	-	-	-	-	-
 test/fixtures/divergence/3691-set-filter-noniterable-wording/	divergence-case	corpus:3691-set-filter-noniterable-wording	pending	-	-	-	-	-
+test/fixtures/divergence/3692-set-filter-bool-int-equality/	divergence-case	corpus:3692-set-filter-bool-int-equality	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4261,6 +4262,7 @@ test/integration/divergence_cases/3683-urlsplit-preprocessing.cr	divergence-case
 test/integration/divergence_cases/3689-hash-missing-hashlib-algorithms.cr	divergence-case	corpus:3689-hash-missing-hashlib-algorithms	pending	-	-	-	-	-
 test/integration/divergence_cases/3690-to-uuid-brace-namespace.cr	divergence-case	corpus:3690-to-uuid-brace-namespace	pending	-	-	-	-	-
 test/integration/divergence_cases/3691-set-filter-noniterable-wording.cr	divergence-case	corpus:3691-set-filter-noniterable-wording	pending	-	-	-	-	-
+test/integration/divergence_cases/3692-set-filter-bool-int-equality.cr	divergence-case	corpus:3692-set-filter-bool-int-equality	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-
