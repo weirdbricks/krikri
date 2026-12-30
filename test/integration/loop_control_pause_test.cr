@@ -30,13 +30,13 @@ end
 describe "loop_control pause" do
   it "waits between items, not before the first or after the last" do
     single_base = run_pause_playbook(1, "0")
-    single_paused = run_pause_playbook(1, "1.0")
+    single_paused = run_pause_playbook(1, "2.0")
     single_delta = (single_paused - single_base).total_seconds
-    (single_delta < 0.7).must_equal(true, "single-item pause waited #{single_delta}s")
+    (single_delta < 1.0).must_equal(true, "single-item pause waited #{single_delta}s")
 
     triple_base = run_pause_playbook(3, "0")
-    triple_paused = run_pause_playbook(3, "0.5")
+    triple_paused = run_pause_playbook(3, "1.0")
     triple_delta = (triple_paused - triple_base).total_seconds
-    (triple_delta >= 0.8).must_equal(true, "3-item pause waited #{triple_delta}s")
+    (triple_delta >= 1.5).must_equal(true, "3-item pause waited #{triple_delta}s")
   end
 end
