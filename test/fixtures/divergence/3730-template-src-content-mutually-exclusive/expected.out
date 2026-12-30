@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template src plus content] ***********************************************
+[ERROR]: Task failed: Action failed: src and content are mutually exclusive
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: template src plus content
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "src and content are mutually exclusive"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
