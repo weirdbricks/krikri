@@ -238,7 +238,7 @@ module Krikri
       # to the consumer (see #operand?), so the parse is skipped - and paid
       # lazily on the first container member render - for the rest.
       def self.with_scope(expr : String, vars : Hash(String, JSON::Any), & : -> T) : T forall T
-        return yield unless expr.includes?('[') || expr.includes?('.') || expr.includes?(" is ") || expr.includes?('|') || expr.includes?(" in ")
+        return yield unless expr.includes?('[') || expr.includes?('.') || expr.includes?(" is ") || expr.includes?('|') || expr.includes?(" in ") || operator_expression?(expr)
         fiber = Fiber.current
         (@@scopes[fiber] ||= Array(ExpressionReadPaths).new).push(new(expr, vars))
         begin
@@ -249,6 +249,17 @@ module Krikri
             @@scopes.delete(fiber) if stack.empty?
           end
         end
+      end
+
+      # Boolean, ternary and comparison expressions read their operands for
+      # truthiness or shape even when no dot/subscript/filter marks them:
+      # `d and flag`, `not d`, `d if flag else x`, `d == y` must still be
+      # scoped so laziness can keep an untouched member's lookup unrun
+      # (issue #3700).
+      private def self.operator_expression?(expr : String) : Bool
+        expr.includes?(" and ") || expr.includes?(" or ") || expr.includes?("not ") ||
+          expr.includes?(" if ") || expr.includes?(" else ") ||
+          expr.includes?("==") || expr.includes?("!=") || expr.includes?("<") || expr.includes?(">")
       end
 
       # Whether the member at *path* inside *name*'s container is inside one
@@ -355,19 +366,12 @@ module Krikri
           end
           return scan_nodes([node.func] + node.args, name, false, node.kwargs)
         when KrikriJinja::Nodes::CompareNode
-          found, needed = scan_name_usage(node.left, name, false)
-          node.comparators.each_with_index do |comparator, index|
-            op = node.ops[index]?
-            key_only = op == "in" || op == "not in"
-            f, n = scan_name_usage(comparator, name, key_only)
-            found ||= f
-            needed ||= n
-          end
-          return {found, needed}
+          return scan_compare_usage(node, name)
         when KrikriJinja::Nodes::BinOpNode
-          return scan_nodes([node.left, node.right], name, false)
+          return scan_binop_usage(node, name)
         when KrikriJinja::Nodes::UnaryOpNode
-          return scan_name_usage(node.operand, name, keys_only)
+          operand_keys_only = keys_only || node.op == "not"
+          return scan_name_usage(node.operand, name, operand_keys_only)
         when KrikriJinja::Nodes::ConcatNode
           return scan_nodes(node.parts, name, keys_only)
         when KrikriJinja::Nodes::ListExprNode, KrikriJinja::Nodes::TupleExprNode
@@ -375,13 +379,43 @@ module Krikri
         when KrikriJinja::Nodes::DictExprNode
           return scan_nodes(node.keys + node.values, name, keys_only)
         when KrikriJinja::Nodes::CondExprNode
-          nodes = [node.test, node.truthy]
-          if falsy = node.falsy
-            nodes << falsy
-          end
-          return scan_nodes(nodes, name, keys_only)
+          return scan_cond_usage(node, name)
         end
         {false, false}
+      end
+
+      # `not d` and the left side of `and` only test truthiness (length),
+      # while a value-position operand may be handed back whole.
+      private def scan_binop_usage(node : KrikriJinja::Nodes::BinOpNode, name : String) : Tuple(Bool, Bool)
+        left_keys_only = node.op == "and"
+        found1, needed1 = scan_name_usage(node.left, name, left_keys_only)
+        found2, needed2 = scan_name_usage(node.right, name, false)
+        {found1 || found2, needed1 || needed2}
+      end
+
+      private def scan_compare_usage(node : KrikriJinja::Nodes::CompareNode, name : String) : Tuple(Bool, Bool)
+        found, needed = scan_name_usage(node.left, name, false)
+        node.comparators.each_with_index do |comparator, index|
+          op = node.ops[index]?
+          key_only = (op == "in" || op == "not in") && !hash_membership_name(comparator).nil?
+          f, n = scan_name_usage(comparator, name, key_only)
+          found ||= f
+          needed ||= n
+        end
+        {found, needed}
+      end
+
+      private def scan_cond_usage(node : KrikriJinja::Nodes::CondExprNode, name : String) : Tuple(Bool, Bool)
+        found, needed = scan_name_usage(node.test, name, true)
+        f, n = scan_name_usage(node.truthy, name, false)
+        found ||= f
+        needed ||= n
+        if falsy = node.falsy
+          f, n = scan_name_usage(falsy, name, false)
+          found ||= f
+          needed ||= n
+        end
+        {found, needed}
       end
 
       private def scan_filter_like(target : KrikriJinja::Nodes::ExprNode,
@@ -782,6 +816,9 @@ module Krikri
         if call = node.as?(KrikriJinja::Nodes::CallExprNode)
           return collect_call(call, paths, operands)
         end
+        if operator_node?(node)
+          return collect_operator(node, paths, operands)
+        end
         if consumer_children = call_children(node)
           return consumer_children.all? do |child|
             chain_node?(child) ? collect_operand(child, paths, operands) : collect(child, [] of String, paths, operands)
@@ -903,6 +940,162 @@ module Krikri
         component = subscript_key(getitem.key, @vars)
         collect(getitem.obj, component.try { |key_path| outer.try { |outer_path| outer_path + [key_path] } },
           paths, operands)
+      end
+
+      private def operator_node?(node : KrikriJinja::Nodes::ExprNode) : Bool
+        node.is_a?(KrikriJinja::Nodes::BinOpNode) || node.is_a?(KrikriJinja::Nodes::UnaryOpNode) ||
+          node.is_a?(KrikriJinja::Nodes::CompareNode) || node.is_a?(KrikriJinja::Nodes::CondExprNode)
+      end
+
+      # Operators read their operands in two different ways: `and`/`or`/`not`
+      # and a ternary's test evaluate truthiness by length without rendering
+      # any member, while a returned operand, an equality comparison, or a
+      # list membership test needs the operand's values (live-verified against
+      # 2.21.6, issue #3700). Dictionary membership checks keys only, so its
+      # target stays structure-only.
+      private def collect_operator(node : KrikriJinja::Nodes::ExprNode,
+                                   paths : Hash(String, Array(Array(String))?),
+                                   operands : Set(String)) : Bool
+        case node
+        when KrikriJinja::Nodes::UnaryOpNode
+          if node.op == "not"
+            collect_truthiness(node.operand, paths, operands)
+          else
+            collect_value(node.operand, paths, operands)
+          end
+        when KrikriJinja::Nodes::BinOpNode
+          collect_binop(node, paths, operands)
+        when KrikriJinja::Nodes::CompareNode
+          collect_compare(node, paths, operands)
+        when KrikriJinja::Nodes::CondExprNode
+          return false unless collect_truthiness(node.test, paths, operands)
+          return false unless collect_value(node.truthy, paths, operands)
+          if falsy = node.falsy
+            collect_value(falsy, paths, operands)
+          else
+            true
+          end
+        else
+          false
+        end
+      end
+
+      private def collect_binop(node : KrikriJinja::Nodes::BinOpNode,
+                                paths : Hash(String, Array(Array(String))?),
+                                operands : Set(String)) : Bool
+        if node.op == "and"
+          return false unless collect_truthiness(node.left, paths, operands)
+          collect_value(node.right, paths, operands)
+        else
+          return false unless collect_value(node.left, paths, operands)
+          collect_value(node.right, paths, operands)
+        end
+      end
+
+      private def collect_compare(node : KrikriJinja::Nodes::CompareNode,
+                                  paths : Hash(String, Array(Array(String))?),
+                                  operands : Set(String)) : Bool
+        return false unless collect_value(node.left, paths, operands)
+        node.comparators.each_with_index do |comparator, index|
+          op = node.ops[index]?
+          if (op == "in" || op == "not in") && (target = hash_membership_name(comparator))
+            record_structure_only(paths, target)
+          elsif !collect_value(comparator, paths, operands)
+            return false
+          end
+        end
+        true
+      end
+
+      # A value-position bare name is read WHOLE, so a nil marker survives a
+      # sibling truthiness/membership read of the same name in the expression.
+      private def collect_value(node : KrikriJinja::Nodes::ExprNode,
+                                paths : Hash(String, Array(Array(String))?),
+                                operands : Set(String)) : Bool
+        if name = node.as?(KrikriJinja::Nodes::NameNode)
+          paths[name.name] = nil
+          return true
+        end
+        collect(node, [] of String, paths, operands)
+      end
+
+      # An expression read only for its truthiness renders none of a bare
+      # name's members; a subscripted chain still reaches the member it
+      # names.
+      private def collect_truthiness(node : KrikriJinja::Nodes::ExprNode,
+                                     paths : Hash(String, Array(Array(String))?),
+                                     operands : Set(String)) : Bool
+        case node
+        when KrikriJinja::Nodes::NameNode
+          if container_value?(node.name)
+            record_structure_only(paths, node.name)
+          else
+            paths[node.name] = nil
+            true
+          end
+        when KrikriJinja::Nodes::GetattrNode, KrikriJinja::Nodes::GetitemNode
+          collect_chain(node, [] of String, paths, operands)
+        when KrikriJinja::Nodes::UnaryOpNode
+          collect_truthiness_unary(node, paths, operands)
+        when KrikriJinja::Nodes::BinOpNode
+          collect_truthiness_binop(node, paths, operands)
+        when KrikriJinja::Nodes::CompareNode
+          collect_compare(node, paths, operands)
+        when KrikriJinja::Nodes::CondExprNode
+          collect_truthiness_cond(node, paths, operands)
+        else
+          collect(node, [] of String, paths, operands)
+        end
+      end
+
+      private def collect_truthiness_unary(node : KrikriJinja::Nodes::UnaryOpNode,
+                                           paths : Hash(String, Array(Array(String))?),
+                                           operands : Set(String)) : Bool
+        return collect_truthiness(node.operand, paths, operands) if node.op == "not"
+        collect_value(node.operand, paths, operands)
+      end
+
+      private def collect_truthiness_binop(node : KrikriJinja::Nodes::BinOpNode,
+                                           paths : Hash(String, Array(Array(String))?),
+                                           operands : Set(String)) : Bool
+        if node.op == "and" || node.op == "or"
+          return false unless collect_truthiness(node.left, paths, operands)
+          collect_truthiness(node.right, paths, operands)
+        else
+          return false unless collect_value(node.left, paths, operands)
+          collect_value(node.right, paths, operands)
+        end
+      end
+
+      private def collect_truthiness_cond(node : KrikriJinja::Nodes::CondExprNode,
+                                          paths : Hash(String, Array(Array(String))?),
+                                          operands : Set(String)) : Bool
+        return false unless collect_truthiness(node.test, paths, operands)
+        return false unless collect_truthiness(node.truthy, paths, operands)
+        if falsy = node.falsy
+          collect_truthiness(falsy, paths, operands)
+        else
+          true
+        end
+      end
+
+      private def hash_membership_name(node : KrikriJinja::Nodes::ExprNode) : String?
+        return nil unless (name = node.as?(KrikriJinja::Nodes::NameNode))
+        raw = @vars[name.name]?.try(&.raw)
+        raw.is_a?(Hash(String, JSON::Any)) ? name.name : nil
+      end
+
+      # Only a container's truthiness is decided by its length without
+      # rendering anything; a scalar whose value is itself a template must
+      # still render to answer truthiness (issue #2368's fact origin).
+      private def container_value?(name : String) : Bool
+        raw = @vars[name]?.try(&.raw)
+        raw.is_a?(Hash) || raw.is_a?(Array)
+      end
+
+      private def record_structure_only(paths : Hash(String, Array(Array(String))?), name : String) : Bool
+        paths[name] = [] of Array(String) unless paths.has_key?(name)
+        true
       end
 
       # Every expression a NON-chain node reads as a whole value, or nil for a
