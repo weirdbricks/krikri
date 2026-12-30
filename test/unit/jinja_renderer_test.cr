@@ -72,6 +72,16 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     File.exists?(side).must_equal(false)
   end
 
+  it "treats an FQCN object-only test like its bare name, leaving the container's members unrun (issue #3702)" do
+    side = PluginSpecHelper.tmp_path("issue3702_fqcn_object_only_side_effect")
+    v = Hash(String, JSON::Any).new
+    v["p"] = JSON.parse(%({"a": "ok", "b": "{{ lookup('pipe', 'touch #{side}') }}"}))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    renderer.render("{{ p is ansible.builtin.string }}").must_equal("False")
+    File.exists?(side).must_equal(false)
+  end
+
   it "renders a later subscript or whole read of a partially rendered dict without leaving raw template text (issue #3007)" do
     v = Hash(String, JSON::Any).new
     v["sys_key"] = JSON::Any.new("sys")
