@@ -3569,4 +3569,29 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       evaluator.evaluate("'a|b' | upper").must_equal("A|B")
     end
   end
+
+  # issue #3679: the strict-undefined probe re-renders the expression, so
+  # calling it after an engine failure ran a side-effecting lookup again.
+  # The comparison fallback itself still renders through the engine and
+  # hand-rolled evaluator; the probe must not add another execution.
+  describe "side-effecting lookups in comparison and mult/div fallbacks" do
+    it "does not probe a comparison expression that already ran lookup('pipe', ...)" do
+      counter = PluginSpecHelper.tmp_path("probe-comparison-side-effect")
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "can only concatenate str (not \"list\") to str") do
+        evaluator.evaluate("lookup('pipe', 'echo x >> #{counter}') + [] == 1")
+      end
+      File.read_lines(counter).size.must_equal(3)
+    end
+
+    it "does not probe a mult/div expression that already ran lookup('pipe', ...)" do
+      counter = PluginSpecHelper.tmp_path("probe-mult-div-side-effect")
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      assert_raises_message(Krikri::UndefinedVariableError, /'missing_var' is undefined/) do
+        evaluator.evaluate("lookup('pipe', 'echo x >> #{counter}') * missing_var")
+      end
+      File.read_lines(counter).size.must_equal(1)
+    end
+  end
 end
