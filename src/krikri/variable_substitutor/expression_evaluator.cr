@@ -1508,6 +1508,13 @@ module Krikri
             if failure = strict_undefined_from_template_error(e, expr)
               raise failure
             end
+            # A slice on a literal array (`[1,2,3][ns:]`) is still
+            # indexing syntax, not a literal array to reparse: real
+            # ansible fails the task with Python's slice TypeError (or
+            # ValueError for a zero step) rather than rendering a list.
+            if slice_bound_error?(e)
+              raise Krikri.slice_render_error(e)
+            end
             @lookup.format_value(parse_literal_array(expr))
           end
         end
@@ -1620,6 +1627,14 @@ module Krikri
 
       private def literal_array_expr?(expr : String) : Bool
         expr.starts_with?('[') && expr.ends_with?(']')
+      end
+
+      # Slice bound/step validation failures raised by the engine for an
+      # indexed literal array; they must propagate, not fall through to
+      # parse_literal_array, which would greedily parse the whole text.
+      private def slice_bound_error?(error : KrikriJinja::TemplateError) : Bool
+        raw = error.raw_message
+        raw == ArraySlicer::SLICE_INDEX_ERROR || raw == ArraySlicer::SLICE_ZERO_STEP_ERROR
       end
 
       private def literal_dict_expr?(expr : String) : Bool

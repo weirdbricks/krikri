@@ -2453,6 +2453,19 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate("items[2:]").must_equal(%(["c","d"]))
   end
 
+  it "raises on a literal-array slice with a non-integer bound instead of reparsing it as a literal" do
+    # Real ansible evaluates `[1,2,3][ns:]` as a slice with a string bound
+    # and fails the task with Python's TypeError; parse_literal_array
+    # previously swallowed the engine failure and returned [1, 2, null].
+    v = Hash(String, JSON::Any).new
+    v["ns"] = JSON::Any.new("2")
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::RenderExpressionError,
+      "slice indices must be integers or None or have an __index__ method") do
+      evaluator.evaluate("[1,2,3][ns:]")
+    end
+  end
+
   it "re-templates a dotted-access BASE whose the Jinja engine lookup returns nil (not just on the Jinja engine exception)" do
     # Real bug found benchmarking robertdebock.spamassassin: `vars/
     # main.yml`'s own `spamassassin_service: "{{ _spamassassin_service[

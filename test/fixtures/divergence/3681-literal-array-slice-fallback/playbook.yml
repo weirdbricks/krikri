@@ -1,0 +1,7 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    ns: "2"
+  tasks:
+    - debug:
+        msg: "{{ [1,2,3][ns:] | to_json }}"
