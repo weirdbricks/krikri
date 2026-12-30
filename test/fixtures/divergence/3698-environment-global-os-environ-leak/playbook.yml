@@ -1,0 +1,23 @@
+# 3698: the `environment` magic variable is the task's `environment:`
+# keyword (task.environment), never the controller's os.environ.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: template with a block tag sees the task environment
+      ansible.builtin.template:
+        src: env_template.j2
+        dest: "{{ playbook_dir }}/env.out"
+      environment: {FOO: bar}
+    - name: cat rendered template
+      ansible.builtin.command: cat "{{ playbook_dir }}/env.out"
+      register: cat
+    - name: show template output
+      ansible.builtin.debug:
+        var: cat.stdout
+    - name: debug block tag sees the task environment
+      ansible.builtin.debug:
+        msg: "{% if true %}{{ environment }}{% endif %}"
+      environment: {FOO: bar}
+    - name: debug block tag without environment defaults to empty list
+      ansible.builtin.debug:
+        msg: "{% if true %}{{ environment }}{% endif %}"

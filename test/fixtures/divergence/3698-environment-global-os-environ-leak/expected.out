@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template with a block tag sees the task environment] *********************
+changed: [localhost]
+
+TASK [cat rendered template] ***************************************************
+changed: [localhost]
+
+TASK [show template output] ****************************************************
+ok: [localhost] => {
+    "cat.stdout": "[{'FOO': 'bar'}]"
+}
+
+TASK [debug block tag sees the task environment] *******************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "FOO": "bar"
+        }
+    ]
+}
+
+TASK [debug block tag without environment defaults to empty list] **************
+ok: [localhost] => {
+    "msg": []
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
