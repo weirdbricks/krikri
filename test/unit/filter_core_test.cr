@@ -694,4 +694,24 @@ describe Krikri::VariableSubstitutor::FilterCore do
       ex.message.must_equal("']' does not appear to be an IPv4 or IPv6 address")
     end
   end
+
+  describe "rekey_on_member" do
+    private def core
+      Krikri::VariableSubstitutor::FilterCore
+    end
+
+    it "raises unhashable type for a list member key" do
+      ex = assert_raises(Krikri::VariableSubstitutor::FilterCore::RekeyOnMemberError) do
+        core.rekey_on_member(JSON.parse(%([{"k": [1]}])), "k")
+      end
+      ex.message.must_equal("unhashable type: '_AnsibleLazyTemplateList'")
+    end
+
+    it "raises unhashable type for a dict member key" do
+      ex = assert_raises(Krikri::VariableSubstitutor::FilterCore::RekeyOnMemberError) do
+        core.rekey_on_member(JSON.parse(%([{"k": {"x": 1}}])), "k")
+      end
+      ex.message.must_equal("unhashable type: '_AnsibleLazyTemplateDict'")
+    end
+  end
 end
