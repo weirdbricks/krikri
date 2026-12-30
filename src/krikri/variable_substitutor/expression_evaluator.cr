@@ -1075,7 +1075,12 @@ module Krikri
             # from FilterFailureError (issue #548). Escalating it here
             # turned a `when:`'s expected conditional-evaluation failure
             # into an uncaught UndefinedVariableError that killed the run.
-            if (failure = Krikri.strict_undefined_probe_failure(expr, @vars)) &&
+            #
+            # The probe renders the expression again, so an expression that
+            # already ran a side-effecting lookup/query must not be probed:
+            # real templates it once (issue #3679).
+            if !Krikri.probe_has_side_effecting_call?(expr) &&
+               (failure = Krikri.strict_undefined_probe_failure(expr, @vars)) &&
                !failure.message.ends_with?("sequence was empty.")
               raise UndefinedVariableError.new(failure.message, failure.blamed_name)
             end
@@ -1906,8 +1911,10 @@ module Krikri
         # The strict probe (the comparison path's own gate) decides and
         # supplies the wording: it declines for evaluator gaps and for the
         # engine's own rewording of attribute/key misses, which then keep
-        # the lenient fallback exactly as before.
-        if e.kind == KrikriJinja::ErrorKind::Undefined
+        # the lenient fallback exactly as before. It re-renders the
+        # expression, so a side-effecting lookup/query must decline it:
+        # real templates the expression once (issue #3679).
+        if e.kind == KrikriJinja::ErrorKind::Undefined && !Krikri.probe_has_side_effecting_call?(expr)
           if failure = Krikri.strict_undefined_probe_failure(expr, @vars)
             raise UndefinedVariableError.new(failure.message, failure.blamed_name)
           end
