@@ -541,7 +541,7 @@ module Krikri
       before = File.info(path).permissions.value
       apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]? || "0400")
       File.info(path).permissions.value != before
-    rescue
+    rescue File::Error
       false
     end
 
@@ -972,7 +972,7 @@ module Krikri
       before = File.info(path).permissions.value
       apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]? || "0400")
       File.info(path).permissions.value != before
-    rescue
+    rescue File::Error
       false
     end
 

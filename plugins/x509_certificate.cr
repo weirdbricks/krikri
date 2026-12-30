@@ -790,7 +790,7 @@ module Krikri
       after.owner_id != before.owner_id ||
         after.group_id != before.group_id ||
         after.permissions.value != before.permissions.value
-    rescue
+    rescue File::Error
       false
     end
 

@@ -1,0 +1,29 @@
+---
+# #3750: a refused chown of the file openssl_publickey writes.
+#
+# basic.py's set_owner_if_different calls
+# fail_json(path=..., msg='chown failed', exception=ex) on the OSError, so
+# the task fails with the stat block grafted on by add_path_info rather
+# than reporting changed and leaving the file owned by the invoking user.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'Generate a private key for #3750'
+      ansible.builtin.command:
+        cmd: openssl genrsa -out {{ playbook_dir }}/priv.pem 2048
+
+    # Settle the destination at a fixed mode so the failure's stat block is
+    # independent of the runner's umask; the next task's refused chown runs
+    # through the same set_fs_attributes_if_different call on this path.
+    - name: 'Create the public key for #3750'
+      community.crypto.openssl_publickey:
+        path: "{{ playbook_dir }}/pub.pub"
+        privatekey_path: "{{ playbook_dir }}/priv.pem"
+        mode: "0644"
+
+    - name: 'openssl_publickey with owner nobody #3750'
+      community.crypto.openssl_publickey:
+        path: "{{ playbook_dir }}/pub.pub"
+        privatekey_path: "{{ playbook_dir }}/priv.pem"
+        owner: nobody

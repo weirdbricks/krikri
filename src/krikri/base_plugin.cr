@@ -387,6 +387,41 @@ module Krikri
   # resolve symbolic modes.
   class InvalidModeError < Exception; end
 
+  # Raised by BasePlugin#apply_owner_group_mode when basic.py's
+  # set_owner_if_different/set_group_if_different os.lchown is refused: the
+  # plugin runner turns it into fail_json(path=..., msg='chown failed'|
+  # 'chgrp failed', exception=ex) - chown carries the OSError, chgrp does not.
+  class FileAttrSyscallFailure < Exception
+    getter attr : PluginHelpers::FileAttrs::Attr
+    getter path : String
+    getter original : File::Error
+
+    def initialize(@attr : PluginHelpers::FileAttrs::Attr, @path : String, @original : File::Error)
+      super(PluginHelpers::FileAttrs.syscall_msg(@attr))
+    end
+  end
+
+  # basic.py's set_mode_if_different fail_json when a mode string is neither
+  # octal nor a valid symbolic clause.
+  class FileAttrInvalidModeFailure < Exception
+    getter path : String
+    getter clause : String
+
+    def initialize(@path : String, @clause : String)
+      super("mode must be in octal or symbolic form")
+    end
+  end
+
+  # basic.py re-raises a chmod OSError that is not a symlink/broken-link
+  # case, so the module dies with an uncaught exception instead of fail_json.
+  class FileAttrModeCrash < Exception
+    getter detail : String
+
+    def initialize(@detail : String)
+      super(@detail)
+    end
+  end
+
   # Raised by PluginHelpers::DockerClient's sdk_import_gate (the vendored
   # Docker SDK import gate every SDK-based docker plugin runs at client
   # construction); run_and_capture turns it into the exact failure real's
@@ -1288,6 +1323,55 @@ module Krikri
       finalize_result(attach_remote_tmp_warning(result, remote_tmp_warning)).to_json
     end
 
+    # A present owner:/group: name lookup failure and the shared
+    # apply_owner_group_mode failures all surface basic.py's own fail_json
+    # shape: the lookup text alone is verbatim (same reasoning as file.cr's
+    # dispatch_state_rescued), while the syscall/mode failures carry the
+    # path's stat block and the display-only exception/detail text.
+    private def file_attr_failure_json(ex : Exception, remote_tmp_warning : String?) : String
+      case ex
+      when FileAttrSyscallFailure
+        file_attr_syscall_failure_json(ex, remote_tmp_warning)
+      when FileAttrInvalidModeFailure
+        file_attr_invalid_mode_failure_json(ex, remote_tmp_warning)
+      when FileAttrModeCrash
+        file_attr_mode_crash_json(ex, remote_tmp_warning)
+      else
+        rescued_failure_json(ex.message || "owner lookup failed", remote_tmp_warning)
+      end
+    end
+
+    private def file_attr_syscall_failure_json(ex : FileAttrSyscallFailure, remote_tmp_warning : String?) : String
+      result = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: PluginHelpers::FileAttrs.syscall_msg(ex.attr),
+        path: ex.path
+      )
+      if exception = PluginHelpers::FileAttrs.syscall_exception(ex.attr, ex.path, ex.original)
+        result.extra["exception"] = JSON::Any.new(exception)
+      end
+      add_path_info(result, ex.path)
+      finalize_result(attach_remote_tmp_warning(result, remote_tmp_warning)).to_json
+    end
+
+    private def file_attr_invalid_mode_failure_json(ex : FileAttrInvalidModeFailure, remote_tmp_warning : String?) : String
+      result = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "mode must be in octal or symbolic form",
+        path: ex.path
+      )
+      result.extra["details"] = JSON::Any.new("bad symbolic permission for mode: #{ex.clause}")
+      add_path_info(result, ex.path)
+      finalize_result(attach_remote_tmp_warning(result, remote_tmp_warning)).to_json
+    end
+
+    private def file_attr_mode_crash_json(ex : FileAttrModeCrash, remote_tmp_warning : String?) : String
+      result = PluginResult.module_crash(ex.detail, include_detail: false)
+      finalize_result(attach_remote_tmp_warning(result, remote_tmp_warning)).to_json
+    end
+
     # Every failure exit below still runs through #finalize_result: real
     # collects the payload's deprecated module_utils imports BEFORE the
     # module body (or its argument validation) runs, so those console
@@ -1316,17 +1400,8 @@ module Krikri
       # never produces, same reasoning as the OwnerLookupFailure rescue
       # below.
       rescued_failure_json(ex.message || "invalid boolean parameter", remote_tmp_warning)
-    rescue ex : OwnerLookupFailure
-      # The message is already the exact user-facing failure
-      # Ansible produces ("chown failed: failed to look up user <name>"
-      # / "chgrp failed: failed to look up group <name>") - surface it
-      # verbatim instead of under the generic "Plugin execution failed: "
-      # wrapper Ansible never produces (same reasoning as file.cr's own
-      # dispatch_state_rescued). The shared resolvers deliberately raise
-      # rather than return PluginResult so every plugin applying
-      # file-common owner:/group: args gets Ansible's failure shape
-      # without each one hand-rolling it.
-      rescued_failure_json(ex.message || "owner lookup failed", remote_tmp_warning)
+    rescue ex : OwnerLookupFailure | FileAttrSyscallFailure | FileAttrInvalidModeFailure | FileAttrModeCrash
+      file_attr_failure_json(ex, remote_tmp_warning)
     rescue ex : SdkImportGateError
       # The Docker SDK import gate (docker_client.cr's sdk_import_gate)
       # raises rather than returning a PluginResult so every SDK-based
@@ -2317,33 +2392,62 @@ module Krikri
       "failed to look up #{kind} #{subject}. Create #{kind} up to this point in real play"
     end
 
-    # Applies owner/group/numeric mode to a single path natively
-    # (`File.chown`/`File.chmod`) instead of shelling to
-    # `chown`/`chgrp`/`chmod` - shared by plugins (`apt_repository`,
-    # `yum_repository`). A *symbolic* mode string (`u+x`) still shells
-    # to `chmod` for that one case (see file.cr's class doc).
-    # EPERM and friends are swallowed (as in every prior shell-based
-    # version of this logic, which never checked chown/chgrp/chmod's exit
-    # code), but an unresolvable owner/group NAME fails the task like
-    # Ansible's basic.py - an empty string included (see
-    # OwnerLookupFailure).
+    # Ansible's basic.py set_fs_attributes_if_different owner/group/mode
+    # setters applied natively: lstat-compare, then os.lchown (the link
+    # itself, matching basic.py even for a symlink path), and mode applied
+    # only when it differs. A refused chown/chgrp fails the task the way
+    # basic.py's fail_json does instead of being swallowed, and a symbolic
+    # mode is resolved natively (basic.py's _symbolic_mode_to_octal) rather
+    # than shelling to chmod(1) with the exit status discarded.
     protected def apply_owner_group_mode(path : String, owner : String?, group : String?, mode : String?) : Nil
-      uid = owner ? resolve_owner_uid(owner) : -1
-      gid = group ? resolve_group_gid(group) : -1
-
-      File.chown(path, uid: uid, gid: gid) if uid != -1 || gid != -1
-
-      if mode
-        if numeric = mode.to_i?(8)
-          File.chmod(path, numeric)
-        else
-          remote_exec("chmod #{shell_single_quote(mode)} #{shell_single_quote(path)}")
+      if owner
+        uid = resolve_owner_uid(owner)
+        current = File.info?(path, follow_symlinks: false)
+        if current.nil? || current.owner_id.to_i != uid
+          begin
+            File.chown(path, uid: uid, gid: -1, follow_symlinks: false)
+          rescue ex : File::Error
+            raise FileAttrSyscallFailure.new(PluginHelpers::FileAttrs::Attr::Owner, path, ex)
+          end
         end
       end
-    rescue File::Error
-      # EPERM and friends - the documented swallow (unresolvable
-      # owner/group names fail above via OwnerLookupFailure instead;
-      # only the syscalls raise here).
+
+      if group
+        gid = resolve_group_gid(group)
+        current = File.info?(path, follow_symlinks: false)
+        if current.nil? || current.group_id.to_i != gid
+          begin
+            File.chown(path, uid: -1, gid: gid, follow_symlinks: false)
+          rescue ex : File::Error
+            raise FileAttrSyscallFailure.new(PluginHelpers::FileAttrs::Attr::Group, path, ex)
+          end
+        end
+      end
+
+      apply_owner_group_mode_chmod(path, mode) if mode
+    end
+
+    private def apply_owner_group_mode_chmod(path : String, mode : String) : Nil
+      current = lstat_mode_bits(path)
+      if mode =~ /\A0?[0-7]{1,4}\z/
+        target = mode.to_i(8)
+      else
+        if clause = PluginHelpers::FileAttrs.invalid_symbolic_clause(mode)
+          raise FileAttrInvalidModeFailure.new(path, clause)
+        end
+        target = resolve_symbolic_mode(current || 0, mode)
+      end
+      return if current == target
+      # basic.py's symlink branch chmods through the link only to restore the
+      # underlying file's old mode; the link's own mode never changes, so
+      # leave the target alone.
+      return if File.symlink?(path)
+
+      File.chmod(path, target)
+    rescue ex : File::Error
+      errno = ex.os_error
+      return if errno == Errno::ENOENT || errno == Errno::ELOOP
+      raise FileAttrModeCrash.new(PluginHelpers::FileAttrs.os_error_text(ex, path))
     end
 
     # Ansible's copy module's `dest.endswith(os.sep)` branch (copy.py):

@@ -655,7 +655,7 @@ module Krikri
       changed = check_mode_attrs_differ?(path, info)
       apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?) if changed
       changed
-    rescue
+    rescue File::Error
       false
     end
 
