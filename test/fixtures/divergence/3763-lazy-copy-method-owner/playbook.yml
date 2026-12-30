@@ -1,0 +1,13 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    yaml_list: [a, b]
+    yaml_dict: {a: 1}
+  tasks:
+    - debug:
+        msg:
+          - "{{ yaml_list | attr('copy') | string }}"
+          - "{{ yaml_list | attr('copy') | type_debug }}"
+          - "{{ yaml_dict | attr('copy') | string }}"
+          - "{{ yaml_dict | attr('copy') | type_debug }}"
+          - "{{ ['a'] | list | attr('copy') | type_debug }}"
