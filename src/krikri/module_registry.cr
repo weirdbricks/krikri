@@ -581,14 +581,15 @@ module Krikri
       if name.includes?(".")
         # ansible.legacy. resolves through the builtin-runtime's bare key, so
         # its console line echoes the BARE name (live-verified vs 2.21.6).
-        # Scoped to that prefix: any other dotted name here resolved to
-        # nothing and warns not at all.
         if name.starts_with?("ansible.legacy.") && (bare = name.split(".").last?)
           if entry = REDIRECT_DEPRECATIONS[bare]?
             return {bare, entry}
           end
         end
-        return nil
+        # Real chases the redirect chain from any dotted spelling
+        # (ansible.builtin./ansible.legacy. included) and records the
+        # deprecation at the hop whose routing entry carries it.
+        return redirect_deprecation_at_hop(name)
       end
       MODULE_SEARCH_COLLECTIONS.each do |collection|
         qualified = "#{collection}.#{name}"
@@ -596,20 +597,26 @@ module Krikri
           return {qualified, entry}
         end
       end
-      # A bare name whose redirect CHAIN lands on a table entry warns with
-      # the chain's end, like real's loader (bare `digital_ocean:` hops onto
+      # A bare name whose redirect chain visits a table entry warns with
+      # that hop, like real's loader (bare `digital_ocean:` hops onto
       # community.digitalocean.digital_ocean; issue #2253).
-      chain_end = CollectionIndex.module_redirect_chain(name)
-      if chain_end != name
-        if entry = REDIRECT_DEPRECATIONS[chain_end]?
-          return {chain_end, entry}
-        end
+      if hit = redirect_deprecation_at_hop(name)
+        return hit
       end
       # amazon.aws is deliberately not in MODULE_SEARCH_COLLECTIONS, so a bare
       # AWS name reaches the table through this explicit prefix (issue #865).
       qualified = "amazon.aws.#{name}"
       if entry = REDIRECT_DEPRECATIONS[qualified]?
         return {qualified, entry}
+      end
+      nil
+    end
+
+    private def self.redirect_deprecation_at_hop(name : String) : {String, NamedTuple(warning_text: String, collection: String, version: String)}?
+      CollectionIndex.module_redirect_hops(name).each do |hop|
+        if entry = REDIRECT_DEPRECATIONS[hop]?
+          return {hop, entry}
+        end
       end
       nil
     end

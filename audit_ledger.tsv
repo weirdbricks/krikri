@@ -294,7 +294,7 @@ src/krikri/lookups/merge_variables_lookup.cr	lookup	engine:lookups	pending	-	-	-
 src/krikri/lookups/subelements_lookup.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/lookups/text_decoding.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/loop_resolver.cr	engine	-	pending	-	-	-	-	-
-src/krikri/module_registry.cr	engine	-	findings	0.9.4293	5dc8f387c6	ed8afbb59646f7cb52b2a973caeabcfe4dc291fece97633248eea48aafc2ff6a	#3638,#3639,#3640	parity: dotted redirect deprecations lost (#3638), bare collection names resolve vs real refusal (#3639); quality: tombstone count drift (#3640); rest clean vs 2.21.6
+src/krikri/module_registry.cr	engine	-	stale	0.9.4293	5dc8f387c6	ed8afbb59646f7cb52b2a973caeabcfe4dc291fece97633248eea48aafc2ff6a	#3638,#3639,#3640	parity: dotted redirect deprecations lost (#3638), bare collection names resolve vs real refusal (#3639); quality: tombstone count drift (#3640); rest clean vs 2.21.6
 src/krikri/module_utils_deprecations.cr	engine	-	pending	-	-	-	-	-
 src/krikri/needle_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/no_else_undefined.cr	engine	-	pending	-	-	-	-	-
@@ -2315,6 +2315,7 @@ test/fixtures/divergence/3630-wire-pymod-invalid-utf8/	divergence-case	corpus:36
 test/fixtures/divergence/3631-template-content-required-args/	divergence-case	corpus:3631-template-content-required-args	pending	-	-	-	-	-
 test/fixtures/divergence/3632-float-text-1e15-boundary/	divergence-case	corpus:3632-float-text-1e15-boundary	pending	-	-	-	-	-
 test/fixtures/divergence/3633-copy-dest-string-bracket/	divergence-case	corpus:3633-copy-dest-string-bracket	pending	-	-	-	-	-
+test/fixtures/divergence/3638-redirect-deprecation-dotted/	divergence-case	corpus:3638-redirect-deprecation-dotted	pending	-	-	-	-	-
 test/fixtures/divergence/3646-async-result-tests-semantics/	divergence-case	corpus:3646-async-result-tests-semantics	pending	-	-	-	-	-
 test/fixtures/divergence/3648-split-explicit-maxsplit-none/	divergence-case	corpus:3648-split-explicit-maxsplit-none	pending	-	-	-	-	-
 test/fixtures/divergence/3650-py-raw-type-name-crystal-leak/	divergence-case	corpus:3650-py-raw-type-name-crystal-leak	pending	-	-	-	-	-
@@ -4234,6 +4235,7 @@ test/integration/divergence_cases/3630-wire-pymod-invalid-utf8.cr	divergence-cas
 test/integration/divergence_cases/3631-template-content-required-args.cr	divergence-case	corpus:3631-template-content-required-args	pending	-	-	-	-	-
 test/integration/divergence_cases/3632-float-text-1e15-boundary.cr	divergence-case	corpus:3632-float-text-1e15-boundary	pending	-	-	-	-	-
 test/integration/divergence_cases/3633-copy-dest-string-bracket.cr	divergence-case	corpus:3633-copy-dest-string-bracket	pending	-	-	-	-	-
+test/integration/divergence_cases/3638-redirect-deprecation-dotted.cr	divergence-case	corpus:3638-redirect-deprecation-dotted	pending	-	-	-	-	-
 test/integration/divergence_cases/3646-async-result-tests-semantics.cr	divergence-case	corpus:3646-async-result-tests-semantics	pending	-	-	-	-	-
 test/integration/divergence_cases/3648-split-explicit-maxsplit-none.cr	divergence-case	corpus:3648-split-explicit-maxsplit-none	pending	-	-	-	-	-
 test/integration/divergence_cases/3650-py-raw-type-name-crystal-leak.cr	divergence-case	corpus:3650-py-raw-type-name-crystal-leak	pending	-	-	-	-	-

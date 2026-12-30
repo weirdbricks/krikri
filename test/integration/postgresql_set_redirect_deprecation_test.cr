@@ -79,6 +79,22 @@ describe "community.postgresql.postgresql_set deprecation" do
     Krikri::PlaybookParser.redirect_deprecation_fqcn("community.postgresql.postgresql_set").must_equal("community.postgresql.postgresql_set")
   end
 
+  it "warns for builtin and legacy dotted spellings through the redirect hop" do
+    %w[ansible.builtin.postgresql_set ansible.legacy.postgresql_set].each do |spelling|
+      Krikri::PlaybookParser.redirect_deprecation_text(spelling).must_equal(TABLE_TEXT)
+      Krikri::PlaybookParser.redirect_deprecation_fqcn(spelling).must_equal("community.postgresql.postgresql_set")
+    end
+    success, output = run_play([
+      "    - name: builtin dotted probe",
+      "      ansible.builtin.postgresql_set:",
+      "        name: shared_buffers",
+      "      when: false",
+    ])
+    success.must_equal(true, output)
+    output.includes?(DEPRECATION_LINE).must_equal(true, output)
+    output.includes?("Origin: <unknown>\n\ncommunity.postgresql.postgresql_set").must_equal(true, output)
+  end
+
   it "keeps the loader's unpunctuated msg in the result entry" do
     entry = Krikri::PlaybookParser.redirect_deprecation_result_entry("community.postgresql.postgresql_set")
     flunk("no deprecations result entry for postgresql_set") unless entry
