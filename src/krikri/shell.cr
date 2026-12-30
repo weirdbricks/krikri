@@ -60,7 +60,7 @@ module Krikri
 
       while i < chars.size
         c = chars[i]
-        if c.whitespace?
+        if ascii_shlex_whitespace?(c)
           if in_token
             tokens << current.to_s
             current.clear
@@ -85,6 +85,13 @@ module Krikri
 
       tokens << current.to_s if in_token
       tokens
+    end
+
+    # Python shlex splits only on ASCII space, tab, CR and LF; Crystal's
+    # Char#whitespace? also includes Unicode White_Space (NBSP, VT, FF), which
+    # real Ansible leaves inside a token instead of splitting on.
+    private def self.ascii_shlex_whitespace?(c : Char) : Bool
+      c == ' ' || c == '\t' || c == '\r' || c == '\n'
     end
 
     private def self.consume_single_quoted(chars : Array(Char), start : Int, current : IO::Memory) : Int

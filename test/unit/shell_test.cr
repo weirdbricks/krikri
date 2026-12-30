@@ -96,6 +96,13 @@ describe Krikri::Shell do
       Krikri::Shell.shlex_split("").must_equal([] of String)
     end
 
+    it "splits only on ASCII space, tab, CR and LF, like Python shlex" do
+      Krikri::Shell.shlex_split("a\u00a0b").must_equal(["a\u00a0b"])
+      Krikri::Shell.shlex_split("a\vb").must_equal(["a\vb"])
+      Krikri::Shell.shlex_split("a\fb").must_equal(["a\fb"])
+      Krikri::Shell.shlex_split("a\tb\r\nc").must_equal(["a", "b", "c"])
+    end
+
     it "treats single-quoted runs as literal (quotes removed)" do
       Krikri::Shell.shlex_split("--creds 'my user'").must_equal(["--creds", "my user"])
     end
