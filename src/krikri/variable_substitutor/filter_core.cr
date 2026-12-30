@@ -2543,7 +2543,10 @@ module Krikri
         if num < 0.0 && exp != exp.trunc
           raise "math domain error"
         end
-        num ** exp
+        result = num ** exp
+        # CPython's math.pow raises OverflowError rather than returning inf.
+        raise "math range error" if result.infinite?
+        result
       end
 
       # Numeric coercion for list_mergeby's sorting key (numbers stay

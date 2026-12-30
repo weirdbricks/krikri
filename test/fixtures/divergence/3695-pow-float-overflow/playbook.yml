@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ 10 | pow(1000) | to_json }}"
+      ignore_errors: true
