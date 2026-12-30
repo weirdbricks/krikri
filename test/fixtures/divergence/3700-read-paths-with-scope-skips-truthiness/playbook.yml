@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    flag: false
+    d:
+      a: ok
+      b: "{{ lookup('pipe', 'false') }}"
+  tasks:
+    - debug:
+        msg: "{{ lookup('template', 'lazy_and.j2') | trim }}"

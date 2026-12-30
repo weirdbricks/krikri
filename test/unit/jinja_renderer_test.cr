@@ -112,6 +112,19 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     File.exists?(side).must_equal(false)
   end
 
+  it "keeps a lazy container's members unrendered for truthiness and membership expressions (issue #3700)" do
+    side = PluginSpecHelper.tmp_path("issue3700_truthiness_side_effect")
+    v = Hash(String, JSON::Any).new
+    v["flag"] = JSON::Any.new(false)
+    v["d"] = JSON.parse(%({"a": "ok", "b": "{{ lookup('pipe', 'touch #{side}') }}"}))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    renderer.render("{% if true %}{{ d and flag }}{% endif %} literal").must_equal("False literal")
+    renderer.render("{{ not d }}").must_equal("False")
+    renderer.render("{{ 'a' in d }}").must_equal("True")
+    File.exists?(side).must_equal(false)
+  end
+
   it "renders the member chosen by a dynamic subscript key under a default filter (issue #3168)" do
     v = Hash(String, JSON::Any).new
     v["version"] = JSON::Any.new("7.2")
