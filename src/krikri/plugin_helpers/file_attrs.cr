@@ -161,7 +161,8 @@ module Krikri
       # fail_json(path=..., msg='mode must be in octal or symbolic form',
       # details=to_native(ValueError)).
       private def apply_mode(path : String, mode : String, check_mode : Bool) : {Bool, PluginResult?}
-        current = before_mode(path)
+        stat = raw_lstat(path)
+        current = stat ? (stat.st_mode & 0o7777).to_i32 : nil
 
         if numeric = parse_mode(mode)
           return {false, nil} if current == numeric
@@ -173,9 +174,9 @@ module Krikri
         if clause = invalid_symbolic_clause(mode)
           return {false, mode_failure(path, clause)}
         end
-        return {false, nil} unless current
+        return {false, nil} unless stat
 
-        target = resolve_symbolic_mode(current, mode)
+        target = resolve_symbolic_mode(stat.st_mode.to_i32, mode)
         return {false, nil} if current == target
         return {true, nil} if check_mode
 

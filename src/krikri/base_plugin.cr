@@ -1614,10 +1614,17 @@ module Krikri
     # (issue #1851, mjcramer.java). plugins/file.cr's own comparison grew a
     # raw-lstat helper for the same reason; this is the shared copy/template
     # counterpart.
-    protected def lstat_mode_bits(path : String) : Int32?
+    # The raw st_mode, file-type bits included: symbolic mode resolution needs
+    # S_IFDIR to decide whether `X` applies, the way basic.py's
+    # _get_octal_mode_from_symbolic_perms checks stat.S_ISDIR.
+    protected def lstat_raw_mode(path : String) : Int32?
       s = uninitialized LibC::Stat
       return nil unless LibC.lstat(path, pointerof(s)) == 0
-      (s.st_mode & 0o7777).to_i32
+      s.st_mode.to_i32
+    end
+
+    protected def lstat_mode_bits(path : String) : Int32?
+      lstat_raw_mode(path).try(&.&(0o7777))
     end
 
     # basic.py's '0%03o' permission mode rendering (see #add_path_info's
@@ -2739,12 +2746,13 @@ module Krikri
       {raw_users.to_s, permlist, opers}
     end
 
-    protected def resolve_symbolic_mode(current : Int32, symbolic : String) : Int32
+    protected def resolve_symbolic_mode(current : Int32, symbolic : String, is_directory : Bool = false) : Int32
       validate_symbolic_mode(symbolic)
       # Python's _symbolic_mode_to_octal works on stat.S_IMODE(st.st_mode),
       # so a caller holding a raw st_mode (file.cr's mode_param_changed?
       # passes info.st_mode) must not lose the comparison to the file-type
       # bits an '=' clause's mask deliberately drops.
+      directory = is_directory || (current & LibC::S_IFMT) == LibC::S_IFDIR
       new_mode = current & 0o7777
       umask = creation_umask
       rev_umask = umask ^ 0o7777
@@ -2755,7 +2763,7 @@ module Krikri
         permlist.each_with_index do |perms, index|
           op = opers[index]? || '='
           users.each_char do |user|
-            mode_to_apply = symbolic_perms_to_bits(new_mode, user, perms, use_umask, rev_umask)
+            mode_to_apply = symbolic_perms_to_bits(new_mode, user, perms, use_umask, rev_umask, directory)
             new_mode = apply_symbolic_operation(user, op, mode_to_apply, new_mode)
           end
         end
@@ -2763,8 +2771,8 @@ module Krikri
       new_mode & 0o7777
     end
 
-    private def symbolic_perms_to_bits(mode : Int32, user : Char, perms : String, use_umask : Bool, rev_umask : Int32) : Int32 # ameba:disable Metrics/CyclomaticComplexity
-      apply_x = (mode & 0o111) != 0
+    private def symbolic_perms_to_bits(mode : Int32, user : Char, perms : String, use_umask : Bool, rev_umask : Int32, is_directory : Bool) : Int32 # ameba:disable Metrics/CyclomaticComplexity
+      apply_x = is_directory || (mode & 0o111) != 0
       bits = 0
       base_read = case user
                   when 'u' then 0o400
@@ -2994,8 +3002,9 @@ module Krikri
     # them (octal literal or symbolic) the way basic.py's
     # set_mode_if_different does.
     private def current_and_target_mode_bits(path : String, info : File::Info, mode : String) : {Int32, Int32}
-      current_bits = lstat_mode_bits(path) || (info.permissions.value.to_i & 0o7777)
-      target_bits = mode =~ /\A0?[0-7]{1,4}\z/ ? mode.to_i(8) : resolve_symbolic_mode(current_bits, mode)
+      raw_mode = lstat_raw_mode(path)
+      current_bits = raw_mode ? (raw_mode & 0o7777) : (info.permissions.value.to_i & 0o7777)
+      target_bits = mode =~ /\A0?[0-7]{1,4}\z/ ? mode.to_i(8) : resolve_symbolic_mode(raw_mode || current_bits, mode)
       {current_bits, target_bits}
     end
 

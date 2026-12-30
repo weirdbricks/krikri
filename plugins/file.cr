@@ -3157,7 +3157,7 @@ module Krikri
       if mode = @params["mode"]?
         if mode_param_changed?(info.st_mode.to_i32, mode, skip_mode: skip_mode)
           current_bits = info.st_mode.to_i32 & 0o7777
-          target_bits = mode =~ /^0?\d+$/ ? mode.to_i(8) : resolve_symbolic_mode(current_bits, mode)
+          target_bits = mode =~ /^0?\d+$/ ? mode.to_i(8) : resolve_symbolic_mode(info.st_mode.to_i32, mode)
           before["mode"] = JSON::Any.new("0#{current_bits.to_s(8).rjust(3, '0')}")
           after["mode"] = JSON::Any.new("0#{target_bits.to_s(8).rjust(3, '0')}")
         end

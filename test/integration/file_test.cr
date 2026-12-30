@@ -632,6 +632,29 @@ describe "file plugin" do
       (mode_bits(path) & 0o100).must_equal(0o100)
     end
 
+    it "applies symbolic X to a directory even without current execute bits" do
+      path = tmp_path("symbolic-X-dir")
+      Dir.mkdir(path)
+      File.chmod(path, 0o400)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "u=rwX,g=rX,o=rX"})
+
+      assert_not_failed(result)
+      result["changed"].as_bool.must_equal(true)
+      mode_bits(path).must_equal(0o755)
+    end
+
+    it "keeps symbolic X off a non-directory without current execute bits" do
+      path = tmp_path("symbolic-X-file")
+      File.write(path, "x")
+      File.chmod(path, 0o400)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "u=rwX,g=rX,o=rX"})
+
+      assert_not_failed(result)
+      mode_bits(path).must_equal(0o644)
+    end
+
     it "fails on an invalid symbolic mode with Ansible's message" do
       path = tmp_path("invalid-mode.txt")
       File.write(path, "hi")
