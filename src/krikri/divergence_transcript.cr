@@ -147,12 +147,12 @@ module Krikri
     # Ansible's per-task staging directory (issue #2314): the shell plugin's own
     # mkdtemp dir is named `ansible-tmp-<time.time()>-<pid>-<rand48>`, so both
     # the name and the staged `source` file inside it are drawn at random on
-    # every run - by either engine. A module handed such a copy (unarchive's
-    # "failed to unpack %s to %s", its extract_results.cmd, the action plugin's
-    # `_transfer_file`) names it in its result, so only that directory name is
-    # replaced: `.ansible/tmp`, the staged basename and every message around it
-    # still have to match.
-    STAGED_ANSIBLE_TMP = /(\/\.ansible\/tmp\/)ansible-tmp-[\d.]+-\d+-\d+(?=\/)/
+    # every run - by either engine. It sits under the configured remote_tmp
+    # (~/.ansible/tmp by default, but ANSIBLE_REMOTE_TMP/ansible.cfg can move
+    # that base, issue #3749), so only the directory name after any separator
+    # is replaced: the configured base, the staged basename and every message
+    # around it still have to match.
+    STAGED_ANSIBLE_TMP = /(\/)ansible-tmp-[\d.]+-\d+-\d+(?=\/)/
     STAGED_ANSIBLE_RND = "\\1ansible-tmp-<RND>"
 
     # fetch_file's staged download (issue #3557): the URL download apt's

@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "r.src": "/tmp/remotetmp/ansible-tmp-<RND>/.source.txt"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -22,6 +22,8 @@ private ANSIBLE_ENV_KEYS = %w[
   ANSIBLE_ROLES_PATH
   ANSIBLE_LIBRARY
   ANSIBLE_REMOTE_USER
+  ANSIBLE_REMOTE_TMP
+  ANSIBLE_REMOTE_TEMP
   ANSIBLE_SSH_ARGS
   ANSIBLE_FORKS
   ANSIBLE_POLL_INTERVAL
@@ -82,6 +84,22 @@ describe "ansible.cfg reading" do
 
     with_ansible_cfg("[defaults]\n") do
       Krikri::AnsibleConfig.python_interpreter_setting.must_be_nil
+    end
+  end
+
+  it "reads the shell remote_tmp setting from env over [defaults] remote_tmp" do
+    with_ansible_cfg("[defaults]\nremote_tmp = /tmp/cfg-remote\n") do
+      Krikri::AnsibleConfig.remote_tmp_setting.must_equal("/tmp/cfg-remote")
+
+      ENV["ANSIBLE_REMOTE_TEMP"] = "/tmp/temp-remote"
+      Krikri::AnsibleConfig.remote_tmp_setting.must_equal("/tmp/temp-remote")
+
+      ENV["ANSIBLE_REMOTE_TMP"] = "/tmp/tmp-remote"
+      Krikri::AnsibleConfig.remote_tmp_setting.must_equal("/tmp/tmp-remote")
+    end
+
+    with_ansible_cfg("[defaults]\n") do
+      Krikri::AnsibleConfig.remote_tmp_setting.must_be_nil
     end
   end
 

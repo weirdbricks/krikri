@@ -2064,16 +2064,23 @@ module Krikri
     # printed `/root/.ansible/tmp/ansible-tmp-<...>/.source.txt`; live-
     # verified vs 2.21.6 that the extension follows Python's
     # `os.path.splitext(dest)[1]`: none for `destnoext`, `.conf` for
-    # `dest.conf`, `.hidden` for `kpg3108-.hidden`). remote_tmp defaults to
-    # ~/.ansible/tmp of the remote user - the user the plugin process runs
-    # as. Krikri's write flow stages wherever it needs to, but the ECHO is
-    # reported in Ansible's shape. The `~` MUST go through
-    # BasePlugin#expand_tilde ($HOME first, then the passwd entry - the
-    # same order Python's os.path.expanduser uses for it): Crystal's own
-    # File.expand_path does NOT expand a leading tilde at all.
+    # `dest.conf`, `.hidden` for `kpg3108-.hidden`). The staged path sits
+    # under the shell plugin's configured remote_tmp option (issue #3749),
+    # which the executor resolves from the ansible_remote_tmp var or the
+    # controller's ANSIBLE_REMOTE_TMP/[defaults] remote_tmp and ships in
+    # the wire vars; the default is ~/.ansible/tmp of the user the plugin
+    # process runs as. The action plugin's _remote_expand_user expands a
+    # leading `~` against the target user's passwd entry (not $HOME), so
+    # use remote_expand_tilde here, and the target shell expands `$VAR`
+    # fragments just as expand_dollar_vars does for the module's tmpdir.
+    # Krikri's write flow stages wherever it needs to, but the ECHO is
+    # reported in Ansible's shape.
     protected def staged_src_echo(dest : String) : String
+      configured = @vars["ansible_remote_tmp"]?.try(&.as_s?)
+      base = configured && !configured.empty? ? configured : "~/.ansible/tmp"
+      base = expand_dollar_vars(remote_expand_tilde(base))
       random = Random.rand(100_000_000_000_000..999_999_999_999_999)
-      expand_tilde("~/.ansible/tmp/ansible-tmp-#{sprintf("%.7f", Time.local.to_unix_f)}-#{Process.pid}-#{random}/.source#{File.extname(dest)}")
+      File.join(base, "ansible-tmp-#{sprintf("%.7f", Time.local.to_unix_f)}-#{Process.pid}-#{random}", ".source#{File.extname(dest)}")
     end
 
     # The OTHER `~` expansion: ActionBase._remote_expand_user, which
