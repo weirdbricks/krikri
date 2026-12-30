@@ -1,0 +1,6 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: omit filter does not exist
+      debug:
+        msg: "{{ {'a': 1, 'b': 2} | omit('a') }}"

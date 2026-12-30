@@ -115,8 +115,17 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ 'a/b/' | dirname }}").must_equal("a/b")
   end
 
+  # ansible-core exposes `omit` only as the magic variable; there is no
+  # `omit` filter, so real 2.21.6 refuses `| omit` at template compile time
+  # with "No filter named 'omit'." (issue #3676).
+  it "does not register an omit filter real ansible-core lacks" do
+    KrikriJinja.default_known_filter?("omit").must_equal(false)
+    assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1, 'b': 2} | omit('a') }}")
+    end
+  end
+
   it "registers the collection filters and Ansible value helpers" do
-    render("{{ {'a': 1, 'b': 2} | omit('a') | tojson }}").must_equal(%({"b": 2}))
     render("{{ [] | mandatory }}").must_equal("[]")
     # A defined null is NOT undefined: Ansible's mandatory passes a null
     # through (rendering empty) and fails only on a genuinely undefined
