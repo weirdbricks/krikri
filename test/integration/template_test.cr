@@ -248,6 +248,23 @@ describe "template plugin param coverage" do
     ensure
       delete_files(src, dest, playbook)
     end
+
+    it "fails the task on an explicitly empty newline_sequence" do
+      # Verified against ansible-core 2.21.6 (issue #3739): only a MISSING
+      # key defaults to "\n"; an explicit "" fails the allowed-value check.
+      src = tmp_path("nl_empty.j2")
+      dest = tmp_path("nl_empty.out")
+      File.write(src, "A\nB\n")
+
+      playbook = render_playbook(src, dest, "newline_sequence: \"\"")
+
+      output = run_playbook(playbook)
+
+      output.must_include("newline_sequence needs to be one of")
+      File.exists?(dest).must_equal(false)
+    ensure
+      delete_files(src, dest, playbook)
+    end
   end
 
   describe "output_encoding: (default utf-8)" do

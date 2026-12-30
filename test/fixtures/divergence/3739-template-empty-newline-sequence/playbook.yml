@@ -1,0 +1,9 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template empty newline sequence
+      ansible.builtin.template:
+        src: t.j2
+        dest: "{{ playbook_dir }}/out.txt"
+        newline_sequence: ""

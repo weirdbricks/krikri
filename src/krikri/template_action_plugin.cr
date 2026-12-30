@@ -241,9 +241,11 @@ module Krikri
       # a whitespace-only string as unset, and "\r"/"\r\n" are ALL
       # whitespace - newline_sequence: "\r\n" silently fell back to the
       # "\n" default and the CRLF conversion never ran. Only a missing
-      # key or a truly empty value means "use the default".
+      # key means "use the default": Ansible's `args.get(..., default)`
+      # keeps an explicit empty string, which then fails the allowed-value
+      # check like any other invalid value.
       raw_sequence = @params["newline_sequence"]?
-      newline_sequence = (raw_sequence.nil? || raw_sequence.empty?) ? "\n" : raw_sequence
+      newline_sequence = raw_sequence.nil? ? "\n" : raw_sequence
       case newline_sequence
       when "\\n"    then newline_sequence = "\n"
       when "\\r"    then newline_sequence = "\r"
