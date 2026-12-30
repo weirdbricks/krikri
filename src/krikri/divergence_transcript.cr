@@ -1,5 +1,6 @@
 require "system/user"
 require "system/group"
+require "./plugin_helpers/getfqdn"
 
 # Shared transcript handling for the divergence regression corpus.
 #
@@ -255,6 +256,12 @@ module Krikri
     ID_LABEL          = "<ID>"
     HOSTNAME_LABEL    = "<HOSTNAME>"
 
+    # `ansible_fqdn` is socket.getfqdn(), which can differ from the machine's
+    # hostname (a CI host whose address reverse-resolves to an IPv6 link-local
+    # name); both identify the running machine, so both collapse to
+    # <HOSTNAME>.
+    RUNNING_FQDN = PluginHelpers::Getfqdn.lookup(System.hostname)
+
     # The ssh host keys a `setup` fact gather finds depend on whether the
     # machine runs sshd (issue #2379 recorded `[]` on a key-less laptop; a
     # server lists ansible_ssh_host_key_*_public). Only the bracketed list of
@@ -346,8 +353,8 @@ module Krikri
     # A `TASK [...] ***` banner is padded with asterisks to a fixed width, so
     # a hostname in the task name changes the star count with its length.
     # Only banners that name the recorded or running hostname are collapsed.
-    def self.mask_banner_padding(text : String, hostname : String) : String
-      names = [RECORDED_HOSTNAME, hostname].reject(&.empty?).uniq!
+    def self.mask_banner_padding(text : String, hostnames : Array(String)) : String
+      names = ([RECORDED_HOSTNAME] + hostnames).reject(&.empty?).uniq!
       text.gsub(/^(TASK \[[^\n]*\]) \*+$/m) do |match, caps|
         names.any? { |name| caps[1].includes?(name) } ? "#{caps[1]} ***" : match
       end
@@ -359,8 +366,13 @@ module Krikri
     # a whole quoted value, `(item=NAME)`, or after `/`, `-` or `: ` - never
     # as a bare word such as a host label in `changed: [host]`, which both
     # engines already agree on.
-    def self.mask_hostname(text : String, hostname : String) : String
+    def self.mask_hostname(text : String, hostnames : Array(String)) : String
       text = text.gsub(Regex.new("(?<![A-Za-z0-9])#{Regex.escape(RECORDED_HOSTNAME)}(?![A-Za-z0-9])"), HOSTNAME_LABEL)
+      hostnames.each { |hostname| text = mask_running_hostname(text, hostname) }
+      text
+    end
+
+    private def self.mask_running_hostname(text : String, hostname : String) : String
       return text if hostname.empty? || hostname == RECORDED_HOSTNAME
       name = Regex.escape(hostname)
       text = text.gsub(Regex.new(%((\\\\?["'])#{name}\\1)), "\\1#{HOSTNAME_LABEL}\\1")
@@ -369,6 +381,10 @@ module Krikri
       # `hostname = NAME\\n` inside a JSON-escaped diff string (a literal
       # backslash-n; a real line `hostname = NAME` keeps comparing).
       text.gsub(Regex.new(%((= )#{name}(?=\\\\\\\\n))), "\\1#{HOSTNAME_LABEL}")
+    end
+
+    private def self.default_fqdn(hostname : String) : String
+      hostname == System.hostname ? RUNNING_FQDN : ""
     end
 
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the
@@ -385,7 +401,8 @@ module Krikri
     # pinned verbatim.
     def self.normalize(text : String, work_dir : String, hostname : String = System.hostname,
                        cores : Array(Int64) = running_cores,
-                       user : String = current_user) : String
+                       user : String = current_user,
+                       fqdn : String = default_fqdn(hostname)) : String
       text = text.gsub(BOOLEAN_ENUMERATION) do |_match, captures|
         "#{captures[1]}#{captures[2].to_s.split(", ").sort!.join(", ")}"
       end
@@ -427,15 +444,16 @@ module Krikri
       text = text.gsub(ANSIBLE_MODULE_LOCATION, "\\1#{ANSIBLE_ENV_VALUE}")
       text = text.gsub(ANSIBLE_EXECUTABLE, "\\1#{ANSIBLE_ENV_VALUE}")
       text = text.gsub(ANSIBLE_PYYAML, "\\1#{ANSIBLE_ENV_VALUE}")
-      unless hostname.empty?
-        text = text.gsub("on #{hostname}'s Python ", "on #{HOST}'s Python ")
+      hostnames = [hostname, fqdn].reject(&.empty?).uniq!
+      hostnames.each do |name|
+        text = text.gsub("on #{name}'s Python ", "on #{HOST}'s Python ")
       end
       text = text.gsub(SSH_HOST_KEYS) { |_match, caps| "#{caps[1]}#{SSH_HOST_KEYS_LABEL}" }
       text = mask_identity(text)
       text = mask_cores(text, cores)
       text = mask_user_names(text, user)
-      text = mask_banner_padding(text, hostname)
-      text = mask_hostname(text, hostname)
+      text = mask_banner_padding(text, hostnames)
+      text = mask_hostname(text, hostnames)
       return text if work_dir.empty?
       # Only rewrite *work_dir* when it is a whole path, not a prefix of a
       # longer one: a lookalike sibling like `<work_dir>-lookalike` or
