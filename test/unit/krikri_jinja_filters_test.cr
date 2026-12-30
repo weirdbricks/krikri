@@ -450,6 +450,8 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ [1, 2, 3, 4, 5] | shuffle(seed='host1') | join(',') }}").must_equal("5,3,1,2,4")
     render("{{ [1, 2, 3, 4, 5] | shuffle(seed=42) | join(',') }}").must_equal("4,2,3,5,1")
     render("{{ 'abcdef' | shuffle(seed='x') | join }}").must_equal("ebadcf")
+    # Python bool subclasses int, so Random(True) is Random(1), not "True".
+    render("{{ [1, 2, 3, 4, 5] | shuffle(true) | join(',') }}").must_equal("3,4,5,1,2")
   end
 
   it "raises on first/last of an empty sequence" do
