@@ -610,7 +610,7 @@ src/krikri/var_origin.cr	engine	-	pending	-	-	-	-	-
 src/krikri/variable_substitutor.cr	engine	-	pending	-	-	-	-	-
 src/krikri/variable_substitutor/array_slicer.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	5f72296821fb2e9f35594e1757f5975b065056e593ceb33e71bafc1393a87727	-	clean: audited with variable_substitutor group; no confirmed findings
 src/krikri/variable_substitutor/comparison_evaluator.cr	engine	engine:variable_substitutor	findings	0.9.4293	2de9d00544	451c3c8c6e35c3c6a02c73104d43a5c75d8dd7676322d50dbf7e9577ea9396f7	#3703,#3717,#3718	NaN ordering returns true; quality: split_outside_quotes escapes, bare rescue in evaluate_structured
-src/krikri/variable_substitutor/expression_evaluator.cr	engine	engine:variable_substitutor	findings	0.9.4293	2de9d00544	2a0742145492aa9fce2febee59667243f00b5fd7bf2d3af4ddcc8488fcb42a62	#3678,#3679,#3680,#3681,#3704,#3705	26 parity + 16 quality across variable_substitutor group; expression_evaluator: ternary double eval, probe side effects, lookup chained method retag, literal-array slice, side_effecting_call dup, stale/mangled comments
+src/krikri/variable_substitutor/expression_evaluator.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	2a0742145492aa9fce2febee59667243f00b5fd7bf2d3af4ddcc8488fcb42a62	#3678,#3679,#3680,#3681,#3704,#3705	26 parity + 16 quality across variable_substitutor group; expression_evaluator: ternary double eval, probe side effects, lookup chained method retag, literal-array slice, side_effecting_call dup, stale/mangled comments
 src/krikri/variable_substitutor/expression_read_paths.cr	engine	engine:variable_substitutor	findings	0.9.4293	2de9d00544	086d428e063768c769c495fd0d22849c0986fa47511088cb2fd35d12ab93652c	#3700,#3701,#3702,#3711,#3712,#3713	lazy narrowing: with_scope shapes, truthiness not object-only, FQCN object_only_test; quality: broad rescue, dead branch, record drops bare-name reads
 src/krikri/variable_substitutor/filter_core.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	166188b5e5e0bfee1acb543f7d0ef60cb4b00a278954794d528406eed06fa5dc	#3682,#3683,#3684,#3685,#3686,#3687,#3688,#3689,#3690,#3691,#3692,#3693,#3694,#3695,#3696,#3697,#3706,#3707	filter_core parity: realpath, urlsplit (4), commonpath, expandvars, hash, to_uuid, set filters (2), human_to_bytes, relpath, pow, rekey_on_member, version regexes; quality: from_json rescue, to_yaml drift
 src/krikri/variable_substitutor/filter_engine.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	6f3ea70f8b59358280030538b8c8ff11d4794f0837335494aa286b368bb8bc92	-	clean: audited with variable_substitutor group; no confirmed findings
@@ -2324,6 +2324,7 @@ test/fixtures/divergence/3652-dict2items-unhashable-key-name/	divergence-case	co
 test/fixtures/divergence/3653-crypto-filter-type-message/	divergence-case	corpus:3653-crypto-filter-type-message	pending	-	-	-	-	-
 test/fixtures/divergence/3654-openssl-privatekey-info-args/	divergence-case	corpus:3654-openssl-privatekey-info-args	pending	-	-	-	-	-
 test/fixtures/divergence/3659-regex-match-type-ignored/	divergence-case	corpus:3659-regex-match-type-ignored	pending	-	-	-	-	-
+test/fixtures/divergence/3680-lookup-chained-method-json-retag/	divergence-case	corpus:3680-lookup-chained-method-json-retag	pending	-	-	-	-	-
 test/fixtures/divergence/3682-realpath-dangling-symlink/	divergence-case	corpus:3682-realpath-dangling-symlink	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4244,6 +4245,7 @@ test/integration/divergence_cases/3652-dict2items-unhashable-key-name.cr	diverge
 test/integration/divergence_cases/3653-crypto-filter-type-message.cr	divergence-case	corpus:3653-crypto-filter-type-message	pending	-	-	-	-	-
 test/integration/divergence_cases/3654-openssl-privatekey-info-args.cr	divergence-case	corpus:3654-openssl-privatekey-info-args	pending	-	-	-	-	-
 test/integration/divergence_cases/3659-regex-match-type-ignored.cr	divergence-case	corpus:3659-regex-match-type-ignored	pending	-	-	-	-	-
+test/integration/divergence_cases/3680-lookup-chained-method-json-retag.cr	divergence-case	corpus:3680-lookup-chained-method-json-retag	pending	-	-	-	-	-
 test/integration/divergence_cases/3682-realpath-dangling-symlink.cr	divergence-case	corpus:3682-realpath-dangling-symlink	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-

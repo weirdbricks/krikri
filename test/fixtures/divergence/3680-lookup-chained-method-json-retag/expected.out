@@ -1,0 +1,26 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [env lookup chained upper] ************************************************
+ok: [localhost] => {
+    "msg": "TRUE"
+}
+
+TASK [file lookup chained upper] ***********************************************
+ok: [localhost] => {
+    "msg": "TRUE"
+}
+
+TASK [env lookup chained upper in a condition] *********************************
+ok: [localhost] => {
+    "msg": "conditional-true"
+}
+
+TASK [file lookup chained upper in a condition] ********************************
+ok: [localhost] => {
+    "msg": "conditional-true"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

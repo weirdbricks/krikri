@@ -1768,6 +1768,17 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     File.delete(path)
   end
 
+  it "keeps JSON-looking scalar lookup text a string when a chained method applies (issue #3680)" do
+    path = PluginSpecHelper.tmp_path("lookup_chained_json_text.txt")
+    File.write(path, "true")
+
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    evaluator.evaluate(%(lookup('file', '#{path}').upper())).must_equal("TRUE")
+    evaluator.evaluate(%(lookup('file', '#{path}').upper() | lower)).must_equal("true")
+    File.delete(path)
+  end
+
   it "still routes lookup(...) | default(...) through the filter-chain dispatch, not the method-suffix one" do
     # Regression guard for the fix above: a bare mustache lookup(...)
     # whose "suffix" is actually a ` | filter` pipe, not a `.method()`
