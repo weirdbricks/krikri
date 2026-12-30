@@ -1,0 +1,21 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x: XVAL
+  tasks:
+    - name: template with header delimiter overrides
+      ansible.builtin.template:
+        src: templates/delims.j2
+        dest: "{{ playbook_dir }}/out-delims.txt"
+    - name: cat rendered delimiters
+      ansible.builtin.command: cat "{{ playbook_dir }}/out-delims.txt"
+      register: rendered
+    - name: show rendered delimiters
+      ansible.builtin.debug:
+        var: rendered.stdout
+    - name: template with unknown header key
+      ansible.builtin.template:
+        src: templates/bogus.j2
+        dest: "{{ playbook_dir }}/out-bogus.txt"

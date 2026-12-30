@@ -374,7 +374,8 @@ module Krikri
       # normalized LF copy read `changed` (issue #2353). Verbatim content is
       # also what makes a non-UTF-8 source land byte-identical.
       would_render = template_engine_would_render?(template_content)
-      protect_newlines = would_render && newline_sequence != "\n"
+      effective_newline_sequence = directive_newline_sequence_peek(template_content) || newline_sequence
+      protect_newlines = would_render && effective_newline_sequence != "\n"
       rendered_content = if would_render
                            source = Krikri.escape_user_markers(template_content)
                            source = escape_newline_mark(source) if protect_newlines
@@ -430,7 +431,7 @@ module Krikri
       # comes out fully CR-converted (kpg issue #1072: the difference
       # surfaced in a failed copy deployment's reported source checksum).
       if protect_newlines
-        rendered_content = rendered_content.split(/\r\n|\r|\n/).join(newline_sequence)
+        rendered_content = rendered_content.split(/\r\n|\r|\n/).join(effective_newline_sequence)
         rendered_content = restore_output_newlines(rendered_content)
       end
 
@@ -597,19 +598,38 @@ module Krikri
 
     private def render_template_body(template_content : String, template_path : String,
                                      protect_newlines : Bool) : String?
-      directive_overrides, content = extract_jinja2_directive(template_content)
-      content = rewrite_jinja_compat(content) unless custom_delimiters?
-
+      directive, content = extract_jinja2_directive(template_content)
+      block_start = directive.block_start_string || delimiter_param("block_start_string", "{%")
+      block_end = directive.block_end_string || delimiter_param("block_end_string", "%}")
+      var_start = directive.variable_start_string || delimiter_param("variable_start_string", "{{")
+      var_end = directive.variable_end_string || delimiter_param("variable_end_string", "}}")
+      comment_start = directive.comment_start_string || delimiter_param("comment_start_string", "{#")
+      comment_end = directive.comment_end_string || delimiter_param("comment_end_string", "#}")
+      trim_blocks = case value = directive.trim_blocks
+                    when nil then jinja_bool_param(@trim_blocks_param, default: true)
+                    else          value
+                    end
+      lstrip_blocks = case value = directive.lstrip_blocks
+                      when nil then jinja_bool_param(@lstrip_blocks_param, default: false)
+                      else          value
+                      end
+      if directive.present?
+        unless [block_start, var_start, comment_start].uniq.size == 3
+          raise Jinja2DirectiveError.new(TemplateSyntaxErrorText.wrap("Block, variable and comment start strings must be different."))
+        end
+      end
       options = KrikriJinja::LexerOptions.new(
-        block_start: delimiter_param("block_start_string", "{%"),
-        block_end: delimiter_param("block_end_string", "%}"),
-        var_start: delimiter_param("variable_start_string", "{{"),
-        var_end: delimiter_param("variable_end_string", "}}"),
-        comment_start: delimiter_param("comment_start_string", "{#"),
-        comment_end: delimiter_param("comment_end_string", "#}"),
-        trim_blocks: directive_overrides.fetch("trim_blocks", jinja_bool_param(@trim_blocks_param, default: true)),
-        lstrip_blocks: directive_overrides.fetch("lstrip_blocks", jinja_bool_param(@lstrip_blocks_param, default: false))
+        block_start: block_start,
+        block_end: block_end,
+        var_start: var_start,
+        var_end: var_end,
+        comment_start: comment_start,
+        comment_end: comment_end,
+        trim_blocks: trim_blocks,
+        lstrip_blocks: lstrip_blocks,
+        keep_trailing_newline: directive.keep_trailing_newline || false
       )
+      content = rewrite_jinja_compat(content) unless custom_delimiters?(options)
       @render_lexer_options = options
 
       # Same deferred filter_plugins trigger as the bridge entries (see
@@ -2846,101 +2866,185 @@ module Krikri
       paths
     end
 
-    # True when any of the six Jinja delimiter-string task params (Ansible's block_start_string/...) is set to a non-default value.
-    # The text-level Jinja compat rewrites (#rewrite_jinja_compat's
-    # JOIN_METHOD/SPLIT_METHOD/TAG_IF_ELIF/FOR_TUPLE_PARENS regexes) hard-code the
-    # classic delimiter shapes; with custom delimiters those byte
+    # True when any of the six Jinja delimiter strings differs from Jinja's
+    # default. The text-level Jinja compat rewrites (#rewrite_jinja_compat's
+    # JOIN_METHOD/SPLIT_METHOD/TAG_IF_ELIF/FOR_TUPLE_PARENS regexes) hard-code
+    # the classic delimiter shapes; with custom delimiters those byte
     # sequences are literal template text, and rewriting them would
     # corrupt the output - so the whole rewrite pass is skipped for such
     # templates.
-    private def custom_delimiters? : Bool
-      {
-        {"block_start_string", "{%"},
-        {"block_end_string", "%}"},
-        {"variable_start_string", "{{"},
-        {"variable_end_string", "}}"},
-        {"comment_start_string", "{#"},
-        {"comment_end_string", "#}"},
-      }.any? do |name, default|
-        raw = @params[name]?
-        !raw.nil? && !raw.empty? && raw != default
-      end
+    private def custom_delimiters?(options : KrikriJinja::LexerOptions) : Bool
+      options.block_start != "{%" || options.block_end != "%}" ||
+        options.var_start != "{{" || options.var_end != "}}" ||
+        options.comment_start != "{#" || options.comment_end != "#}"
     end
 
     # Parses a leading `#jinja2: key:value, key2:value2` directive line
-    # (only recognized on the template's literal first line, matching
-    # Ansible) into a {key => bool} overrides hash, and returns the
-    # template content with that line removed. Only trim_blocks/
-    # lstrip_blocks are understood (the only options this directive
-    # parser maps); an unrecognized key is ignored rather than raising -
-    # Ansible supports a couple of others (keep_trailing_newline,
-    # variable_start_string, ...) this directive parser doesn't map
-    # (the delimiter strings are honored as TASK params instead, see
-    # #delimiter_param). No directive line at all returns an empty
-    # overrides hash and the template unchanged.
+    # (only recognized at the template's literal start, matching
+    # Ansible) into the full TemplateOverrides field set, and returns the
+    # template content with that line removed. Every failure Ansible's
+    # TemplateOverrides._extract_template_overrides raises - missing
+    # newline, empty pair, missing separator, unknown key, ast.literal_eval
+    # failure, or dataclass type validation - becomes a
+    # Jinja2DirectiveError carrying the bare "Syntax error in template: ..."
+    # text, so the executor emits the template-file Origin crash shape. No
+    # directive line at all returns an absent directive and the template
+    # unchanged.
     #
     # The VALUE goes through Ansible's own pipeline: ast.literal_eval on
-    # the raw text, then TemplateOverrides' dataclass post-init type
-    # validation - so a quoted string where a bool is required dies with
-    # "Syntax error in template: TemplateOverrides.trim_blocks must be
-    # <class 'bool'> instead of <class 'str'>" (the quoted-`"true"` header
+    # the raw text (each pair as it is read), then TemplateOverrides'
+    # dataclass post-init type validation in field declaration order - so
+    # a quoted string where a bool is required dies with "Syntax error in
+    # template: TemplateOverrides.trim_blocks must be <class 'bool'>
+    # instead of <class 'str'>" (the quoted-`"true"` header
     # apolloclark.packetbeat's packetbeat-6.6.yml carries, round 1500121).
-    # True/False pass; None/int/float/str/dict/list are each reported
-    # with their own Python type name, exactly like the dataclass
-    # validator's f-string. A value literal_eval cannot parse at all
-    # (bare lowercase `true`, an identifier, ...) is real's "malformed
-    # node or string" ValueError - whose message embeds a per-process
-    # <ast.Name object at 0x...> address real itself can never reproduce
-    # across runs, so the address here is a stable placeholder and only
-    # the wording/class is matched.
+    # A value literal_eval cannot parse at all (bare lowercase `true`, an
+    # identifier, ...) is real's "malformed node or string" ValueError -
+    # whose message embeds a per-process <ast.Name object at 0x...> address
+    # real itself can never reproduce across runs, so the address here is a
+    # stable placeholder and only the wording/class is matched.
     JINJA2_DIRECTIVE_PREFIX = "#jinja2:"
 
-    private def extract_jinja2_directive(template : String) : {Hash(String, Bool), String}
-      lines = template.split('\n', 2)
-      first_line = (lines[0]? || "").strip
+    # TemplateOverrides' dataclass field declaration order. Its post-init
+    # validator walks the fields in this order, so a header with several
+    # wrong-typed values reports the first field in this list no matter
+    # which order the header listed the pairs in (issue #2467:
+    # billyrayvalentine.squid's lstrip_blocks/trim_blocks header names
+    # trim_blocks because that field comes first).
+    JINJA2_DIRECTIVE_FIELDS = {
+      "block_start_string", "block_end_string",
+      "variable_start_string", "variable_end_string",
+      "comment_start_string", "comment_end_string",
+      "line_statement_prefix", "line_comment_prefix",
+      "trim_blocks", "lstrip_blocks",
+      "newline_sequence", "keep_trailing_newline",
+    }
 
-      return {Hash(String, Bool).new, template} unless first_line.starts_with?(JINJA2_DIRECTIVE_PREFIX)
+    private struct Jinja2Directive
+      getter? present : Bool
+      getter block_start_string : String?
+      getter block_end_string : String?
+      getter variable_start_string : String?
+      getter variable_end_string : String?
+      getter comment_start_string : String?
+      getter comment_end_string : String?
+      getter line_statement_prefix : String?
+      getter line_comment_prefix : String?
+      getter trim_blocks : Bool?
+      getter lstrip_blocks : Bool?
+      getter newline_sequence : String?
+      getter keep_trailing_newline : Bool?
 
-      {directive_overrides(first_line[JINJA2_DIRECTIVE_PREFIX.size..]), lines[1]? || ""}
+      def initialize(@present : Bool = false,
+                     @block_start_string : String? = nil,
+                     @block_end_string : String? = nil,
+                     @variable_start_string : String? = nil,
+                     @variable_end_string : String? = nil,
+                     @comment_start_string : String? = nil,
+                     @comment_end_string : String? = nil,
+                     @line_statement_prefix : String? = nil,
+                     @line_comment_prefix : String? = nil,
+                     @trim_blocks : Bool? = nil,
+                     @lstrip_blocks : Bool? = nil,
+                     @newline_sequence : String? = nil,
+                     @keep_trailing_newline : Bool? = nil)
+      end
     end
 
-    # Ansible makes TWO passes over the header, and which pass fails decides
-    # which value a header with several bad ones reports: ast.literal_eval
-    # runs on every pair as the line is read (so an unparseable value in the
-    # FIRST pair dies first), then the whole kwargs set reaches the
-    # TemplateOverrides dataclass, whose post-init validation walks its
-    # FIELDS in declaration order - trim_blocks before lstrip_blocks, no
-    # matter which order the header listed them in (_jinja_bits.py's
-    # dataclass). Validating each value as it parsed instead reported the
-    # header's own order, so billyrayvalentine.squid's
-    # `lstrip_blocks: "True (or False)", trim_blocks: "True (or False)"`
-    # named lstrip_blocks where ansible-playbook names trim_blocks
-    # (issue #2467).
-    JINJA2_DIRECTIVE_BOOL_FIELDS = {"trim_blocks", "lstrip_blocks"}
+    # Reads only a valid `newline_sequence` out of the header without
+    # validating the rest of it, so the render can decide whether to protect
+    # variable-value newlines before the directive parser runs (and raises)
+    # inside the render. Any malformed header renders nil here and is
+    # reported by #extract_jinja2_directive.
+    private def directive_newline_sequence_peek(template : String) : String?
+      return nil unless template.starts_with?(JINJA2_DIRECTIVE_PREFIX)
+      eol = template.index('\n')
+      return nil unless eol
+      line = template[JINJA2_DIRECTIVE_PREFIX.size...eol].chomp('\r')
+      result : String? = nil
+      line.split(',').each do |pair|
+        key, sep, value = pair.partition(':')
+        next if sep.empty? || key.strip != "newline_sequence"
+        raw = value.strip
+        next unless python_literal_kind(raw) == "str"
+        seq = LookupPlugins.parse_template_directive_value(raw)
+        result = seq if ["\n", "\r\n", "\r"].includes?(seq)
+      end
+      result
+    end
 
-    private def directive_overrides(clauses : String) : Hash(String, Bool)
+    private def extract_jinja2_directive(template : String) : {Jinja2Directive, String}
+      unless template.starts_with?(JINJA2_DIRECTIVE_PREFIX)
+        return {Jinja2Directive.new, template}
+      end
+
+      eol = template.index('\n')
+      unless eol
+        raise directive_error("Missing newline after '#{JINJA2_DIRECTIVE_PREFIX}' override.")
+      end
+
+      line = template[JINJA2_DIRECTIVE_PREFIX.size...eol].chomp('\r')
+      rest = template[(eol + 1)..]
       literals = Hash(String, String).new
-      clauses.split(',').each do |clause|
-        key, sep, value = clause.strip.partition(':')
-        next if sep.empty?
+      pairs = line.empty? ? [""] : line.split(',')
+      pairs.each do |pair|
+        if pair.strip.empty?
+          raise directive_error("Empty '#{JINJA2_DIRECTIVE_PREFIX}' override pair not allowed.")
+        end
+        unless pair.includes?(':')
+          raise directive_error("Missing key-value separator `:` in '#{JINJA2_DIRECTIVE_PREFIX}' override pair #{python_repr_string(pair)}.")
+        end
+        key, _, value = pair.partition(':')
         key = key.strip
-        next unless JINJA2_DIRECTIVE_BOOL_FIELDS.includes?(key)
+        unless JINJA2_DIRECTIVE_FIELDS.includes?(key)
+          raise directive_error("Invalid '#{JINJA2_DIRECTIVE_PREFIX}' override key #{python_repr_string(key)}.")
+        end
         literals[key] = directive_literal!(value.strip)
       end
 
-      overrides = Hash(String, Bool).new
-      JINJA2_DIRECTIVE_BOOL_FIELDS.each do |key|
-        raw = literals[key]?
-        overrides[key] = directive_bool!(key, raw) if raw
-      end
-      overrides
+      directive = Jinja2Directive.new(
+        present: true,
+        block_start_string: directive_string_field("block_start_string", literals),
+        block_end_string: directive_string_field("block_end_string", literals),
+        variable_start_string: directive_string_field("variable_start_string", literals),
+        variable_end_string: directive_string_field("variable_end_string", literals),
+        comment_start_string: directive_string_field("comment_start_string", literals),
+        comment_end_string: directive_string_field("comment_end_string", literals),
+        line_statement_prefix: directive_string_field("line_statement_prefix", literals, allow_none: true),
+        line_comment_prefix: directive_string_field("line_comment_prefix", literals, allow_none: true),
+        trim_blocks: directive_bool_field("trim_blocks", literals),
+        lstrip_blocks: directive_bool_field("lstrip_blocks", literals),
+        newline_sequence: directive_newline_sequence_field(literals),
+        keep_trailing_newline: directive_bool_field("keep_trailing_newline", literals)
+      )
+      {directive, rest}
+    end
+
+    private def directive_error(detail : String) : Jinja2DirectiveError
+      Jinja2DirectiveError.new(TemplateSyntaxErrorText.wrap(detail))
     end
 
     # ast.literal_eval's own failure, raised while the header is still being
-    # read - see #directive_overrides for why that pass comes first.
+    # read - see #extract_jinja2_directive for why that pass comes before
+    # the dataclass validation.
     private def directive_literal!(raw : String) : String
       return raw if python_literal_kind(raw)
-      raise Jinja2DirectiveError.new(TemplateSyntaxErrorText.wrap(DIRECTIVE_MALFORMED_LITERAL))
+      raise directive_error(DIRECTIVE_MALFORMED_LITERAL)
+    end
+
+    private def directive_string_field(key : String, literals : Hash(String, String), allow_none : Bool = false) : String?
+      raw = literals[key]?
+      return nil unless raw
+      kind = python_literal_kind(raw)
+      return LookupPlugins.parse_template_directive_value(raw) if kind == "str"
+      return nil if allow_none && kind == "NoneType"
+      expected = allow_none ? "<class 'str'> or <class 'NoneType'>" : "<class 'str'>"
+      raise directive_error("TemplateOverrides.#{key} must be #{expected} instead of <class '#{kind}'>")
+    end
+
+    private def directive_bool_field(key : String, literals : Hash(String, String)) : Bool?
+      raw = literals[key]?
+      raw ? directive_bool!(key, raw) : nil
     end
 
     # The dataclass type check for one already-parsed bool-typed field:
@@ -2951,9 +3055,41 @@ module Krikri
       when "bool"
         raw == "True"
       when nil
-        raise Jinja2DirectiveError.new(TemplateSyntaxErrorText.wrap(DIRECTIVE_MALFORMED_LITERAL))
+        raise directive_error(DIRECTIVE_MALFORMED_LITERAL)
       else
-        raise Jinja2DirectiveError.new(TemplateSyntaxErrorText.wrap("TemplateOverrides.#{key} must be <class 'bool'> instead of <class '#{kind}'>"))
+        raise directive_error("TemplateOverrides.#{key} must be <class 'bool'> instead of <class '#{kind}'>")
+      end
+    end
+
+    private def directive_newline_sequence_field(literals : Hash(String, String)) : String?
+      raw = literals["newline_sequence"]?
+      return nil unless raw
+      kind = python_literal_kind(raw)
+      if kind == "str"
+        value = LookupPlugins.parse_template_directive_value(raw)
+        return value if ["\n", "\r\n", "\r"].includes?(value)
+      end
+      repr = kind == "str" ? python_repr_string(LookupPlugins.parse_template_directive_value(raw)) : raw
+      raise directive_error("TemplateOverrides.newline_sequence must be one of ('\\n', '\\r\\n', '\\r') instead of #{repr}")
+    end
+
+    # Python's repr() of a string, for the header error messages that embed
+    # {pair!r} / {key!r}.
+    private def python_repr_string(value : String) : String
+      quote = value.includes?('\'') && !value.includes?('"') ? '"' : '\''
+      String.build do |io|
+        io << quote
+        value.each_char do |char|
+          case char
+          when '\\'  then io << "\\\\"
+          when '\n'  then io << "\\n"
+          when '\r'  then io << "\\r"
+          when '\t'  then io << "\\t"
+          when quote then io << '\\' << quote
+          else            io << char
+          end
+        end
+        io << quote
       end
     end
 
