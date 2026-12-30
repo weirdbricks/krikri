@@ -1,0 +1,18 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template empty newline sequence] *****************************************
+[ERROR]: Task failed: newline_sequence needs to be one of: 
+,  or
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: template empty newline sequence
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "newline_sequence needs to be one of: \n, \r or"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
