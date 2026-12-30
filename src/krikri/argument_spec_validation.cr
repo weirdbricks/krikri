@@ -924,7 +924,7 @@ module Krikri
     # surrounding whitespace and a leading sign; NaN has no int, while
     # Infinity escapes check_type_int as an uncaught OverflowError.
     private def integral_digits(raw : String) : String?
-      text = raw.strip
+      text = Krikri.python_decimal_text(raw)
       return nil if text.empty?
       s = text.downcase
       if s.in?("inf", "+inf", "-inf", "infinity", "+infinity", "-infinity")

@@ -253,14 +253,14 @@ module Krikri
         return {0, timeout_error("<class 'str'>", "'#{raw_timeout}'")}
       end
 
-      {timeout_value(BigDecimal.new(raw_timeout.strip).to_big_i), nil}
+      {timeout_value(BigDecimal.new(Krikri.python_decimal_text(raw_timeout)).to_big_i), nil}
     end
 
     # Python Decimal's own acceptance: integral spellings such as "2.0",
     # "1e3" and " 5 " convert (what ansible-core 2.21's check_type_int uses),
     # while "1.5" is the significant-decimal-part TypeError.
     private def int_convertible?(raw : String) : Bool
-      bd = BigDecimal.new(raw.strip)
+      bd = BigDecimal.new(Krikri.python_decimal_text(raw))
       bd == BigDecimal.new(bd.to_big_i)
     rescue
       false

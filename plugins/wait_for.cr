@@ -1,5 +1,6 @@
 #!/usr/bin/env crystal
 
+require "big"
 require "json"
 require "socket"
 require "../src/krikri/base_plugin"
@@ -99,8 +100,8 @@ module Krikri
       return prepared if prepared.is_a?(PluginResult)
 
       port, path, state, compiled = prepared
-      delay = (@params["delay"]? || "0").to_i
-      timeout = (@params["timeout"]? || "300").to_i
+      delay = decimal_int(@params["delay"]? || "0", 0)
+      timeout = decimal_int(@params["timeout"]? || "300", 300)
       # Ansible budgets the delay inside the timeout: it sets end = start +
       # timeout before sleeping the delay, so with delay:2 + timeout:3 the
       # wait gives up (elapsed=3) when the 3s are up, not 5s
@@ -116,11 +117,22 @@ module Krikri
       end
     end
 
+    # AnsibleModule's type='int' conversion runs through Decimal, so the
+    # module sees the Python int for Unicode digits and whitespace (and
+    # integral decimal spellings like "3.0") alike.
+    private def decimal_int(raw : String, default : Int32) : Int32
+      bd = BigDecimal.new(Krikri.python_decimal_text(raw))
+      big = bd.to_big_i
+      bd == BigDecimal.new(big) ? big.to_i32 : default
+    rescue ArgumentError | InvalidBigDecimalException | OverflowError
+      default
+    end
+
     # The task's own arguments, or the failure that stops it before any
     # waiting: wait_for.py compiles search_regex BEFORE it checks a single
     # option, then runs its validation checks in this order.
     private def prepared_request : {Int32?, String?, String, Regex?} | PluginResult
-      port = @params["port"]?.try(&.to_i)
+      port = @params["port"]?.try { |raw| decimal_int(raw, 0) }
       # AnsibleModule's type='path' runs os.path.expanduser(os.path.expandvars())
       # before the module sees the value, so a `~` and a `$HOME` spelling
       # resolve the same way - and the resolved text is what the timeout
@@ -266,7 +278,7 @@ module Krikri
       elsif target = port
         # The stop condition is "not connectable", so a successful connect
         # means the port is still up and the poll keeps going.
-        !port_open?(target, (@params["connect_timeout"]? || "5").to_i.seconds)
+        !port_open?(target, decimal_int(@params["connect_timeout"]? || "5", 5).seconds)
       else
         false
       end

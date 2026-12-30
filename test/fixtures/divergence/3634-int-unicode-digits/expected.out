@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [wait_for unicode-digit port] *********************************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for 127.0.0.1:12
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: wait_for unicode-digit port
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 1, "msg": "Timeout when waiting for 127.0.0.1:12"}
+...ignoring
+
+TASK [show] ********************************************************************
+ok: [localhost] => {
+    "msg": "Timeout when waiting for 127.0.0.1:12"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

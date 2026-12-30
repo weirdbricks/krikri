@@ -1199,11 +1199,94 @@ module Krikri
     end
   end
 
-  # int(str) accepts optional surrounding ASCII whitespace, an optional
-  # sign, and single underscores BETWEEN digits (int('1_0') == 10,
-  # int('_1')/int('1_')/int('1__0') are ValueErrors).
+  # Python's int(str) strips only Py_UNICODE_ISSPACE characters: ASCII
+  # whitespace, U+0085 and the Unicode Zs/Zl/Zp categories. The U+001C..1F
+  # separators that str.isspace (and decimal.Decimal) also strip are rejected
+  # by int() itself, so they are not part of this set.
+  def self.python_int_whitespace?(char : Char) : Bool
+    char.ascii_whitespace? || char.ord == 0x85 || Unicode.whitespace?(char)
+  end
+
+  # decimal.Decimal trims Python str.isspace(), adding the U+001C..1F
+  # separators to int()'s whitespace set.
+  def self.python_decimal_whitespace?(char : Char) : Bool
+    python_int_whitespace?(char) || (0x1c <= char.ord <= 0x1f)
+  end
+
+  # Unicode decimal (category Nd) digit ranges, each holding one or more
+  # aligned 0..9 blocks. int() and Decimal() accept only Nd digits, never the
+  # Nl/No characters Char#number? also matches. Generated from Python 3.13's
+  # unicodedata.
+  PYTHON_DECIMAL_DIGIT_RANGES = [
+    {0x0030, 0x0039}, {0x0660, 0x0669}, {0x06F0, 0x06F9}, {0x07C0, 0x07C9},
+    {0x0966, 0x096F}, {0x09E6, 0x09EF}, {0x0A66, 0x0A6F}, {0x0AE6, 0x0AEF},
+    {0x0B66, 0x0B6F}, {0x0BE6, 0x0BEF}, {0x0C66, 0x0C6F}, {0x0CE6, 0x0CEF},
+    {0x0D66, 0x0D6F}, {0x0DE6, 0x0DEF}, {0x0E50, 0x0E59}, {0x0ED0, 0x0ED9},
+    {0x0F20, 0x0F29}, {0x1040, 0x1049}, {0x1090, 0x1099}, {0x17E0, 0x17E9},
+    {0x1810, 0x1819}, {0x1946, 0x194F}, {0x19D0, 0x19D9}, {0x1A80, 0x1A89},
+    {0x1A90, 0x1A99}, {0x1B50, 0x1B59}, {0x1BB0, 0x1BB9}, {0x1C40, 0x1C49},
+    {0x1C50, 0x1C59}, {0xA620, 0xA629}, {0xA8D0, 0xA8D9}, {0xA900, 0xA909},
+    {0xA9D0, 0xA9D9}, {0xA9F0, 0xA9F9}, {0xAA50, 0xAA59}, {0xABF0, 0xABF9},
+    {0xFF10, 0xFF19}, {0x104A0, 0x104A9}, {0x10D30, 0x10D39}, {0x11066, 0x1106F},
+    {0x110F0, 0x110F9}, {0x11136, 0x1113F}, {0x111D0, 0x111D9}, {0x112F0, 0x112F9},
+    {0x11450, 0x11459}, {0x114D0, 0x114D9}, {0x11650, 0x11659}, {0x116C0, 0x116C9},
+    {0x11730, 0x11739}, {0x118E0, 0x118E9}, {0x11950, 0x11959}, {0x11C50, 0x11C59},
+    {0x11D50, 0x11D59}, {0x11DA0, 0x11DA9}, {0x11F50, 0x11F59}, {0x16A60, 0x16A69},
+    {0x16AC0, 0x16AC9}, {0x16B50, 0x16B59}, {0x1D7CE, 0x1D7FF}, {0x1E140, 0x1E149},
+    {0x1E2F0, 0x1E2F9}, {0x1E4F0, 0x1E4F9}, {0x1E950, 0x1E959}, {0x1FBF0, 0x1FBF9},
+  ]
+
+  # The 0..9 value of a Unicode category Nd digit; nil for every other char,
+  # including No/Nl numerics such as superscripts and Roman numerals.
+  def self.python_decimal_digit_value(char : Char) : Int32?
+    cp = char.ord
+    return cp - '0'.ord if '0' <= char <= '9'
+    low = 0
+    high = PYTHON_DECIMAL_DIGIT_RANGES.size - 1
+    while low <= high
+      mid = (low + high) // 2
+      first, last = PYTHON_DECIMAL_DIGIT_RANGES[mid]
+      if cp < first
+        high = mid - 1
+      elsif cp > last
+        low = mid + 1
+      else
+        return (cp - first) % 10
+      end
+    end
+    nil
+  end
+
+  def self.python_translate_decimal_digits(text : String) : String
+    String.build do |io|
+      text.each_char do |char|
+        if digit = python_decimal_digit_value(char)
+          io << ('0'.ord + digit).unsafe_chr
+        else
+          io << char
+        end
+      end
+    end
+  end
+
+  # A string as CPython int(str) reads it: its whitespace stripped and every
+  # Unicode decimal digit mapped to ASCII.
+  def self.python_int_text(text : String) : String
+    python_translate_decimal_digits(text.strip { |char| python_int_whitespace?(char) })
+  end
+
+  # A string as ansible's Decimal-based int checker reads it (Decimal trims
+  # Python str.isspace() and accepts category Nd digits).
+  def self.python_decimal_text(text : String) : String
+    python_translate_decimal_digits(text.strip { |char| python_decimal_whitespace?(char) })
+  end
+
+  # int(str) accepts optional surrounding Unicode whitespace, an optional
+  # sign, any Unicode decimal digit, and single underscores BETWEEN digits
+  # (int('١٢') == 12, int('\u00a01') == 1; int('_1')/int('1_')/int('1__0')
+  # are ValueErrors).
   private def self.python_int_from_string(text : String) : {Int128?, String?}
-    stripped = text.strip
+    stripped = text.strip { |char| python_int_whitespace?(char) }
     body = stripped
     if body.starts_with?('+') || body.starts_with?('-')
       body = body[1..]
@@ -1211,7 +1294,7 @@ module Krikri
     unless python_int_digits?(body)
       return {nil, "invalid literal for int() with base 10: '#{text}'"}
     end
-    digits = body.delete('_')
+    digits = python_translate_decimal_digits(body).delete('_')
     digits = "-#{digits}" if stripped.starts_with?('-')
     python_int_from_digits(digits)
   end
@@ -1223,7 +1306,7 @@ module Krikri
       if char == '_'
         return false if previous_underscore
         previous_underscore = true
-      elsif char.ascii_number?
+      elsif !python_decimal_digit_value(char).nil?
         previous_underscore = false
       else
         return false

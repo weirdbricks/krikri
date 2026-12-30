@@ -555,14 +555,14 @@ module Krikri
 
       private def self.int_convertible_string?(raw : String) : Bool
         return true if Krikri.bigint_digits(raw)
-        bd = BigDecimal.new(raw.strip)
+        bd = BigDecimal.new(Krikri.python_decimal_text(raw))
         bd == BigDecimal.new(bd.to_big_i)
       rescue ArgumentError | InvalidBigDecimalException
         false
       end
 
       private def self.decimal_infinity?(raw : String) : Bool
-        case raw.strip.downcase
+        case Krikri.python_decimal_text(raw).downcase
         when "inf", "infinity", "+inf", "+infinity", "-inf", "-infinity"
           true
         else

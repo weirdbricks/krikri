@@ -35,7 +35,7 @@ module Krikri
         # A BIGINT_SENTINEL_PREFIX-marked string stands for a YAML int too
         # wide for Int64, which Decimal has no trouble with (issue #1979).
         return true if Krikri.bigint_digits(raw)
-        bd = BigDecimal.new(raw.strip)
+        bd = BigDecimal.new(Krikri.python_decimal_text(raw))
         bd == BigDecimal.new(bd.to_big_i)
       rescue
         false
