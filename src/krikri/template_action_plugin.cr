@@ -192,6 +192,12 @@ module Krikri
     # operation (issue #1603).
     @render_lexer_options : KrikriJinja::LexerOptions? = nil
 
+    # Raw trim_blocks/lstrip_blocks values from before execute's param
+    # demotion, so their native YAML types (e.g. 1.0) still reach Ansible's
+    # boolean(strict=False) predicate instead of its demoted string text.
+    @trim_blocks_param : String? = nil
+    @lstrip_blocks_param : String? = nil
+
     # Raised for an invalid `#jinja2:` directive value - Ansible's
     # TemplateOverrides dataclass post-init validation (or ast.
     # literal_eval) dying inside the template ACTION plugin. The message
@@ -205,6 +211,8 @@ module Krikri
       if failure = ensure_type_string_failure
         return failure
       end
+      @trim_blocks_param = @params["trim_blocks"]?
+      @lstrip_blocks_param = @params["lstrip_blocks"]?
       # The parser's non-string-literal markers (NON_STRING_PARAM_PREFIX)
       # arrive intact here (execute_action deliberately exempts template:)
       # because the src/dest/output_encoding conversions need the native
@@ -547,8 +555,8 @@ module Krikri
         var_end: delimiter_param("variable_end_string", "}}"),
         comment_start: delimiter_param("comment_start_string", "{#"),
         comment_end: delimiter_param("comment_end_string", "#}"),
-        trim_blocks: directive_overrides.fetch("trim_blocks", true?(@params["trim_blocks"]?, default: true)),
-        lstrip_blocks: directive_overrides.fetch("lstrip_blocks", true?(@params["lstrip_blocks"]?, default: false))
+        trim_blocks: directive_overrides.fetch("trim_blocks", jinja_bool_param(@trim_blocks_param, default: true)),
+        lstrip_blocks: directive_overrides.fetch("lstrip_blocks", jinja_bool_param(@lstrip_blocks_param, default: false))
       )
       @render_lexer_options = options
 
@@ -2901,11 +2909,13 @@ module Krikri
       template
     end
 
-    # Reads an Ansible boolean task param (`true`/`yes`/`1`/`on`),
-    # falling back to *default* when the value is absent.
-    private def true?(value : String?, default : Bool = false) : Bool
-      return default unless value
-      ["true", "yes", "1", "on"].includes?(value.downcase)
+    # Ansible's boolean(value, strict=False): every BOOLEANS_TRUE spelling
+    # (whitespace-stripped, case-insensitive y/yes/on/1/true/t) plus native
+    # true/1/1.0; anything else - including explicit null - is false, while
+    # an absent value takes *default*.
+    private def jinja_bool_param(value : String?, default : Bool) : Bool
+      return default if value.nil?
+      Krikri.lenient_boolean_true?(value)
     end
   end
 end
