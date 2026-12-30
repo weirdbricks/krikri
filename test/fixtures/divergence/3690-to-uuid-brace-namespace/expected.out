@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [to_uuid brace namespace] *************************************************
+ok: [localhost] => {
+    "msg": "\"66b2f013-1baa-5313-9c8c-e6f1182e0e90\""
+}
+
+TASK [to_uuid dashed namespace] ************************************************
+ok: [localhost] => {
+    "msg": "\"66b2f013-1baa-5313-9c8c-e6f1182e0e90\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

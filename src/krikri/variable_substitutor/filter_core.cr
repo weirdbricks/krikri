@@ -1084,9 +1084,20 @@ module Krikri
       # case, braces stripped) - invalid text is Ansible's own
       # "badly formed hexadecimal UUID string" ValueError.
       def self.to_uuid(s : String, namespace : String = "361E6D51-FAEC-444A-9079-341386DA8E2E") : String
-        UUID.v5(s, UUID.new(namespace)).to_s
+        UUID.v5(s, parse_uuid(namespace)).to_s
       rescue ArgumentError
         raise "Invalid value '#{namespace}' for 'namespace': badly formed hexadecimal UUID string"
+      end
+
+      # Python's uuid.UUID() normalizes its input before parsing: it drops any
+      # "urn:"/"uuid:" substrings, surrounding braces and every hyphen, then
+      # requires exactly 32 hex digits. Crystal's UUID.new accepts only rigid
+      # hyphenated, bare-hex or lowercase-URN spellings, so normalize first.
+      private def self.parse_uuid(value : String) : UUID
+        hex = value.gsub("urn:", "").gsub("uuid:", "")
+        hex = hex.strip("{}").delete('-')
+        raise ArgumentError.new("badly formed hexadecimal UUID string") unless hex.size == 32
+        UUID.new(hex)
       end
 
       # b64encode/b64decode - Ansible's base64 filters, with urlsafe
