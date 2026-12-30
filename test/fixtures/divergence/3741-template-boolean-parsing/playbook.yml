@@ -1,0 +1,14 @@
+# Issue #3741: template's trim_blocks/lstrip_blocks come from
+# boolean(value, strict=False), so whitespace-padded y and native 1.0 are true.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template trim bool spaces
+      ansible.builtin.template:
+        src: t.j2
+        dest: "{{ playbook_dir }}/out.txt"
+        trim_blocks: " y "
+    - ansible.builtin.command: "od -An -tx1 {{ playbook_dir }}/out.txt"
+      register: od
+    - ansible.builtin.debug: var=od.stdout

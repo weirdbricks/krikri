@@ -198,4 +198,57 @@ describe Krikri::TemplateActionPlugin do
   ensure
     FileUtils.rm_rf(dir) if dir
   end
+
+  # Issue #3741: template's trim_blocks/lstrip_blocks use Ansible's
+  # boolean(value, strict=False) - whitespace-stripped, case-insensitive
+  # y/yes/on/1/true/t spellings and native true/1/1.0 - not an exact-match
+  # four-spelling check.
+  it "accepts Ansible boolean spellings for trim_blocks" do
+    dir = PluginSpecHelper.tmp_path("trim-blocks-bool-spellings")
+    Dir.mkdir_p(dir)
+    body = "{% if true %}\nline\n{% endif %}\n"
+    [
+      {"y-spaces", " y ", "line\n"},
+      {"native-float", Krikri::NON_STRING_PARAM_PREFIX + "1.0", "line\n"},
+      {"quoted-float-text", "1.0", "\nline\n"},
+      {"off", "off", "\nline\n"},
+    ].each do |name, trim, expected|
+      path = File.join(dir, "#{name}.j2")
+      File.write(path, body)
+      plugin = Krikri::TemplateActionPlugin.new(
+        {"src" => path, "dest" => File.join(dir, name), "trim_blocks" => trim} of String => String,
+        {} of String => JSON::Any,
+        Krikri::Host.new("testhost")
+      )
+      result = plugin.execute
+      result.success?.must_equal(true)
+      result.modified_params.not_nil!["content"].must_equal(expected)
+    end
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it "accepts Ansible boolean spellings for lstrip_blocks" do
+    dir = PluginSpecHelper.tmp_path("lstrip-blocks-bool-spellings")
+    Dir.mkdir_p(dir)
+    body = "x\n  {% if true %}\nline\n{% endif %}\n"
+    [
+      {"t-space", " t ", "x\nline\n"},
+      {"native-true", Krikri::NON_STRING_PARAM_PREFIX + "true", "x\nline\n"},
+      {"false", "false", "x\n  line\n"},
+    ].each do |name, lstrip, expected|
+      path = File.join(dir, "#{name}.j2")
+      File.write(path, body)
+      plugin = Krikri::TemplateActionPlugin.new(
+        {"src" => path, "dest" => File.join(dir, name), "lstrip_blocks" => lstrip} of String => String,
+        {} of String => JSON::Any,
+        Krikri::Host.new("testhost")
+      )
+      result = plugin.execute
+      result.success?.must_equal(true)
+      result.modified_params.not_nil!["content"].must_equal(expected)
+    end
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
 end
