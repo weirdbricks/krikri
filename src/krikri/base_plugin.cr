@@ -1142,7 +1142,7 @@ module Krikri
 
       missing = remote_tmp_missing_dirs(basedir)
       begin
-        missing.reverse_each { |dir| Dir.mkdir(dir, 0o700) }
+        missing.reverse_each { |dir| Dir.mkdir(dir, dir == basedir ? 0o700 : 0o777) }
       rescue ex : File::Error
         @remote_tmp_failure_warning = remote_tmp_create_failure_warning(basedir, ex)
         return
@@ -1161,9 +1161,10 @@ module Krikri
       @remote_tmp_basedir
     end
 
-    # os.makedirs(path, mode=0o700) modes every directory component it
-    # creates; walk the missing prefixes so an existing parent keeps its
-    # mode.
+    # Python's os.makedirs(path, mode=0o700) applies the mode only to the
+    # leaf mkdir; every intermediate component gets the default 0o777 &
+    # ~umask. Walk the missing prefixes so an existing parent keeps its
+    # mode, and the caller can mode the intermediates separately.
     private def remote_tmp_missing_dirs(basedir : String) : Array(String)
       missing = [] of String
       walk = basedir

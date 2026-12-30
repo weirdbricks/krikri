@@ -1,0 +1,21 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [download a local file so the module resolves remote tmp] *****************
+changed: [localhost]
+
+TASK [inspect the created remote tmp directory modes] **************************
+ok: [localhost] => (item=)
+ok: [localhost] => (item=/tmp)
+
+TASK [show remote tmp directory modes] *****************************************
+ok: [localhost] => {
+    "msg": [
+        "0775",
+        "0700"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -57,6 +57,29 @@ describe "module remote_tmp init fallback warning" do
     end
   end
 
+  it "creates intermediate remote_tmp components with the default umask mode, not 0700" do
+    skip "root bypasses the cwd permissions the fallback needs" if PluginSpecHelper.running_as_root?
+
+    locked = PluginSpecHelper.tmp_path("locked-cwd")
+    home = PluginSpecHelper.tmp_path("fake-home")
+    FileUtils.mkdir_p(locked)
+    FileUtils.mkdir_p(home)
+    begin
+      PluginSpecHelper.run("ping", {} of String => String, chdir: locked,
+        before_input: -> { File.chmod(locked, 0o311); nil },
+        umask: 0o002, env: {"HOME" => home})
+
+      # os.makedirs(basedir, mode=0o700) only modes the leaf; ~/.ansible
+      # is an intermediate, so 0o777 & ~0o002.
+      File.info?(File.join(home, ".ansible")).try(&.permissions.value.to_s(8)).must_equal("775")
+      File.info?(File.join(home, ".ansible/tmp")).try(&.permissions.value.to_s(8)).must_equal("700")
+    ensure
+      File.chmod(locked, 0o755)
+      FileUtils.rm_rf(locked)
+      FileUtils.rm_rf(home)
+    end
+  end
+
   it "stays silent on a warm rerun once the remote_tmp dir persists" do
     skip "root bypasses the cwd permissions the fallback needs" if PluginSpecHelper.running_as_root?
 

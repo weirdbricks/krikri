@@ -2353,6 +2353,7 @@ test/fixtures/divergence/3748-base-plugin-true-strip/	divergence-case	corpus:374
 test/fixtures/divergence/3751-chdir-error-errno/	divergence-case	corpus:3751-chdir-error-errno	pending	-	-	-	-	-
 test/fixtures/divergence/3752-chdir-bytes-repr-escaping/	divergence-case	corpus:3752-chdir-bytes-repr-escaping	pending	-	-	-	-	-
 test/fixtures/divergence/3753-get-url-unknown-shake-algorithm/	divergence-case	corpus:3753-get-url-unknown-shake-algorithm	pending	-	-	-	-	-
+test/fixtures/divergence/3754-remote-tmp-makedirs-mode/	divergence-case	corpus:3754-remote-tmp-makedirs-mode	pending	-	-	-	-	-
 test/fixtures/divergence/3771-ignore-unreachable-register-preupload/	divergence-case	corpus:3771-ignore-unreachable-register-preupload	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4303,6 +4304,7 @@ test/integration/divergence_cases/3748-base-plugin-true-strip.cr	divergence-case
 test/integration/divergence_cases/3751-chdir-error-errno.cr	divergence-case	corpus:3751-chdir-error-errno	pending	-	-	-	-	-
 test/integration/divergence_cases/3752-chdir-bytes-repr-escaping.cr	divergence-case	corpus:3752-chdir-bytes-repr-escaping	pending	-	-	-	-	-
 test/integration/divergence_cases/3753-get-url-unknown-shake-algorithm.cr	divergence-case	corpus:3753-get-url-unknown-shake-algorithm	pending	-	-	-	-	-
+test/integration/divergence_cases/3754-remote-tmp-makedirs-mode.cr	divergence-case	corpus:3754-remote-tmp-makedirs-mode	pending	-	-	-	-	-
 test/integration/divergence_cases/3771-ignore-unreachable-register-preupload.cr	divergence-case	corpus:3771-ignore-unreachable-register-preupload	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
