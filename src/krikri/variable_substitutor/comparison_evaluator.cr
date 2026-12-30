@@ -94,16 +94,9 @@ module Krikri
                        values_equal?(left, right)
                      when "!="
                        !values_equal?(left, right)
-                     when "<"
-                       compare_values(left, right, op, left_text, right_text) < 0
-                     when ">"
-                       compare_values(left, right, op, left_text, right_text) > 0
-                     when "<="
-                       compare_values(left, right, op, left_text, right_text) <= 0
-                     when ">="
-                       compare_values(left, right, op, left_text, right_text) >= 0
                      else
-                       false
+                       cmp = compare_values(left, right, op, left_text, right_text)
+                       ordered_result(cmp, op)
                      end
 
             return result.to_s
@@ -442,6 +435,20 @@ module Krikri
         end
       end
 
+      # Python/Jinja ordering comparisons involving NaN are all False (NaN is
+      # unordered, not equal), so a nil comparison result answers False for
+      # every ordering operator.
+      private def ordered_result(cmp : Int32?, op : String) : Bool
+        return false unless cmp
+        case op
+        when "<"  then cmp < 0
+        when ">"  then cmp > 0
+        when "<=" then cmp <= 0
+        when ">=" then cmp >= 0
+        else           false
+        end
+      end
+
       # Compare two values for an ORDERING comparison (`<`/`>`/`<=`/`>=`).
       #
       # Strict on operand class, matching Jinja2/Python, which raises
@@ -465,8 +472,11 @@ module Krikri
       # what class it is. A Bool orders numerically as its int-subclass
       # value (True == 1 in Python: `True > False` and `bool_var < 2`
       # are valid Python).
+      #
+      # A nil result means at least one operand is NaN and the pair is
+      # unordered, so every ordering comparison is False (Python/Jinja).
       private def compare_values(left : JSON::Any, right : JSON::Any, op : String,
-                                 left_expr : String, right_expr : String) : Int32
+                                 left_expr : String, right_expr : String) : Int32?
         # A BIGINT_SENTINEL_PREFIX-marked string (an integer too wide for
         # Int64 - see Krikri::BIGINT_SENTINEL_PREFIX) orders as the
         # number it represents: wide-vs-wide exactly by digit text, wide-
@@ -492,6 +502,7 @@ module Krikri
             cmp = Krikri.bigint_cmp(big, num.to_s)
             return lbig ? cmp : -cmp
           when Float64
+            return nil if raw.nan?
             cmp = Krikri::BigJson.bigint_cmp_float(big, raw)
             return lbig ? cmp : -cmp
           end
@@ -518,10 +529,13 @@ module Krikri
         if li && ri
           return li <=> ri
         elsif li && rf
-          return rf.nan? ? 0 : Krikri::BigJson.bigint_cmp_float(li.to_s, rf)
+          return nil if rf.nan?
+          return Krikri::BigJson.bigint_cmp_float(li.to_s, rf)
         elsif lf && ri
-          return lf.nan? ? 0 : -Krikri::BigJson.bigint_cmp_float(ri.to_s, lf)
+          return nil if lf.nan?
+          return -Krikri::BigJson.bigint_cmp_float(ri.to_s, lf)
         elsif lf && rf
+          return nil if lf.nan? || rf.nan?
           return (lf <=> rf) || 0
         end
 

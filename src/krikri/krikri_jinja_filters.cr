@@ -205,6 +205,46 @@ module KrikriJinja
   # nodes included.
   ANSIBLE_OUTPUT_FINALIZE = ->(value : AnyValue) { Krikri::KrikriJinjaFilters.ansible_finalize(value) }
 
+  class Evaluator
+    # Python/Jinja ordering comparisons with a NaN operand are all False
+    # (NaN is unordered, not equal). The engine's compare_values returns an
+    # Int32 total-order result and maps NaN to 0, so `<=`/`>=` answered
+    # True; check the raw operands before asking it for a comparison.
+    private def eval_compare(expr : Nodes::CompareNode) : Bool
+      left = eval(expr.left)
+      expr.ops.each_with_index do |op, i|
+        right = eval(expr.comparators[i])
+        ok = case op
+             when "==" then values_equal(left, right)
+             when "!=" then !values_equal(left, right)
+             when "<", ">", "<=", ">="
+               !nan_operand?(left) && !nan_operand?(right) && ordered_compare(left, right, op)
+             when "in"     then contains?(right, left)
+             when "not in" then !contains?(right, left)
+             else               raise TemplateError.new("unknown comparison #{op}", expr.line)
+             end
+        return false unless ok
+        left = right
+      end
+      true
+    end
+
+    private def nan_operand?(value : AnyValue) : Bool
+      raw = value.raw
+      raw.is_a?(Float64) && raw.nan?
+    end
+
+    private def ordered_compare(left : AnyValue, right : AnyValue, op : String) : Bool
+      cmp = compare_values(left, right, op)
+      case op
+      when "<"  then cmp < 0
+      when ">"  then cmp > 0
+      when "<=" then cmp <= 0
+      else           cmp >= 0
+      end
+    end
+  end
+
   class MacroCallable
     # ansible-core 2.19's AnsibleEnvironment.concat returns None for a body
     # that emitted no nodes, so a macro whose output is entirely trimmed away

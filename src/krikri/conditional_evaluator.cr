@@ -2414,16 +2414,8 @@ module Krikri
         values_equal?(left, right)
       when "!="
         !values_equal?(left, right)
-      when "<"
-        compare_values(left, right) < 0
-      when ">"
-        compare_values(left, right) > 0
-      when "<="
-        compare_values(left, right) <= 0
-      when ">="
-        compare_values(left, right) >= 0
       else
-        false
+        ordered_result(compare_values(left, right), operator)
       end
     end
 
@@ -5053,8 +5045,24 @@ module Krikri
       !root.nil? && root[0].starts_with?("ansible_")
     end
 
+    # Python/Jinja ordering comparisons involving NaN are all False (NaN is
+    # unordered, not equal), so a nil comparison result answers False for
+    # every ordering operator.
+    private def self.ordered_result(cmp : Int32?, operator : String) : Bool
+      return false unless cmp
+      case operator
+      when "<"  then cmp < 0
+      when ">"  then cmp > 0
+      when "<=" then cmp <= 0
+      when ">=" then cmp >= 0
+      else           false
+      end
+    end
+
+    # A nil result means at least one operand is NaN and the pair is
+    # unordered, so every ordering comparison is False (Python/Jinja).
     private def self.compare_values(left : String | Int64 | Float64 | Bool | Nil | Array(String),
-                                    right : String | Int64 | Float64 | Bool | Nil | Array(String)) : Int32
+                                    right : String | Int64 | Float64 | Bool | Nil | Array(String)) : Int32?
       # A BIGINT_SENTINEL string orders as its number: wide-vs-wide exactly,
       # wide-vs-Int64 exactly, wide-vs-float via mantissa*2^exp. The helper
       # compares BIG vs OTHER - negate when the wide value sits on the right.
@@ -5064,6 +5072,7 @@ module Krikri
         return Krikri.bigint_cmp(lbig, rbig)
       elsif big = (lbig || rbig)
         other = lbig ? right : left
+        return nil if other.is_a?(Float64) && other.nan?
         cmp = case other
               when Int64   then Krikri.bigint_cmp(big, other.to_s)
               when Bool    then Krikri.bigint_cmp(big, other ? "1" : "0")
@@ -5099,12 +5108,13 @@ module Krikri
       if li && ri
         return li <=> ri
       elsif li && rf
-        return rf.nan? ? 0 : Krikri::BigJson.bigint_cmp_float(li.to_s, rf)
+        return nil if rf.nan?
+        return Krikri::BigJson.bigint_cmp_float(li.to_s, rf)
       elsif lf && ri
-        return lf.nan? ? 0 : -Krikri::BigJson.bigint_cmp_float(ri.to_s, lf)
+        return nil if lf.nan?
+        return -Krikri::BigJson.bigint_cmp_float(ri.to_s, lf)
       elsif lf && rf
-        # Float64#<=> returns nil only for NaN (not a playbook literal); the
-        # `|| 0` just satisfies the declared Int32 return type.
+        return nil if lf.nan? || rf.nan?
         return (lf <=> rf) || 0
       end
 

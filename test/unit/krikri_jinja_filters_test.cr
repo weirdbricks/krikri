@@ -759,6 +759,14 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
   end
 
+  it "answers False for every ordering comparison involving NaN (issue #3703)" do
+    ["<", ">", "<=", ">="].each do |op|
+      render("{{ ('nan' | float) #{op} 1 }}").must_equal("False")
+      render("{{ 1 #{op} ('nan' | float) }}").must_equal("False")
+      render("{{ ('nan' | float) #{op} ('nan' | float) }}").must_equal("False")
+    end
+  end
+
   # issue #3646: plugins/test/core.py requires a MutableMapping, needs a
   # truthy nested period for timedout, and warns/returns True for a missing
   # started/finished key on a non-async result.

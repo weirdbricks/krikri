@@ -1,0 +1,8 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ ('nan' | float) <= 1 }}"
+    - debug:
+        msg: "{{ ('nan' | float) >= 1 }}"

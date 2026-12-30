@@ -47,4 +47,13 @@ describe Krikri::ConditionalEvaluator do
     v["count"] = JSON::Any.new(10_i64)
     Krikri::ConditionalEvaluator.evaluate("count >= 1", v, strict: true, raise_undefined: true).must_equal(true)
   end
+
+  it "answers False for every ordering comparison involving NaN (issue #3703)" do
+    v = Hash(String, JSON::Any).new
+    v["nan"] = JSON::Any.new(Float64::NAN)
+    ["<", ">", "<=", ">="].each do |op|
+      Krikri::ConditionalEvaluator.evaluate("nan #{op} 1", v, strict: true, raise_undefined: true).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("1 #{op} nan", v, strict: true, raise_undefined: true).must_equal(false)
+    end
+  end
 end

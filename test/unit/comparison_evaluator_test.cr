@@ -185,6 +185,17 @@ describe Krikri::VariableSubstitutor::ComparisonEvaluator do
       evaluator = Krikri::VariableSubstitutor::ComparisonEvaluator.new(v)
       evaluator.evaluate("dict_simple == 6").must_equal("false")
     end
+
+    it "answers False for every ordering comparison involving NaN (issue #3703)" do
+      v = Hash(String, JSON::Any).new
+      v["nan"] = JSON::Any.new(Float64::NAN)
+      evaluator = Krikri::VariableSubstitutor::ComparisonEvaluator.new(v)
+      ["<", ">", "<=", ">="].each do |op|
+        evaluator.evaluate("nan #{op} 1").must_equal("false")
+        evaluator.evaluate("1 #{op} nan").must_equal("false")
+        evaluator.evaluate("nan #{op} nan").must_equal("false")
+      end
+    end
   end
 
   describe "filter chains as comparison operands" do
