@@ -303,11 +303,12 @@ module Krikri
         template_bytes = File.open(src, "rb", &.getb_to_end)
       rescue ex
         # Ansible's template action reads the source through
-        # _loader._get_file_contents, whose IOError wrapper is an uncaught
+        # _loader._get_file_contents, whose OSError wrapper is an uncaught
         # task crash: "Task failed: " prefix, Python's [Errno N] wording,
-        # and the TASK as Origin (a directory src gives Errno 21).
-        if Dir.exists?(src)
-          detail = "An error occurred while trying to read the file '#{src}': [Errno 21] Is a directory: '#{src}'"
+        # and the TASK as Origin (EACCES, EISDIR, and the rest alike).
+        if (error = ex.as?(IO::Error)) && (errno = error.os_error)
+          detail = "An error occurred while trying to read the file '#{src}': " \
+                   "[Errno #{errno.value}] #{errno.message || "Unknown error"}: '#{src}'"
           return ActionResult.crash_failure(detail)
         end
         return ActionResult.failure("Failed to read template file: #{ex.message}", raised_exception: true)

@@ -1,0 +1,17 @@
+---
+# Issue #3735: a template source the loader cannot read (EACCES) fails
+# with ansible's loader read error. The first task chmods the template to
+# 0000 so the case works from a plain checkout; it needs a non-root user,
+# as CI has.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: make the template unreadable
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/templates/noread.j2"
+        mode: "0000"
+
+    - name: template unreadable
+      ansible.builtin.template:
+        src: noread.j2
+        dest: out.txt

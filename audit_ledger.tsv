@@ -2348,6 +2348,7 @@ test/fixtures/divergence/3702-read-paths-fqcn-object-only-test/	divergence-case	
 test/fixtures/divergence/3727-script-trailing-backslash/	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
 test/fixtures/divergence/3730-template-src-content-mutually-exclusive/	divergence-case	corpus:3730-template-src-content-mutually-exclusive	pending	-	-	-	-	-
 test/fixtures/divergence/3733-template-environment-os-environ-leak/	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
+test/fixtures/divergence/3735-template-read-error-wording/	divergence-case	corpus:3735-template-read-error-wording	pending	-	-	-	-	-
 test/fixtures/divergence/3739-template-empty-newline-sequence/	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
 test/fixtures/divergence/3740-template-output-encoding-encode/	divergence-case	corpus:3740-template-output-encoding-encode	pending	-	-	-	-	-
 test/fixtures/divergence/3741-template-boolean-parsing/	divergence-case	corpus:3741-template-boolean-parsing	pending	-	-	-	-	-
@@ -4309,6 +4310,7 @@ test/integration/divergence_cases/3702-read-paths-fqcn-object-only-test.cr	diver
 test/integration/divergence_cases/3727-script-trailing-backslash.cr	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
 test/integration/divergence_cases/3730-template-src-content-mutually-exclusive.cr	divergence-case	corpus:3730-template-src-content-mutually-exclusive	pending	-	-	-	-	-
 test/integration/divergence_cases/3733-template-environment-os-environ-leak.cr	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
+test/integration/divergence_cases/3735-template-read-error-wording.cr	divergence-case	corpus:3735-template-read-error-wording	pending	-	-	-	-	-
 test/integration/divergence_cases/3739-template-empty-newline-sequence.cr	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
 test/integration/divergence_cases/3740-template-output-encoding-encode.cr	divergence-case	corpus:3740-template-output-encoding-encode	pending	-	-	-	-	-
 test/integration/divergence_cases/3741-template-boolean-parsing.cr	divergence-case	corpus:3741-template-boolean-parsing	pending	-	-	-	-	-
