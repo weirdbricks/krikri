@@ -39,7 +39,7 @@ jobs:
       # comments explain why not Homebrew's crystal.
       - name: Install Crystal
         run: |
-          brew install bdw-gc libffi pcre2 openssl@3 gmp libyaml xz
+          brew install bdw-gc libffi pcre2 openssl@3 gmp libyaml xz jq
           echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
           echo "CRYSTAL_LIBRARY_PATH=$(brew --prefix openssl@3)/lib${CRYSTAL_LIBRARY_PATH:+:$CRYSTAL_LIBRARY_PATH}" >> "$GITHUB_ENV"
           curl -fsSL -o "$RUNNER_TEMP/crystal.tar.gz" \

@@ -73,7 +73,7 @@ jobs:
           docker run --rm -v "$PWD:/repo" -w /repo crystallang/crystal:1.22.3-alpine sh -c "
             set -e
             apk add --no-cache \
-              bash git grep file binutils \
+              bash git grep file binutils jq \
               pcre2-dev pcre2-static \
               openssl-dev openssl-libs-static \
               bzip2-dev bzip2-static \
@@ -207,7 +207,7 @@ jobs:
           # and carries its own LLVM. The .pkg installer of the same
           # release refuses these runners ("Crystal can't be installed
           # on this computer"); the tarball has no such gate.
-          brew install bdw-gc libffi pcre2 openssl@3 gmp libyaml xz
+          brew install bdw-gc libffi pcre2 openssl@3 gmp libyaml xz jq
           # openssl@3 is keg-only, so Homebrew never puts it on the
           # linker's or pkg-config's default search path; without these
           # the link fails with "ld: library 'ssl' not found".
