@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [make tree] ***************************************************************
+changed: [localhost]
+
+TASK [seed child] **************************************************************
+changed: [localhost]
+
+TASK [recurse with padded bool] ************************************************
+changed: [localhost]
+
+TASK [stat child] **************************************************************
+ok: [localhost]
+
+TASK [show mode] ***************************************************************
+ok: [localhost] => {
+    "st.stat.mode": "0750"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

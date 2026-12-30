@@ -2076,19 +2076,21 @@ module Krikri
     end
 
     # Helper to check if a parameter is truthy - Ansible's own
-    # BOOLEANS_TRUE (BoolConversion::TRUE_STRINGS), case-insensitive.
+    # BOOLEANS_TRUE (BoolConversion::TRUE_STRINGS), after boolean()'s
+    # lower().strip() normalization.
     protected def true?(value : String?, default : Bool = false) : Bool
       return default unless value
-      PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(value.downcase)
+      PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(value.downcase.strip)
     end
 
     # Helper to check if a parameter is explicitly falsy - the mirror of
     # #true? for plugins that need to distinguish "not given" from "given
     # as false" (a nil param is neither). Ansible's own BOOLEANS_FALSE
-    # (BoolConversion::FALSE_STRINGS), case-insensitive.
+    # (BoolConversion::FALSE_STRINGS), after boolean()'s lower().strip()
+    # normalization.
     protected def false?(value : String?) : Bool
       return false unless value
-      PluginHelpers::BoolConversion::FALSE_STRINGS.includes?(value.downcase)
+      PluginHelpers::BoolConversion::FALSE_STRINGS.includes?(value.downcase.strip)
     end
 
     # --- strict `type: bool` param validation (real check_type_bool) ---

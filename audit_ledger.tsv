@@ -2348,6 +2348,7 @@ test/fixtures/divergence/3741-template-boolean-parsing/	divergence-case	corpus:3
 test/fixtures/divergence/3743-template-ansible-search-path/	divergence-case	corpus:3743-template-ansible-search-path	pending	-	-	-	-	-
 test/fixtures/divergence/3746-file-symbolic-x-directory/	divergence-case	corpus:3746-file-symbolic-x-directory	pending	-	-	-	-	-
 test/fixtures/divergence/3747-file-attributes-diff-equals/	divergence-case	corpus:3747-file-attributes-diff-equals	pending	-	-	-	-	-
+test/fixtures/divergence/3748-base-plugin-true-strip/	divergence-case	corpus:3748-base-plugin-true-strip	pending	-	-	-	-	-
 test/fixtures/divergence/3771-ignore-unreachable-register-preupload/	divergence-case	corpus:3771-ignore-unreachable-register-preupload	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4293,6 +4294,7 @@ test/integration/divergence_cases/3741-template-boolean-parsing.cr	divergence-ca
 test/integration/divergence_cases/3743-template-ansible-search-path.cr	divergence-case	corpus:3743-template-ansible-search-path	pending	-	-	-	-	-
 test/integration/divergence_cases/3746-file-symbolic-x-directory.cr	divergence-case	corpus:3746-file-symbolic-x-directory	pending	-	-	-	-	-
 test/integration/divergence_cases/3747-file-attributes-diff-equals.cr	divergence-case	corpus:3747-file-attributes-diff-equals	pending	-	-	-	-	-
+test/integration/divergence_cases/3748-base-plugin-true-strip.cr	divergence-case	corpus:3748-base-plugin-true-strip	pending	-	-	-	-	-
 test/integration/divergence_cases/3771-ignore-unreachable-register-preupload.cr	divergence-case	corpus:3771-ignore-unreachable-register-preupload	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-

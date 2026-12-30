@@ -49,6 +49,14 @@ describe "BasePlugin bool helpers" do
     probe.truthy?(nil, default: true).must_equal(true)
   end
 
+  it "strips surrounding whitespace like Ansible boolean()" do
+    probe = env_bool_probe
+    probe.truthy?(" yes ").must_equal(true)
+    probe.truthy?("\tTRUE\n").must_equal(true)
+    probe.falsy?(" no ").must_equal(true)
+    probe.falsy?("\tFALSE\n").must_equal(true)
+  end
+
   it "accepts every BOOLEANS_FALSE spelling case-insensitively in false?" do
     probe = env_bool_probe
     Krikri::PluginHelpers::BoolConversion::FALSE_STRINGS.each do |spelling|
