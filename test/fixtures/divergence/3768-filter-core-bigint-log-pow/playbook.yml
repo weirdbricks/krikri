@@ -1,0 +1,11 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: log big int
+      debug:
+        msg: "{{ (10 ** 400) | log | to_json }}"
+      ignore_errors: true
+    - name: pow big int
+      debug:
+        msg: "{{ (10 ** 400) | pow(2) | to_json }}"
+      ignore_errors: true

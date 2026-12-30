@@ -2523,15 +2523,61 @@ module Krikri
       end
 
       def self.log(value : JSON::Any, base : JSON::Any? = nil) : Float64
-        num = real_number(value, "log")
-        raise "math domain error" unless num > 0.0
-        unless base
-          return Math.log(num)
+        if base && log_base_is_ten(base)
+          return log_value(value, "log", base_ten: true)
         end
-        base_num = real_number(base, "log")
-        raise "math domain error" unless base_num > 0.0
-        raise "float division by zero" if base_num == 1.0
-        base_num == 10.0 ? Math.log10(num) : Math.log(num, base_num)
+        value_log = log_value(value, "log")
+        unless base
+          return value_log
+        end
+        base_log = log_value(base, "log")
+        raise "float division by zero" if base_log == 0.0
+        value_log / base_log
+      end
+
+      private def self.log_base_is_ten(base : JSON::Any) : Bool
+        case raw = base.raw
+        when Int64   then raw == 10_i64
+        when Float64 then raw == 10.0
+        when String  then Krikri.bigint_digits(raw) == "10"
+        else              false
+        end
+      end
+
+      private def self.log_value(value : JSON::Any, function : String, base_ten : Bool = false) : Float64
+        if digits = Krikri.bigint_digits(value)
+          big = digits.to_big_i
+          raise "math domain error" unless big > 0
+          return bigint_log(big, base_ten)
+        end
+        num = real_number(value, function)
+        raise "math domain error" unless num > 0.0
+        base_ten ? Math.log10(num) : Math.log(num)
+      end
+
+      # CPython's math.log/log10 accept ints too wide for a double through
+      # loghelper's _PyLong_Frexp path (mantissa in [0.5, 1) and exponent),
+      # while float(int) raises OverflowError past the rounding midpoint of
+      # DBL_MAX (real 2.21.6: (10 ** 400) | log -> 921.0340371976182,
+      # (10 ** 400) | log(10) -> 400.0).
+      private def self.bigint_log(big : BigInt, base_ten : Bool) : Float64
+        if float_overflow_bigint?(big)
+          bits = big.bit_length
+          mantissa = (big >> (bits - 53)).to_f / (1_u64 << 53).to_f
+          if base_ten
+            Math.log10(mantissa) + bits.to_f * Math.log10(2.0)
+          else
+            Math.log(mantissa) + bits.to_f * Math.log(2.0)
+          end
+        else
+          float = big.to_f
+          base_ten ? Math.log10(float) : Math.log(float)
+        end
+      end
+
+      private def self.float_overflow_bigint?(big : BigInt) : Bool
+        limit = (BigInt.new(1) << 1024) - (BigInt.new(1) << 970) - 1
+        big > limit || big < -limit
       end
 
       def self.pow(value : JSON::Any, exponent : JSON::Any) : Float64
@@ -2566,7 +2612,9 @@ module Krikri
         when Bool    then raw ? 1.0 : 0.0
         when String
           if digits = Krikri.bigint_digits(raw)
-            digits.to_big_i.to_f
+            big = digits.to_big_i
+            raise "int too large to convert to float" if float_overflow_bigint?(big)
+            big.to_f
           else
             raise "#{function}() can only be used on numbers: must be real number, not str"
           end
