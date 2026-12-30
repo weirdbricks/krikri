@@ -608,4 +608,49 @@ describe Krikri::VariableSubstitutor::FilterCore do
       core.combine(terms, true, "replace").must_equal(JSON.parse(%({"nest": {"x": 1, "y": 2}})))
     end
   end
+
+  # issue #3684: CPython's urllib.parse calls _check_bracketed_host on a
+  # bracketed host, so [abc], an IPv4 literal in brackets and a malformed
+  # IPvFuture literal all raise instead of yielding a hostname.
+  describe "urlsplit bracketed host validation" do
+    private def core
+      Krikri::VariableSubstitutor::FilterCore
+    end
+
+    it "rejects a bracketed host that is not an IPv4 or IPv6 address" do
+      ["abc", ""].each do |host|
+        ex = assert_raises(ArgumentError) { core.urlsplit("http://[#{host}]/") }
+        ex.message.must_equal("'#{host}' does not appear to be an IPv4 or IPv6 address")
+      end
+    end
+
+    it "rejects an IPv4 address in brackets" do
+      ex = assert_raises(ArgumentError) { core.urlsplit("http://[127.0.0.1]/") }
+      ex.message.must_equal("An IPv4 address cannot be in brackets")
+    end
+
+    it "rejects a malformed IPvFuture literal" do
+      ["v1", "vG.abc", "v1."].each do |host|
+        ex = assert_raises(ArgumentError) { core.urlsplit("http://[#{host}]/") }
+        ex.message.must_equal("IPvFuture address is invalid")
+      end
+    end
+
+    it "accepts a valid IPv6 or IPvFuture bracketed host" do
+      core.urlsplit("http://[::1]/")["hostname"].as_s.must_equal("::1")
+      core.urlsplit("http://[::ffff:1.2.3.4]/")["hostname"].as_s.must_equal("::ffff:1.2.3.4")
+      core.urlsplit("http://[fe80::1%25en0]/")["hostname"].as_s.must_equal("fe80::1%25en0")
+      core.urlsplit("http://[v1.abc]/")["hostname"].as_s.must_equal("v1.abc")
+    end
+
+    it "reports a stray bracket inside the host as a host error" do
+      ex = assert_raises(ArgumentError) { core.urlsplit("http://[a[b]/") }
+      ex.message.must_equal("'a[b' does not appear to be an IPv4 or IPv6 address")
+    end
+
+    it "validates the host after stripping userinfo even when brackets are in userinfo" do
+      ex = assert_raises(ArgumentError) { core.urlsplit("http://[v1.@]/") }
+      ex.message.must_equal("']' does not appear to be an IPv4 or IPv6 address")
+    end
+  end
 end

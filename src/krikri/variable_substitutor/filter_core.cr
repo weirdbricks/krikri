@@ -752,8 +752,9 @@ module Krikri
 
       # CPython's urllib.parse bracket validation: a '[' or ']' must be
       # paired, no data is allowed before '[' or after ']' other than the
-      # ':port' suffix.
-      private def self.validate_urlsplit_brackets(netloc : String) : Nil # ameba:disable Metrics/CyclomaticComplexity
+      # ':port' suffix, and the bracketed host itself must be an IPv6 or
+      # IPvFuture literal (IPv4 in brackets is rejected).
+      private def self.validate_urlsplit_brackets(netloc : String) : Nil
         has_open = netloc.includes?('[')
         has_close = netloc.includes?(']')
         if (has_open && !has_close) || (has_close && !has_open)
@@ -761,19 +762,126 @@ module Krikri
         end
         return unless has_open && has_close
         hostname_and_port = netloc.rpartition('@')[2]
-        open_index = hostname_and_port.index('[')
-        return unless open_index
-        before = hostname_and_port[0...open_index]
-        raise ArgumentError.new("Invalid IPv6 URL") unless before.empty?
-        rest = hostname_and_port[(open_index + 1)..]
-        close_index = rest.index(']')
-        raise ArgumentError.new("Invalid IPv6 URL") unless close_index
-        hostname = rest[0...close_index]
-        raise ArgumentError.new("Invalid IPv6 URL") if hostname.includes?('[')
-        port = rest[(close_index + 1)..]
-        unless port.empty? || port.starts_with?(':')
-          raise ArgumentError.new("Invalid IPv6 URL")
+        before_bracket, open_sep, bracketed = hostname_and_port.partition('[')
+        if open_sep.empty?
+          hostname = hostname_and_port.partition(':')[0]
+        else
+          raise ArgumentError.new("Invalid IPv6 URL") unless before_bracket.empty?
+          hostname, _, port = bracketed.partition(']')
+          unless port.empty? || port.starts_with?(':')
+            raise ArgumentError.new("Invalid IPv6 URL")
+          end
         end
+        validate_urlsplit_bracketed_host(hostname)
+      end
+
+      # CPython's urllib.parse._check_bracketed_host.
+      private def self.validate_urlsplit_bracketed_host(hostname : String) : Nil
+        if hostname.starts_with?('v')
+          unless hostname.matches?(/\Av[a-fA-F0-9]+\..+\z/)
+            raise ArgumentError.new("IPvFuture address is invalid")
+          end
+          return
+        end
+        if url_host_ipv4?(hostname)
+          raise ArgumentError.new("An IPv4 address cannot be in brackets")
+        end
+        unless url_host_ipv6?(hostname)
+          raise ArgumentError.new("'#{hostname}' does not appear to be an IPv4 or IPv6 address")
+        end
+      end
+
+      private def self.url_host_ipv4?(host : String) : Bool
+        octets = host.split('.')
+        return false unless octets.size == 4
+        octets.all? { |octet| url_host_ipv4_octet?(octet) }
+      end
+
+      private def self.url_host_ipv4_octet?(octet : String) : Bool
+        return false unless octet.matches?(/\A[0-9]{1,3}\z/)
+        return false if octet.size > 1 && octet[0] == '0'
+        octet.to_i <= 255
+      end
+
+      private def self.url_host_ipv6?(host : String) : Bool
+        address = ipv6_address_part(host)
+        return false unless address
+        return false if address.empty? || address.size > 45
+        parts = split_colon_preserving_empty(address)
+        return false if parts.size < 3
+        return false unless expand_ipv4_suffix(parts)
+        return false if parts.size > 9
+        duplicate, skip_index = find_ipv6_skip_index(parts)
+        return false if duplicate
+        skip_index ? url_host_ipv6_compressed?(parts, skip_index) : url_host_ipv6_full?(parts)
+      end
+
+      private def self.ipv6_address_part(host : String) : String?
+        return nil if host.includes?('/')
+        if pct = host.index('%')
+          scope = host[(pct + 1)..]
+          return nil if scope.empty? || scope.includes?('%')
+          host[0...pct]
+        else
+          host
+        end
+      end
+
+      private def self.expand_ipv4_suffix(parts : Array(String)) : Bool
+        return true unless parts.last.includes?('.')
+        return false unless url_host_ipv4?(parts.last)
+        parts.pop
+        parts << "0"
+        parts << "0"
+        true
+      end
+
+      private def self.url_host_ipv6_full?(parts : Array(String)) : Bool
+        parts.size == 8 && !parts.first.empty? && !parts.last.empty? &&
+          parts.all? { |part| url_host_hextet?(part) }
+      end
+
+      private def self.url_host_hextet?(text : String) : Bool
+        text.matches?(/\A[0-9a-fA-F]{1,4}\z/)
+      end
+
+      private def self.split_colon_preserving_empty(text : String) : Array(String)
+        parts = [] of String
+        start = 0
+        text.each_char_with_index do |char, index|
+          if char == ':'
+            parts << text[start...index]
+            start = index + 1
+          end
+        end
+        parts << text[start..]
+        parts
+      end
+
+      private def self.find_ipv6_skip_index(parts : Array(String)) : {Bool, Int32?}
+        found : Int32? = nil
+        (1...(parts.size - 1)).each do |index|
+          next unless parts[index].empty?
+          return {true, nil} if found
+          found = index
+        end
+        {false, found}
+      end
+
+      private def self.url_host_ipv6_compressed?(parts : Array(String), skip : Int32) : Bool
+        hi = skip
+        lo = parts.size - skip - 1
+        if parts[0].empty?
+          hi -= 1
+          return false if hi > 0
+        end
+        if parts[-1].empty?
+          lo -= 1
+          return false if lo > 0
+        end
+        return false if 8 - (hi + lo) < 1
+        tail_ok = lo == 0 || parts[(parts.size - lo)..].all? { |part| url_host_hextet?(part) }
+        parts[0, hi].all? { |part| url_host_hextet?(part) } && tail_ok
       end
 
       # The SplitResult._hostinfo/#username/#password reads over one

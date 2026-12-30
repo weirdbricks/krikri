@@ -503,6 +503,14 @@ describe "divergence case invocation" do
         .must_equal("\"name\": \"<HOSTNAME>\" 'value': '<HOSTNAME>' 'crushworker011' [crushworker01]\n")
     end
 
+    it "masks the running fqdn when socket.getfqdn differs from the hostname" do
+      fqdn = "fe80::4ff:c4ff:fe5a:9215%2"
+      n = ->(x : String) { Krikri::DivergenceTranscript.normalize(x, "", "node1", [1_i64], "u", fqdn) }
+      n.call("skipping: [localhost] => (item={'name': 'ServerName', 'value': 'fe80::4ff:c4ff:fe5a:9215%2'})\n")
+        .must_equal("skipping: [localhost] => (item={'name': 'ServerName', 'value': '<HOSTNAME>'})\n")
+      n.call(%("ansible_fqdn": "#{fqdn}"\n)).must_equal(%("ansible_fqdn": "<HOSTNAME>"\n))
+    end
+
     it "masks only the ssh_host_keys fact list" do
       a = %("ssh_host_keys": [])
       b = %("ssh_host_keys": ["ansible_ssh_host_key_rsa_public"])
