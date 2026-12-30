@@ -629,6 +629,33 @@ describe Krikri::VariableSubstitutor::FilterCore do
     end
   end
 
+  describe "log and pow big integers" do
+    private def core
+      Krikri::VariableSubstitutor::FilterCore
+    end
+
+    # CPython's math.log keeps full int precision (loghelper's _PyLong_Frexp),
+    # while math.pow converts through float() and raises OverflowError once the
+    # int passes the double rounding midpoint. Real 2.21.6 renders
+    # (10 ** 400) | log as 921.0340371976182 and fails pow with
+    # "int too large to convert to float" (issue #3768).
+    it "log handles big integers wider than Float64" do
+      huge = JSON::Any.new(Krikri.bigint_sentinel((BigInt.new(10) ** 400).to_s))
+      core.log(huge).must_equal(921.0340371976182)
+      core.log(huge, JSON::Any.new(10_i64)).must_equal(400.0)
+    end
+
+    it "pow rejects big integers wider than Float64 with CPython's OverflowError text" do
+      huge = JSON::Any.new(Krikri.bigint_sentinel((BigInt.new(10) ** 400).to_s))
+      assert_raises_message(Exception, "int too large to convert to float") do
+        core.pow(huge, JSON::Any.new(2_i64))
+      end
+      assert_raises_message(Exception, "int too large to convert to float") do
+        core.pow(JSON::Any.new(2_i64), huge)
+      end
+    end
+  end
+
   describe "combine" do
     private def core
       Krikri::VariableSubstitutor::FilterCore

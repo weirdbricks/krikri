@@ -2376,6 +2376,7 @@ test/fixtures/divergence/3762-python-shim-nested-options/	divergence-case	corpus
 test/fixtures/divergence/3763-lazy-copy-method-owner/	divergence-case	corpus:3763-lazy-copy-method-owner	pending	-	-	-	-	-
 test/fixtures/divergence/3764-shuffle-bool-seed/	divergence-case	corpus:3764-shuffle-bool-seed	pending	-	-	-	-	-
 test/fixtures/divergence/3765-shuffle-arg-validation/	divergence-case	corpus:3765-shuffle-arg-validation	pending	-	-	-	-	-
+test/fixtures/divergence/3768-filter-core-bigint-log-pow/	divergence-case	corpus:3768-filter-core-bigint-log-pow	pending	-	-	-	-	-
 test/fixtures/divergence/3769-real-number-lazy-container-name/	divergence-case	corpus:3769-real-number-lazy-container-name	pending	-	-	-	-	-
 test/fixtures/divergence/3771-ignore-unreachable-register-preupload/	divergence-case	corpus:3771-ignore-unreachable-register-preupload	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
@@ -4350,6 +4351,7 @@ test/integration/divergence_cases/3762-python-shim-nested-options.cr	divergence-
 test/integration/divergence_cases/3763-lazy-copy-method-owner.cr	divergence-case	corpus:3763-lazy-copy-method-owner	pending	-	-	-	-	-
 test/integration/divergence_cases/3764-shuffle-bool-seed.cr	divergence-case	corpus:3764-shuffle-bool-seed	pending	-	-	-	-	-
 test/integration/divergence_cases/3765-shuffle-arg-validation.cr	divergence-case	corpus:3765-shuffle-arg-validation	pending	-	-	-	-	-
+test/integration/divergence_cases/3768-filter-core-bigint-log-pow.cr	divergence-case	corpus:3768-filter-core-bigint-log-pow	pending	-	-	-	-	-
 test/integration/divergence_cases/3769-real-number-lazy-container-name.cr	divergence-case	corpus:3769-real-number-lazy-container-name	pending	-	-	-	-	-
 test/integration/divergence_cases/3771-ignore-unreachable-register-preupload.cr	divergence-case	corpus:3771-ignore-unreachable-register-preupload	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
