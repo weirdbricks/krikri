@@ -968,7 +968,9 @@ module Krikri
         if absolute.includes?(true) && absolute.includes?(false)
           raise "Can't mix absolute and relative paths"
         end
-        segments = paths.map { |pth| pth.split('/').reject(&.empty?) }
+        # posixpath.commonpath drops "." segments along with empty ones
+        # before comparing, so '/a/./b' and '/a/b' share '/a/b'.
+        segments = paths.map { |pth| pth.split('/').reject { |seg| seg.empty? || seg == "." } }
         first = segments.first
         common = first.each_with_index.take_while { |seg, i| segments.all? { |str| str[i]? == seg } }.map(&.[0])
         prefix = paths.first.starts_with?('/') ? "/" : ""

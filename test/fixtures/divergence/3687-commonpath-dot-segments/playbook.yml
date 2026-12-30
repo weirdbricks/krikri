@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: commonpath drops dot segments
+      ansible.builtin.debug:
+        msg: "{{ ['/a/b', '/a/./b'] | commonpath | to_json }}"

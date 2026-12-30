@@ -2336,6 +2336,7 @@ test/fixtures/divergence/3683-urlsplit-preprocessing/	divergence-case	corpus:368
 test/fixtures/divergence/3684-urlsplit-bracketed-host-validation/	divergence-case	corpus:3684-urlsplit-bracketed-host-validation	pending	-	-	-	-	-
 test/fixtures/divergence/3685-urlsplit-zone-id-case/	divergence-case	corpus:3685-urlsplit-zone-id-case	pending	-	-	-	-	-
 test/fixtures/divergence/3686-urlsplit-port-sign-parsing/	divergence-case	corpus:3686-urlsplit-port-sign-parsing	pending	-	-	-	-	-
+test/fixtures/divergence/3687-commonpath-dot-segments/	divergence-case	corpus:3687-commonpath-dot-segments	pending	-	-	-	-	-
 test/fixtures/divergence/3688-expandvars-unterminated-brace/	divergence-case	corpus:3688-expandvars-unterminated-brace	pending	-	-	-	-	-
 test/fixtures/divergence/3689-hash-missing-hashlib-algorithms/	divergence-case	corpus:3689-hash-missing-hashlib-algorithms	pending	-	-	-	-	-
 test/fixtures/divergence/3690-to-uuid-brace-namespace/	divergence-case	corpus:3690-to-uuid-brace-namespace	pending	-	-	-	-	-
@@ -4302,6 +4303,7 @@ test/integration/divergence_cases/3683-urlsplit-preprocessing.cr	divergence-case
 test/integration/divergence_cases/3684-urlsplit-bracketed-host-validation.cr	divergence-case	corpus:3684-urlsplit-bracketed-host-validation	pending	-	-	-	-	-
 test/integration/divergence_cases/3685-urlsplit-zone-id-case.cr	divergence-case	corpus:3685-urlsplit-zone-id-case	pending	-	-	-	-	-
 test/integration/divergence_cases/3686-urlsplit-port-sign-parsing.cr	divergence-case	corpus:3686-urlsplit-port-sign-parsing	pending	-	-	-	-	-
+test/integration/divergence_cases/3687-commonpath-dot-segments.cr	divergence-case	corpus:3687-commonpath-dot-segments	pending	-	-	-	-	-
 test/integration/divergence_cases/3688-expandvars-unterminated-brace.cr	divergence-case	corpus:3688-expandvars-unterminated-brace	pending	-	-	-	-	-
 test/integration/divergence_cases/3689-hash-missing-hashlib-algorithms.cr	divergence-case	corpus:3689-hash-missing-hashlib-algorithms	pending	-	-	-	-	-
 test/integration/divergence_cases/3690-to-uuid-brace-namespace.cr	divergence-case	corpus:3690-to-uuid-brace-namespace	pending	-	-	-	-	-
