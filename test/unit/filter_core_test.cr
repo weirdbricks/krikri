@@ -183,6 +183,16 @@ describe Krikri::VariableSubstitutor::FilterCore do
       core.hash("abc", "sha1").must_equal("a9993e364706816aba3e25717850c26c9cd0d89d")
       core.hash("abc", "sha256").must_equal("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
       core.hash("abc", "SHA512").must_equal(core.hash("abc", "sha512"))
+      core.hash("abc", "sha3-256").must_equal("3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532")
+      core.hash("abc", "sha3_256").must_equal(core.hash("abc", "sha3-256"))
+      core.hash("abc", "ripemd160").must_equal("8eb208f7e05d987a9b044a8e98c6b087f15a0bfc")
+      core.hash("abc", "sm3").must_equal("66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0")
+      core.hash("abc", "md5-sha1").must_equal("900150983cd24fb0d6963f7d28e17f72a9993e364706816aba3e25717850c26c9cd0d89d")
+      core.hash("abc", "blake2b512").must_equal(core.hash("abc", "blake2b"))
+      core.hash("abc", "sha512_224").must_equal("4634270f707b6a54daae7530460842e20e37ed265ceee9a43e8924aa")
+      assert_raises_message(Exception, "hexdigest() missing required argument 'length' (pos 1)") do
+        core.hash("abc", "shake_128")
+      end
       assert_raises_message(Exception, "unsupported hash type nope") { core.hash("abc", "nope") }
       assert_raises_message(Exception, "unsupported hash type NOPE") { core.hash("abc", "NOPE") }
     end
