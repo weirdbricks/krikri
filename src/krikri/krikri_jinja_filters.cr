@@ -3843,15 +3843,25 @@ module Krikri
                end
         # Crystal's sqrt/pow return NaN instead of raising on a negative
         # base with no real root - that's the ValueError ansible wraps.
+        # Python's `1.0 / base` raises ZeroDivisionError before math.pow is
+        # reached, and math.pow raises OverflowError on a result beyond the
+        # float range where Crystal's `**` returns Infinity.
+        if base == 0.0
+          raise_plugin_failure("filter", "ansible.builtin.root", "float division by zero")
+        end
+        exponent = 1.0 / base
         result = if base == 2.0
                    Math.sqrt(num)
                  else
-                   num ** (1.0 / base)
+                   num ** exponent
                  end
-        if result.nan?
+        if result.nan? || (num == 0.0 && exponent < 0.0)
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.root",
               "root() can only be used on numbers: math domain error"), 0)
+        end
+        if result.infinite? && num.finite? && exponent.finite?
+          raise_plugin_failure("filter", "ansible.builtin.root", "math range error")
         end
         JSON::Any.new(result)
       end

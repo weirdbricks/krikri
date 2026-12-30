@@ -1,0 +1,74 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [root overflow] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: math range error
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: root overflow
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: root overflow
+6       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: math range error
+Origin: <WORK>/playbook.yml:7:14
+
+5     - name: root overflow
+6       debug:
+7         msg: "{{ 1e200 | root(0.5) | to_json }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: math range error"}
+...ignoring
+
+TASK [root zero base] **********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: float division by zero
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7         msg: "{{ 1e200 | root(0.5) | to_json }}"
+8       ignore_errors: true
+9     - name: root zero base
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8       ignore_errors: true
+ 9     - name: root zero base
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: float division by zero
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: root zero base
+10       debug:
+11         msg: "{{ 4 | root(0) | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: float division by zero"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
