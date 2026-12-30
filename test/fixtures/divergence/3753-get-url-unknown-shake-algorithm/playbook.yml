@@ -1,0 +1,26 @@
+# Issue #3753: get_url's checksum algorithm lookup is exact-name over
+# basic.py's AVAILABLE_HASH_ALGORITHMS, where only shake_128 and
+# shake_256 exist. An arbitrary shake_foo name must fail with the
+# normal unknown-algorithm fail_json, not reach the SHAKE hexdigest
+# TypeError that the exact shake_* names hit.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Seed the destination
+      ansible.builtin.copy:
+        content: "hello krikri\n"
+        dest: "{{ playbook_dir }}/dest.txt"
+        mode: "0644"
+
+    - name: Unknown shake_foo algorithm
+      ansible.builtin.get_url:
+        url: "file://{{ playbook_dir }}/src.txt"
+        dest: "{{ playbook_dir }}/dest.txt"
+        checksum: "shake_foo:deadbeef"
+      register: unknown_shake
+      ignore_errors: true
+
+    - name: Report the failure
+      ansible.builtin.debug:
+        msg: "unknown={{ unknown_shake }}"

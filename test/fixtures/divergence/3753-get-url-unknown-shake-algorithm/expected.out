@@ -1,0 +1,26 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Seed the destination] ****************************************************
+changed: [localhost]
+
+TASK [Unknown shake_foo algorithm] *********************************************
+[ERROR]: Task failed: Module failed: Could not hash file '<WORK>/dest.txt' with algorithm 'shake_foo'. Available algorithms: blake2b, blake2s, md5, sha1, sha224, sha256, sha384, sha3_224, sha3_256, sha3_384, sha3_512, sha512, shake_128, shake_256
+Origin: <WORK>/playbook.yml:16:7
+
+14         mode: "0644"
+15
+16     - name: Unknown shake_foo algorithm
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not hash file '<WORK>/dest.txt' with algorithm 'shake_foo'. Available algorithms: blake2b, blake2s, md5, sha1, sha224, sha256, sha384, sha3_224, sha3_256, sha3_384, sha3_512, sha512, shake_128, shake_256"}
+...ignoring
+
+TASK [Report the failure] ******************************************************
+ok: [localhost] => {
+    "msg": "unknown={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': \"Could not hash file '<WORK>/dest.txt' with algorithm 'shake_foo'. Available algorithms: blake2b, blake2s, md5, sha1, sha224, sha256, sha384, sha3_224, sha3_256, sha3_384, sha3_512, sha512, shake_128, shake_256\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
