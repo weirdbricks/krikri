@@ -182,6 +182,24 @@ describe Krikri::VariableSubstitutor::FilterCore do
     core.expandvars("${KRIKRI_SURELY_UNSET}/x").must_equal("${KRIKRI_SURELY_UNSET}/x")
   end
 
+  describe "expandvars unterminated braces" do
+    serial!
+
+    it "expandvars leaves an unterminated braced reference untouched" do
+      core = Krikri::VariableSubstitutor::FilterCore
+      ENV["KRIKRI_EXPANDVARS_TEST"] = "EXPANDED"
+      begin
+        # posixpath consumes the whole malformed `${...` token, so a $NAME
+        # inside it must not be expanded (issue #3688).
+        core.expandvars("${$KRIKRI_EXPANDVARS_TEST").must_equal("${$KRIKRI_EXPANDVARS_TEST")
+        core.expandvars("${x$KRIKRI_EXPANDVARS_TEST} $KRIKRI_EXPANDVARS_TEST")
+          .must_equal("${x$KRIKRI_EXPANDVARS_TEST} EXPANDED")
+      ensure
+        ENV.delete("KRIKRI_EXPANDVARS_TEST")
+      end
+    end
+  end
+
   it "type_debug maps to Python type names" do
     core = Krikri::VariableSubstitutor::FilterCore
     core.type_debug(JSON.parse("[1,2]")).must_equal("list")

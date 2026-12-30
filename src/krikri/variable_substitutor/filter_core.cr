@@ -1099,9 +1099,11 @@ module Krikri
               close += 1
             end
             unless close < size
-              result << '$'
-              i += 1
-              next
+              # posixpath's regex `\$\{[^}]*\}?` consumes an unterminated
+              # `${...` through end of string and returns it untouched, so a
+              # `$NAME` inside it must not be expanded either.
+              result << chars[i...size].join
+              break
             end
             name = chars[(i + 2)...close].join
             if value = ENV[name]?
