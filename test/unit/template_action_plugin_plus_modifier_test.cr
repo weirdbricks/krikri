@@ -251,4 +251,46 @@ describe Krikri::TemplateActionPlugin do
   ensure
     FileUtils.rm_rf(dir) if dir
   end
+
+  # Issue #3730: real template's action keeps the task's original args and
+  # delegates to copy with src rewired to the rendered temp file, so a task
+  # carrying both src and a non-None content: fails copy's mutex check.
+  it "fails src plus content as mutually exclusive" do
+    dir = PluginSpecHelper.tmp_path("template-src-content")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "t.j2")
+    File.write(path, "FROM_SRC")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "out.txt"), "content" => "ignored"} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    final = result.final_result.not_nil!
+    final["failed"].as_bool.must_equal(true)
+    final["changed"].as_bool.must_equal(false)
+    final["msg"].as_s.must_equal("src and content are mutually exclusive")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it "treats a null content beside src as absent" do
+    dir = PluginSpecHelper.tmp_path("template-null-content")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "t.j2")
+    File.write(path, "FROM_SRC")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "out.txt"), "content" => Krikri::NONE_SENTINEL} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(true)
+    result.final_result.must_be_nil
+    result.modified_params.not_nil!["content"].must_equal("FROM_SRC")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
 end

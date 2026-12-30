@@ -432,6 +432,10 @@ module Krikri
         end
       end
 
+      if conflict = template_src_content_conflict
+        return conflict
+      end
+
       # Modify params to send rendered CONTENT to remote instead of template path
       # The remote plugin will receive the rendered content, not the template
       modified_params = @params.dup
@@ -454,6 +458,20 @@ module Krikri
       modified_params["output_encoding"] = output_encoding if output_encoding
 
       ActionResult.success?(modified_params, changed: false)
+    end
+
+    # Ansible's template action keeps the user's original args (stripping
+    # only template-only options), rewires src to the rendered temp file,
+    # and delegates to the copy action plugin, whose required/mutex checks
+    # run against those args: a truthy src (always the rendered file here)
+    # beside a non-None content: fails "src and content are mutually
+    # exclusive". Only an explicitly null content: escapes, which the param
+    # wire carries as NONE_SENTINEL.
+    private def template_src_content_conflict : ActionResult?
+      content = @params["content"]?
+      return nil if content.nil? || content == Krikri::NONE_SENTINEL
+      failed = JSON.parse({"changed" => false, "failed" => true, "msg" => "src and content are mutually exclusive"}.to_json)
+      ActionResult.final(failed)
     end
 
     # The encoding Ansible's template action plugin writes the rendered

@@ -1,0 +1,9 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template src plus content
+      ansible.builtin.template:
+        src: t.j2
+        dest: out.txt
+        content: "ignored"

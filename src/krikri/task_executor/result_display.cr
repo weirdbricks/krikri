@@ -4610,12 +4610,14 @@ module Krikri
           # template's action plugin delegates to, so real renders the
           # generic "Module failed:" chain, not a bare action failure.
           module_failure_chain(root, msg)
-        elsif msg == "dest is required"
+        elsif msg == "dest is required" || msg == "src and content are mutually exclusive"
           # An empty dest passes template's own None check but fails in the
           # copy ACTION plugin it delegates to, which RETURNS a failed result
           # instead of raising - so real wraps it with the "Action failed."
           # middle segment, like copy's own required-param failures
-          # (live-verified vs 2.21.6, issue #2098).
+          # (live-verified vs 2.21.6, issue #2098). A task carrying both src
+          # and content: reaches the copy action's same returned-result mutex
+          # check after the template renders (issue #3730).
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Action failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
         else
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg))
