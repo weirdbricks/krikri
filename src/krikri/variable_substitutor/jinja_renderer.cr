@@ -283,14 +283,10 @@ module Krikri
         # The lazy variable scope is built once per renderer (@vars is
         # fixed for a renderer's lifetime) and shared with #evaluate_value!;
         # each render gets its own context, so a template's `{% set %}`
-        # never leaks into a later render off the same renderer.
-        #
-        # Ansible's Templar always exposes `environment` as a Jinja
-        # global mapped to the controller's OS environment (`os.environ`),
-        # not the task/play `environment:` keyword. Snapshot the live ENV for
-        # each render that can name it (GROG.debug-variable's `{{ environment
-        # | to_nice_json }}` debug idiom), skipping the copy otherwise.
-        environment = environment_values(text)
+        # never leaks into a later render off the same renderer. `environment`
+        # needs no engine global: Ansible's vars manager sets it from the
+        # task's environment keyword (task.environment), so it resolves from
+        # @vars like any other name and never from the controller's ENV.
         template = cached_template(text)
         # The hostvars-mediated top-level fact reads of a template file
         # (or a param's block-tag text) warn with no name resolution to
@@ -321,13 +317,12 @@ module Krikri
                      VariableSubstitutor::ExpressionReadPaths.template_node_read_accesses(template, @vars)
                    end
         rendered = if chunks
-                     render_captured_value(engine, template, accesses, environment, chunks, texts)
+                     render_captured_value(engine, template, accesses, chunks, texts)
                    else
                      JinjaRenderer.decode_marked_text(
                        VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
                          engine.render_parsed(
-                           template, {"environment" => KrikriJinja::AnyValue.new(environment)},
-                           resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
+                           template, resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
                            host_context: jinja_host_context
                          )
                        end
@@ -352,12 +347,11 @@ module Krikri
       end
 
       private def render_captured_value(engine : KrikriJinja::Engine, template : KrikriJinja::Nodes::TemplateNode,
-                                        accesses : Hash(String, Array(Array(String))?) | Nil, environment : Hash(String, KrikriJinja::AnyValue),
+                                        accesses : Hash(String, Array(Array(String))?) | Nil,
                                         chunks : Array(KrikriJinja::AnyValue), texts : Array(String)?) : String
         result = VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
           engine.render_parsed_result(
-            template, {"environment" => KrikriJinja::AnyValue.new(environment)},
-            resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
+            template, resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
             host_context: jinja_host_context
           )
         end
@@ -613,28 +607,17 @@ module Krikri
       # no failure and the real render silently produced None (issue #3578).
       protected def render_strict_probe(text : String) : String
         template = cached_template(text)
-        environment = environment_values(text)
         # Narrow container preparation to the members the probed template's
         # AST actually reads, so an unselected sibling holding a side-effecting
         # lookup is neither executed nor failed by the probe (issue #3604).
         accesses = VariableSubstitutor::ExpressionReadPaths.template_node_read_accesses(template, @vars)
         VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
           render_engine.render_parsed(
-            template, {"environment" => KrikriJinja::AnyValue.new(environment)},
-            resolver: JinjaVarResolver.new(@vars, VarSubstitutor.new(vars: @vars), true, @extra_values),
+            template, resolver: JinjaVarResolver.new(@vars, VarSubstitutor.new(vars: @vars), true, @extra_values),
             undefined: KrikriJinja.ansible_strict_undefined,
             host_context: jinja_host_context
           )
         end
-      end
-
-      # The `environment` global Ansible exposes as os.environ. Built only for
-      # a template that can name it, so the common render carries no ENV copy.
-      private def environment_values(text : String) : Hash(String, KrikriJinja::AnyValue)
-        values = {} of String => KrikriJinja::AnyValue
-        return values unless text.includes?("environment")
-        ENV.each { |key, value| values[key] = KrikriJinja::AnyValue.new(value) }
-        values
       end
 
       # A template-compile parser failure translated to Jinja2's own

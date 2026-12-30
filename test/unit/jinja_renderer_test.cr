@@ -1542,12 +1542,15 @@ describe "JinjaRenderer.rerender_nested_templates scalar-vs-container parse-back
     ).must_equal("{'a': 1, 'b': 99, 'c': 3}")
   end
 
-  it "exposes `environment` as a Jinja global mapped to the controller's OS env vars" do
-    # Ansible's Templar always exposes the `environment` global
-    # (GROG.debug-variable's `{{ environment | to_nice_json }}`).
-    renderer = empty_renderer
+  it "resolves `environment` from the variable scope, not the controller's OS env" do
+    # Ansible's vars manager binds all_vars['environment'] = task.environment
+    # (a list of dicts, [] when unset); the controller os.environ is never
+    # exposed. Use a block tag so the render goes through the parsed-template
+    # path that used to inject an ENV global.
     ENV["KRIKRI_TEST_ENV_PROBE"] = "probe-value"
-    renderer.render("{{ environment.KRIKRI_TEST_ENV_PROBE }}").must_equal("probe-value")
+    renderer = renderer_for({"environment" => JSON.parse(%([{"FOO": "bar"}]))})
+    renderer.render("{% if true %}{{ environment }}{% endif %}").must_equal("[{'FOO': 'bar'}]")
+    renderer.render("{% if true %}{{ environment.KRIKRI_TEST_ENV_PROBE | default('MISSING') }}{% endif %}").must_equal("MISSING")
   ensure
     ENV.delete("KRIKRI_TEST_ENV_PROBE")
   end

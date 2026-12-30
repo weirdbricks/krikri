@@ -2340,6 +2340,7 @@ test/fixtures/divergence/3691-set-filter-noniterable-wording/	divergence-case	co
 test/fixtures/divergence/3692-set-filter-bool-int-equality/	divergence-case	corpus:3692-set-filter-bool-int-equality	pending	-	-	-	-	-
 test/fixtures/divergence/3693-human-to-bytes-empty-unit/	divergence-case	corpus:3693-human-to-bytes-empty-unit	pending	-	-	-	-	-
 test/fixtures/divergence/3694-relpath-relative-and-empty/	divergence-case	corpus:3694-relpath-relative-and-empty	pending	-	-	-	-	-
+test/fixtures/divergence/3698-environment-global-os-environ-leak/	divergence-case	corpus:3698-environment-global-os-environ-leak	pending	-	-	-	-	-
 test/fixtures/divergence/3702-read-paths-fqcn-object-only-test/	divergence-case	corpus:3702-read-paths-fqcn-object-only-test	pending	-	-	-	-	-
 test/fixtures/divergence/3733-template-environment-os-environ-leak/	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
 test/fixtures/divergence/3739-template-empty-newline-sequence/	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
@@ -4289,6 +4290,7 @@ test/integration/divergence_cases/3691-set-filter-noniterable-wording.cr	diverge
 test/integration/divergence_cases/3692-set-filter-bool-int-equality.cr	divergence-case	corpus:3692-set-filter-bool-int-equality	pending	-	-	-	-	-
 test/integration/divergence_cases/3693-human-to-bytes-empty-unit.cr	divergence-case	corpus:3693-human-to-bytes-empty-unit	pending	-	-	-	-	-
 test/integration/divergence_cases/3694-relpath-relative-and-empty.cr	divergence-case	corpus:3694-relpath-relative-and-empty	pending	-	-	-	-	-
+test/integration/divergence_cases/3698-environment-global-os-environ-leak.cr	divergence-case	corpus:3698-environment-global-os-environ-leak	pending	-	-	-	-	-
 test/integration/divergence_cases/3702-read-paths-fqcn-object-only-test.cr	divergence-case	corpus:3702-read-paths-fqcn-object-only-test	pending	-	-	-	-	-
 test/integration/divergence_cases/3733-template-environment-os-environ-leak.cr	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
 test/integration/divergence_cases/3739-template-empty-newline-sequence.cr	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
