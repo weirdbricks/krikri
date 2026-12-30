@@ -1,0 +1,14 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    v: "a\nb"
+  tasks:
+    - name: template newline var
+      ansible.builtin.template:
+        src: t.j2
+        dest: "{{ playbook_dir }}/out.txt"
+        newline_sequence: '\r\n'
+    - ansible.builtin.command: "od -An -tx1 {{ playbook_dir }}/out.txt"
+      register: od
+    - ansible.builtin.debug: var=od.stdout

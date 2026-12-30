@@ -27,6 +27,12 @@ module Krikri
     # (see execute's demotion loop).
     NATIVE_PARAM_KEYS = ["src", "dest", "output_encoding"]
 
+    # Stand-in for newlines produced by expression values while template
+    # source newlines are normalized: Jinja's lexer only normalizes TOKEN_DATA
+    # and string literals, so a variable value's own line endings must survive
+    # the post-render newline_sequence pass byte-for-byte.
+    NEWLINE_MARK = '\u{F8FF}'
+
     # template.py's ensure_type(value, 'string') option list, checked before
     # any src lookup or rendering runs.
     STRING_OPTIONS = {"src", "dest", "state", "newline_sequence",
@@ -367,8 +373,12 @@ module Krikri
       # host compares EQUAL on the check re-run, while a rendered-and-
       # normalized LF copy read `changed` (issue #2353). Verbatim content is
       # also what makes a non-UTF-8 source land byte-identical.
-      rendered_content = if template_engine_would_render?(template_content)
-                           render_template(Krikri.escape_user_markers(template_content), src)
+      would_render = template_engine_would_render?(template_content)
+      protect_newlines = would_render && newline_sequence != "\n"
+      rendered_content = if would_render
+                           source = Krikri.escape_user_markers(template_content)
+                           source = escape_newline_mark(source) if protect_newlines
+                           render_template(source, src, protect_newlines)
                          else
                            template_content
                          end
@@ -401,17 +411,15 @@ module Krikri
         ))
       end
 
-      # newline_sequence: Ansible passes this to the Jinja2
-      # environment, whose lexer normalizes EVERY newline in the rendered
-      # output (the template source's own line breaks and any Jinja-emitted
-      # ones alike) to the requested sequence - verified byte-level
-      # against ansible-core 2.19.4 (newline_sequence="\r\n" turns a
-      # plain-LF template's entire output into CRLF). The engine's lexer
-      # normalizes newlines to "\n", so the same normalization is applied to
-      # the finished render here: split on any newline form and rejoin (the
-      # same shape Jinja2's lexer itself uses). Done AFTER
-      # render_template's own trailing-newline normalization so the
-      # appended final newline obeys the sequence too.
+      # newline_sequence: Ansible passes this to the Jinja2 environment, where
+      # only the lexer's TOKEN_DATA (template source text) and string literal
+      # newlines are normalized - newlines inside a substituted variable's
+      # value keep their original bytes (issue #3738). The engine's lexer
+      # normalizes source newlines to "\n", so the finished render takes the
+      # split/rejoin pass over its remaining newlines, while output values had
+      # their line endings protected with NEWLINE_MARK for the pass and are
+      # restored afterwards. Done AFTER render_template's trailing-newline
+      # normalization so the appended final newline obeys the sequence too.
       #
       # Only for content Ansible's templating engine would actually
       # compile: a string holding no template syntax is handed back
@@ -421,8 +429,9 @@ module Krikri
       # still writes LF bytes while the same body with one `{{ }}` added
       # comes out fully CR-converted (kpg issue #1072: the difference
       # surfaced in a failed copy deployment's reported source checksum).
-      if newline_sequence != "\n" && template_engine_would_render?(template_content)
+      if protect_newlines
         rendered_content = rendered_content.split(/\r\n|\r|\n/).join(newline_sequence)
+        rendered_content = restore_output_newlines(rendered_content)
       end
 
       # output_encoding: Ansible's action plugin writes the rendered result
@@ -579,13 +588,15 @@ module Krikri
     # from_yaml_all) runs later, during the engine's render - to real both
     # halves are one templating operation, so the values prepared here must
     # still be attributable there.
-    private def render_template(template_content : String, template_path : String) : String?
+    private def render_template(template_content : String, template_path : String,
+                                protect_newlines : Bool) : String?
       VarSubstitutor.with_prepared_value_scope do
-        render_template_body(template_content, template_path)
+        render_template_body(template_content, template_path, protect_newlines)
       end
     end
 
-    private def render_template_body(template_content : String, template_path : String) : String?
+    private def render_template_body(template_content : String, template_path : String,
+                                     protect_newlines : Bool) : String?
       directive_overrides, content = extract_jinja2_directive(template_content)
       content = rewrite_jinja_compat(content) unless custom_delimiters?
 
@@ -669,7 +680,7 @@ module Krikri
         end
         @template_render_compile_checked = true
         @template_render_attempted = true
-        rendered = render_once(engine, content, template_scope, parsed_template)
+        rendered = render_once(engine, content, template_scope, parsed_template, protect_newlines)
       rescue ex : KrikriJinja::TemplateError
         # A role-local `filter_plugins/*.py` / `test_plugins/*.py` plugin
         # is resolved on demand and registered on this render's own engine,
@@ -680,7 +691,7 @@ module Krikri
           ex,
           ->(name : String) { UnknownFilter.ensure_python_filter(name, template_vars, engine, template_scope.whole_scope_source) },
           ->(name : String) { KrikriJinjaFilters.ensure_python_test(name, template_vars, engine, template_scope.whole_scope_source) }
-        ) { render_once(engine, content, template_scope, parsed_template) }
+        ) { render_once(engine, content, template_scope, parsed_template, protect_newlines) }
         if outcome.success?
           rendered = outcome.unwrap_value
         else
@@ -865,7 +876,8 @@ module Krikri
     # "" after the trailing-newline top-up #render_once applies (see there).
     private def render_tracking_output(engine : KrikriJinja::Engine, content : String,
                                        template_scope : TemplateRenderScope,
-                                       template : KrikriJinja::Nodes::TemplateNode?) : {String, Int32, KrikriJinja::AnyValue?, Bool}
+                                       template : KrikriJinja::Nodes::TemplateNode?,
+                                       protect_newlines : Bool) : {String, Int32, KrikriJinja::AnyValue?, Bool}
       hook_calls = 0
       native_value : KrikriJinja::AnyValue? = nil
       native_none = false
@@ -882,6 +894,7 @@ module Krikri
         # unfinalized None here to reproduce that action-side collapse.
         native_none = value.raw.nil?
         finalized = previous_finalize ? previous_finalize.call(value) : value
+        finalized = protect_output_newlines(finalized) if protect_newlines
         native_value = finalized
         finalized
       end
@@ -916,9 +929,10 @@ module Krikri
     # trailing-newline convention to the result.
     private def render_once(engine : KrikriJinja::Engine, content : String,
                             template_scope : TemplateRenderScope,
-                            template : KrikriJinja::Nodes::TemplateNode?) : String
+                            template : KrikriJinja::Nodes::TemplateNode?,
+                            protect_newlines : Bool) : String
       template_vars = template_scope.vars
-      rendered, output_count, native_value, native_none = render_tracking_output(engine, content, template_scope, template)
+      rendered, output_count, native_value, native_none = render_tracking_output(engine, content, template_scope, template, protect_newlines)
       # Ansible's Jinja concat returns the native value (a bool, list, dict,
       # None, ...) when the render emitted exactly ONE item - `{{ true }}\n`
       # qualifies because Jinja's lexer chomps the trailing newline, and so do
@@ -969,7 +983,12 @@ module Krikri
       # (no node emitted - the None -> "" collapse happens afterwards);
       # both live-verified vs 2.21.6, and nullmailer's adminaddr.j2 is
       # the first shape (issue #2235).
-      if (!rendered.empty? || output_count > 0) && (missing = trailing_newline_count(content) - trailing_newline_count(rendered)) > 0
+      rendered_trailing = if protect_newlines
+                            protected_trailing_newline_count(rendered)
+                          else
+                            trailing_newline_count(rendered)
+                          end
+      if (!rendered.empty? || output_count > 0) && (missing = trailing_newline_count(content) - rendered_trailing) > 0
         rendered += "\n" * missing
       end
       rendered
@@ -977,6 +996,93 @@ module Krikri
 
     private def trailing_newline_count(string : String) : Int32
       string.size - string.rstrip('\n').size
+    end
+
+    private def protected_trailing_newline_count(string : String) : Int32
+      chars = string.chars
+      count = 0
+      i = chars.size - 1
+      while i >= 0
+        if chars[i] == '\n'
+          count += 1
+          i -= 1
+        elsif chars[i] == 'N' && i > 0 && chars[i - 1] == NEWLINE_MARK
+          count += 1
+          i -= 2
+        else
+          break
+        end
+      end
+      count
+    end
+
+    private def escape_newline_mark(text : String) : String
+      return text unless text.includes?(NEWLINE_MARK)
+      String.build(text.bytesize) do |io|
+        text.each_char do |char|
+          if char == NEWLINE_MARK
+            io << NEWLINE_MARK << 'E'
+          else
+            io << char
+          end
+        end
+      end
+    end
+
+    private def protect_output_newlines(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
+      case raw = value.raw
+      when String
+        KrikriJinja::AnyValue.new(encode_protected_newlines(raw))
+      when KrikriJinja::Markup
+        KrikriJinja::AnyValue.new(KrikriJinja::Markup.new(encode_protected_newlines(raw.value)))
+      else
+        value
+      end
+    end
+
+    private def encode_protected_newlines(text : String) : String
+      return text unless text.includes?('\n') || text.includes?('\r') || text.includes?(NEWLINE_MARK)
+      String.build(text.bytesize) do |io|
+        text.each_char do |char|
+          if char == '\r'
+            io << NEWLINE_MARK << 'R'
+          elsif char == '\n'
+            io << NEWLINE_MARK << 'N'
+          elsif char == NEWLINE_MARK
+            io << NEWLINE_MARK << 'E'
+          else
+            io << char
+          end
+        end
+      end
+    end
+
+    private def restore_output_newlines(text : String) : String
+      return text unless text.includes?(NEWLINE_MARK)
+      chars = text.chars
+      String.build(text.bytesize) do |io|
+        i = 0
+        while i < chars.size
+          if chars[i] == NEWLINE_MARK && i + 1 < chars.size
+            case chars[i + 1]
+            when 'N'
+              io << '\n'
+              i += 2
+              next
+            when 'R'
+              io << '\r'
+              i += 2
+              next
+            when 'E'
+              io << NEWLINE_MARK
+              i += 2
+              next
+            end
+          end
+          io << chars[i]
+          i += 1
+        end
+      end
     end
 
     # Compile-time filter-name validation over the whole parsed template,
