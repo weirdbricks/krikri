@@ -610,10 +610,20 @@ module Krikri
 
     # command/shell's failed os.chdir(): Ansible's fatal msg is the generic
     # "Unable to change directory before execution." while the [ERROR] block
-    # shows the OSError text too (Python bytes repr of the path).
+    # shows the OSError text too (Python bytes repr of the path). The errno
+    # comes from the path lookup itself: File.exists? collapses ENOTDIR into
+    # false, but a path component that is a regular file makes real os.chdir
+    # raise "[Errno 20] Not a directory", not ENOENT (issue #3751).
     protected def chdir_error_detail(path : String) : String
-      errno = File.exists?(path) ? "[Errno 20] Not a directory" : "[Errno 2] No such file or directory"
-      "Unable to change directory before execution: #{errno}: #{python_bytes_repr(path)}"
+      errno = chdir_lookup_errno(path)
+      "Unable to change directory before execution: [Errno #{errno.value}] #{errno.message}: #{python_bytes_repr(path)}"
+    end
+
+    private def chdir_lookup_errno(path : String) : Errno
+      stat = uninitialized LibC::Stat
+      return Errno.value if LibC.stat(path, pointerof(stat)) != 0
+      # An existing non-directory is what os.chdir rejects with ENOTDIR.
+      Errno::ENOTDIR
     end
 
     # Python's repr of a bytes object, which is how os.chdir's OSError

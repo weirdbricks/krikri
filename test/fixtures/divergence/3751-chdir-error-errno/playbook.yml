@@ -1,0 +1,5 @@
+# #3751: chdir whose path component is a regular file must report ENOTDIR
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: {cmd: pwd, chdir: "{{ playbook_dir }}/priv.pem/sub"}

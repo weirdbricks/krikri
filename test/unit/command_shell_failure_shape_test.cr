@@ -39,6 +39,24 @@ describe "command/shell failure-path result shape" do
     end
   end
 
+  describe "command/shell with a chdir whose parent is a regular file" do
+    it "reports the chdir errno as ENOTDIR, not ENOENT" do
+      file = File.join(PluginSpecHelper.tmp_path("chdir-enotdir"), "priv.pem")
+      FileUtils.mkdir_p(File.dirname(file))
+      File.write(file, "")
+      path = File.join(file, "sub")
+
+      result = PluginSpecHelper.run("command", {
+        "cmd"   => "pwd",
+        "chdir" => path,
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["_ansible_error_detail"].as_s.must_equal(
+        "Unable to change directory before execution: [Errno 20] Not a directory: b'#{path}'")
+    end
+  end
+
   describe "shell with a nonexistent executable" do
     it "fails with changed false and the OSError errno as rc (not a shell exit code)" do
       result = PluginSpecHelper.run("shell", {
