@@ -3032,9 +3032,9 @@ module Krikri
     end
 
     # set_attributes_if_different: the current lsattr flags against the RAW
-    # requested value, operator included ("+i", not the resolved "i"). Ansible
-    # records this diff entry only when it found chattr to run (see
-    # chattr_binary).
+    # requested value, operator included ("+i", and "=i" for a bare value,
+    # never the resolved "i"). Ansible records this diff entry only when it
+    # found chattr to run (see chattr_binary).
     private def add_attributes_diff(before : Hash(String, JSON::Any), after : Hash(String, JSON::Any), path : String) : Nil
       parsed = attr_args
       return unless parsed
@@ -3046,7 +3046,7 @@ module Krikri
       return unless current != flags || mod == '-'
 
       before["attributes"] = JSON::Any.new(current)
-      after["attributes"] = JSON::Any.new(mod == '=' ? flags : "#{mod}#{flags}")
+      after["attributes"] = JSON::Any.new("#{mod}#{flags}")
     end
 
     # Generate attribute diff. Values may be Strings or JSON::Any: Ansible's

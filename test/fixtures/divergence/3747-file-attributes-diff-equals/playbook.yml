@@ -1,0 +1,15 @@
+# The issue's repro, with the path adapted to the case's scratch tree and
+# lsattr stubbed so the file's own filesystem flags (ext4's extents "e") do
+# not make the recorded before value depend on the capture/replay host.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.file: {path: "{{ playbook_dir }}/attr", state: touch}
+    - ansible.builtin.file: {path: "{{ playbook_dir }}/attr", attributes: i}
+      check_mode: true
+      diff: true
+      register: attrres
+      environment:
+        PATH: "{{ playbook_dir }}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - ansible.builtin.debug: {var: attrres.diff}

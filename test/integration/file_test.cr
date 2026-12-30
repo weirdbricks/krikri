@@ -1832,6 +1832,23 @@ describe "file plugin" do
       assert_not_failed(result)
     end
 
+    it "prefixes a bare attributes value with '=' in the diff" do
+      # basic.py's set_attributes_if_different defaults attr_mod to '='
+      # and records '%s%s' % (attr_mod, attributes), so a bare "i" is
+      # diffed as "=i" (live-verified vs 2.21.6).
+      path = tmp_path("attr_diff_bare.txt")
+      File.write(path, "x")
+
+      result = PluginSpecHelper.run("file", {
+        "path"                => path,
+        "attributes"          => "i",
+        "_ansible_check_mode" => "true",
+        "_ansible_diff"       => "true",
+      })
+      assert_not_failed(result)
+      result["diff"]["after"]["attributes"].as_s.must_equal("=i")
+    end
+
     it "reports ok, not a failure, when chattr is not installed" do
       # No chattr on PATH: the task is ok and unchanged (#2174).
       path = tmp_path("attr_no_chattr.txt")
