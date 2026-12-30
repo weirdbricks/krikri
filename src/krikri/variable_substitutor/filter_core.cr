@@ -2601,8 +2601,10 @@ module Krikri
       # `member` value. Real builds a Python dict, so a non-string member
       # keeps its native key type (int 1 stays 1, distinct from "1"); the
       # string-keyed JSON model carries that type in the engine's marked-key
-      # encoding, which its key decode/format paths undo. Validation and
-      # error wording match ansible-core's mathstuff.rekey_on_member.
+      # encoding, which its key decode/format paths undo. A list/dict member
+      # is unhashable: Python's dict assignment raises TypeError naming the
+      # lazy template container (verified vs 2.21.6, issue #3696). Validation
+      # and error wording match ansible-core's mathstuff.rekey_on_member.
       # A rekey_on_member failure. Only a missing member key carries the
       # offending item (ansible raises it with `obj=item`, so Display chains an
       # Origin <unknown> record holding that item's str()); the other failures
@@ -2679,6 +2681,10 @@ module Krikri
           else
             "#{Krikri::KEY_MARKER}f:#{raw}"
           end
+        when Array
+          raise RekeyOnMemberError.new("unhashable type: '_AnsibleLazyTemplateList'")
+        when Hash
+          raise RekeyOnMemberError.new("unhashable type: '_AnsibleLazyTemplateDict'")
         else raw.to_json
         end
       end

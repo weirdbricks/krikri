@@ -1,0 +1,13 @@
+---
+- name: rekey_on_member unhashable member key
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: list key
+      debug:
+        msg: "{{ [{'k': [1]}] | rekey_on_member('k') | to_json }}"
+      ignore_errors: true
+    - name: dict key
+      debug:
+        msg: "{{ [{'k': {'x': 1}}] | rekey_on_member('k') | to_json }}"
+      ignore_errors: true
