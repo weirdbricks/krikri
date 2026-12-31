@@ -4294,7 +4294,15 @@ module Krikri
       end
 
       KrikriJinjaFilters.register_json_filter("pow") do |value, args, kwargs|
-        JSON::Any.new(VariableSubstitutor::FilterCore.pow(value, args[0]? || kwargs["y"]? || JSON::Any.new(0_i64)))
+        # Ansible's pow is CPython's power(x, y): the piped value is x and
+        # the exponent y is a required positional argument, so a call with no
+        # exponent fails the binding before the body runs with "power()
+        # missing 1 required positional argument: 'y'" instead of defaulting
+        # the exponent to 0 and rendering 1.0 (issue #3811).
+        exponent = args[0]? || kwargs["y"]? ||
+                   raise_plugin_failure("filter", "ansible.builtin.pow",
+                     "power() missing 1 required positional argument: 'y'")
+        JSON::Any.new(VariableSubstitutor::FilterCore.pow(value, exponent))
       end
 
       KrikriJinjaFilters.register_json_filter("combinations") do |value, args, kwargs|

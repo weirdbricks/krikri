@@ -1120,6 +1120,20 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     renderer.render(%({{ 2.0 | pow(10) }})).must_equal("1024.0")
   end
 
+  it "pow rejects a missing exponent on the pure-engine route too" do
+    # The pure-engine route reaches the ONE native registration, so the
+    # issue #3811 wording holds there too: a missing exponent fails CPython's
+    # power(x, y) binding instead of defaulting the exponent to 0 and
+    # rendering 1.0 (live-verified vs ansible-core 2.21.6).
+    renderer = empty_renderer
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.pow' failed: " \
+      "power() missing 1 required positional argument: 'y'") do
+      renderer.render!(%({{ 2.0 | pow }}))
+    end
+    renderer.render(%({{ 2.0 | pow(10) }})).must_equal("1024.0")
+  end
+
   it "to_uuid produces a deterministic UUID5" do
     renderer = empty_renderer
     a = renderer.render(%({{ "hello" | to_uuid }}))
