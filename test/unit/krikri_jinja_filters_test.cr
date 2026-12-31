@@ -968,4 +968,17 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ {'a': 1} | attr('copy') | type_debug }}").must_equal("method")
     render("{{ ['a'] | list | attr('copy') | type_debug }}").must_equal("method")
   end
+
+  # issue #3835: '%%' is an escaped literal percent in Python's
+  # %-formatting, so '%%%s' % 2 formats to '%s' (a str never equals 0,
+  # hence false) instead of the no-conversion scan raising.
+  it "formats divisibleby string operands with Python %-formatting semantics" do
+    render("{{ '%%%s' is divisibleby(2) }}").must_equal("False")
+    render("{{ '100%% of %s' is divisibleby(2) }}").must_equal("False")
+    render("{{ '%s' is divisibleby(2) }}").must_equal("False")
+    ["'%%'", "'%%s'", "'x'", "'100%%'"].each do |text|
+      ex = assert_raises(KrikriJinja::TemplateError) { render("{{ #{text} is divisibleby(2) }}") }
+      ex.raw_message.must_equal("not all arguments converted during string formatting")
+    end
+  end
 end
