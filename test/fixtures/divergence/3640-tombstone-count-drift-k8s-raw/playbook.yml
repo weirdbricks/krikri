@@ -1,0 +1,9 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Removed module whose entry drifted the tombstone count
+      kubernetes.core.k8s_raw:
+        state: present
+        src: operator.yaml

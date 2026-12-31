@@ -1,0 +1,8 @@
+[ERROR]: The 'kubernetes.core.k8s_raw' module has been removed. The k8s_raw module was slated for deprecation in Ansible 2.10 and has been removed. Use kubernetes.core.k8s instead. This feature was removed from collection 'kubernetes.core' version 0.1.0.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: Removed module whose entry drifted the tombstone count
+        ^ column 7
+

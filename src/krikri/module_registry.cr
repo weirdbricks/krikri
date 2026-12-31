@@ -789,7 +789,7 @@ module Krikri
       # each collection's meta/runtime.yml plugin_routing tombstone (probed
       # against ansible-core 2.19.11, stored in .tombstones_ref.json). Real
       # refuses the WHOLE playbook at load: rc=1, zero tasks run, even behind
-      # `when: false`, with "[ERROR]: <msg>" plus Origin on stderr. All 159
+      # `when: false`, with "[ERROR]: <msg>" plus Origin on stderr. All 160
       # entries are type "modules"; ansible.builtin.include's action tombstone
       # is refused upstream (see RemovedActionError). Bare/ansible.builtin./
       # ansible.legacy. spellings are NOT added here: the check also consults

@@ -580,6 +580,20 @@ describe "kubernetes.core.k8s_facts tombstone (issue #847)" do
   end
 end
 
+describe "collection-tombstone block count comment" do
+  it "matches the number of keys in the block (issue #3640)" do
+    source = File.read(File.join(PROJECT_ROOT, "src", "krikri", "module_registry.cr"))
+    if match = source.match(/All (\d+)\s*\n\s*#\s*entries are type "modules"/)
+      lines = source[match.end..].lines
+      block_end = lines.index { |line| line.strip == "}" } || lines.size
+      key_count = lines[0, block_end].count { |line| line.matches?(/^\s*"[^"]+"\s*=>/) }
+      key_count.must_equal(match[1].to_i)
+    else
+      raise "comment count not found"
+    end
+  end
+end
+
 describe "kubernetes.core.k8s_raw tombstone (issue #2112)" do
   # jiri_kremser.spark_operator writes the BARE `k8s_raw:` name, which
   # real resolves through ansible_builtin_runtime.yml's redirect onto
