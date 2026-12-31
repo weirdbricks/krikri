@@ -1952,6 +1952,30 @@ module Krikri
         offending: offending)
     end
 
+    # A pattern the regex tests cannot COMPILE fails the task as Ansible's
+    # test-plugin failure - "The test plugin 'ansible.builtin.<name>'
+    # failed: <Python re.error text>" (issue #3854), the same framing the
+    # invalid-match_type validation above already produces. Python compiles
+    # the pattern the user wrote, so the wording's positions are relative to
+    # THAT: match/fullmatch compile `\A(?:<pattern>)`, whose own offsets run
+    # 3 characters late, so the translation retries the raw pattern - the
+    # same split the ConditionalEvaluator's when:-side regex path makes
+    # (raise_regex_test_error).
+    private def self.regex_test_compile_failure(test_name : String, pattern : String,
+                                                ex : VariableSubstitutor::FilterCore::RegexCompileError) : NoReturn
+      detail = begin
+        Regex.new(KrikriJinja.python_regex_pattern(pattern))
+        # The raw pattern compiles: the failure belonged to krikri's
+        # `\A(?:` wrap alone - shift the wrap's offsets back by the
+        # prefix's 3 characters.
+        Krikri::PythonReError.message(ex.source, ex.pcre_message, -3) || ex.pcre_message
+      rescue e : Regex::Error | ArgumentError
+        raw = e.message || "invalid regular expression"
+        Krikri::PythonReError.message(pattern, raw) || raw
+      end
+      raise_plugin_failure("test", "ansible.builtin.#{test_name}", detail)
+    end
+
     # Python's `item in dict` matches the dict's keys natively, never their
     # string form: an int key 1 is not the string key "1" (and `none` is not
     # the string "None"), while True/1 and 1/1.0 hash equal. Wire keys carry
@@ -2112,11 +2136,28 @@ module Krikri
           # under re.M - an outer `^` would become "any line start" once the
           # multiline flag is set, so the wrap has to be `\A`; fullmatch also
           # anchors the absolute end with `\z`.
-          case match_type
-          when "match"     then pattern_text = "\\A(?:#{pattern_text})"
-          when "fullmatch" then pattern_text = "\\A(?:#{pattern_text})\\z"
+          source = case match_type
+                   when "match"     then "\\A(?:#{pattern_text})"
+                   when "fullmatch" then "\\A(?:#{pattern_text})\\z"
+                   else                  pattern_text
+                   end
+          # A pattern that fails to COMPILE is a test-plugin failure in
+          # Ansible - "The test plugin 'ansible.builtin.<name>' failed:
+          # <Python re.error text>" (issue #3854) - not the bare PCRE2
+          # wording under an "Action failed:"/"Error rendering template:"
+          # wrapper. The typed RegexCompileError carries the raw pattern
+          # and PCRE2's own message so the wording can be recomputed
+          # against the pattern the user wrote (the \A(?:...) wrap would
+          # shift every reported position). The value's stringify keeps
+          # its pre-wrap position: a deferred leaf's strict marker must
+          # still raise its missing-name hint ahead of a bad pattern.
+          subject = KrikriJinja.stringify(value)
+          regex = begin
+            VariableSubstitutor::FilterEngine.cached_regex(source, options)
+          rescue ex : VariableSubstitutor::FilterCore::RegexCompileError
+            raise regex_test_compile_failure(test_name, pattern_text, ex)
           end
-          !!(KrikriJinja.stringify(value) =~ VariableSubstitutor::FilterEngine.cached_regex(pattern_text, options))
+          !!(subject =~ regex)
         end
       end
 

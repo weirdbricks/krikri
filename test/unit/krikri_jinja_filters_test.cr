@@ -731,6 +731,34 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     )
   end
 
+  it "fails a pattern that does not compile as a test-plugin failure" do
+    # issue #3854: a pattern PCRE2 refuses leaked FilterCore.cached_regex's
+    # bare `raise String` Exception, which surfaced as "Action failed:" /
+    # "Error rendering template:" wording instead of ansible's test-plugin
+    # failure. The wording's positions are Python's, relative to the pattern
+    # the user wrote - not krikri's `\A(?:...)` match/fullmatch wrap.
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ 'abc' is search('[') }}")
+    end
+    ex.raw_message.must_equal(
+      "The test plugin 'ansible.builtin.search' failed: unterminated character set at position 0"
+    )
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ 'abc' is match('x[') }}")
+    end
+    ex.raw_message.must_equal(
+      "The test plugin 'ansible.builtin.match' failed: unterminated character set at position 1"
+    )
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ 'abc' is regex('a(', match_type='fullmatch') }}")
+    end
+    ex.raw_message.must_equal(
+      "The test plugin 'ansible.builtin.regex' failed: missing ), unterminated subpattern at position 1"
+    )
+    # A well-formed pattern still answers normally.
+    render("{{ 'abc' is search('b') }}").must_equal("True")
+  end
+
   it "treats abs as the path test" do
     render("{{ '/etc/x' is abs }} {{ 'x' is abs }}").must_equal("True False")
   end
