@@ -2418,6 +2418,7 @@ test/fixtures/divergence/3781-paren-filter-bool-none/	divergence-case	corpus:378
 test/fixtures/divergence/3782-template-ansible-host/	divergence-case	corpus:3782-template-ansible-host	pending	-	-	-	-	-
 test/fixtures/divergence/3783-inline-conditional-soft-frame/	divergence-case	corpus:3783-inline-conditional-soft-frame	pending	-	-	-	-	-
 test/fixtures/divergence/3788-subelements-integer-field-index/	divergence-case	corpus:3788-subelements-integer-field-index	pending	-	-	-	-	-
+test/fixtures/divergence/3791-atomic-move-exdev-symlink/	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4432,6 +4433,7 @@ test/integration/divergence_cases/3781-paren-filter-bool-none.cr	divergence-case
 test/integration/divergence_cases/3782-template-ansible-host.cr	divergence-case	corpus:3782-template-ansible-host	pending	-	-	-	-	-
 test/integration/divergence_cases/3783-inline-conditional-soft-frame.cr	divergence-case	corpus:3783-inline-conditional-soft-frame	pending	-	-	-	-	-
 test/integration/divergence_cases/3788-subelements-integer-field-index.cr	divergence-case	corpus:3788-subelements-integer-field-index	pending	-	-	-	-	-
+test/integration/divergence_cases/3791-atomic-move-exdev-symlink.cr	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

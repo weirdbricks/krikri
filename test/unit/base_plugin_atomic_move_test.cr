@@ -83,6 +83,35 @@ describe "BasePlugin#atomic_move" do
       end
     end
   end
+
+  it "replaces a symlink dest itself across devices instead of writing through it" do
+    tmp_dev = `stat -c %d /tmp`.strip
+    with_temp_dir do |dir|
+      skip("conditional skip") if `stat -c %d #{dir}`.strip == tmp_dev
+
+      src = File.join("/tmp", "atomic-move-spec-#{Random::Secure.hex(8)}")
+      File.write(src, "new-target\n")
+      File.chmod(src, 0o644)
+      target = File.join(dir, "target.conf")
+      File.write(target, "old-target\n")
+      dest = File.join(dir, "dest.conf")
+      File.symlink(target, dest)
+      begin
+        probe.move(src, dest)
+
+        # Ansible's atomic_move mkstemps a sibling stage and renames it
+        # onto dest, so the link is replaced by a regular file and its
+        # target keeps the old bytes; a direct write followed the link.
+        File.symlink?(dest).must_equal(false)
+        File.read(dest).must_equal("new-target\n")
+        File.read(target).must_equal("old-target\n")
+        File.exists?(src).must_equal(false)
+        File.info(dest, follow_symlinks: false).permissions.value.must_equal(0o644)
+      ensure
+        File.delete(src) if File.exists?(src)
+      end
+    end
+  end
 end
 
 describe "openssh_keypair: cross-device temp-to-dest move" do

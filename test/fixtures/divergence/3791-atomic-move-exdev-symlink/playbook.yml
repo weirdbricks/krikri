@@ -1,0 +1,43 @@
+# Issue #3791: on an EXDEV rename fallback BOTH engines' atomic_move must
+# stage a sibling temp file and rename it onto dest. The destination .pub
+# path is a symlink; the final rename replaces the link itself, while a
+# direct dest write follows the link to its target and leaves the link.
+# remote_tmp is on /dev/shm (a separate mount from the capture and replay
+# scratch roots /tmp and /var/tmp), so the rename really crosses devices.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_remote_tmp: /dev/shm/krikri-divergence-3791-rt
+  tasks:
+    - name: seed keypair whose public key path is a symlink
+      ansible.builtin.shell:
+        cmd: >-
+          rm -rf /dev/shm/krikri-divergence-3791-rt {{ playbook_dir }}/gap2 &&
+          mkdir -p {{ playbook_dir }}/gap2 &&
+          ssh-keygen -q -t ed25519 -N '' -C old -f {{ playbook_dir }}/gap2/id_test &&
+          mv {{ playbook_dir }}/gap2/id_test.pub {{ playbook_dir }}/gap2/target.pub &&
+          ln -s {{ playbook_dir }}/gap2/target.pub {{ playbook_dir }}/gap2/id_test.pub
+      changed_when: false
+
+    - name: regenerate keypair whose public key path is a symlink
+      community.crypto.openssh_keypair:
+        path: "{{ playbook_dir }}/gap2/id_test"
+        force: true
+        comment: test
+      register: r
+
+    - name: inspect destination link
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/gap2/id_test.pub"
+        follow: false
+      register: st
+
+    - name: report destination link
+      ansible.builtin.debug:
+        msg: "mode={{ st.stat.mode }} islnk={{ st.stat.islnk | default('NA') }} changed={{ r.changed }}"
+
+    - name: clean up temporary staging root
+      ansible.builtin.file:
+        path: /dev/shm/krikri-divergence-3791-rt
+        state: absent
