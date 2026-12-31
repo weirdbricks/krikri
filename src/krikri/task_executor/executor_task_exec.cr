@@ -277,8 +277,9 @@ module Krikri
     private def first_existing_include_vars(roots : Array(String), candidate : String) : String?
       # Ansible's candidate list never has <base>/vars/vars/<src>: the
       # dirname join is skipped when the source already starts with vars/,
-      # and a root that IS a vars/ dir (a role's own vars/, the first root
-      # resolve_include_vars_path adds) must not get a second one glued on.
+      # and resolve_include_vars_path also omits the synthetic vars/ roots
+      # for such a source, while a root that IS a vars/ dir (a role's own
+      # vars/) must not get a second one glued on for other sources either.
       add_vars_dir = candidate.split('/')[0] != "vars"
       roots.each do |root|
         if add_vars_dir && File.basename(root) != "vars"

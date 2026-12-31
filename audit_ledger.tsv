@@ -2391,6 +2391,7 @@ test/fixtures/divergence/3769-real-number-lazy-container-name/	divergence-case	c
 test/fixtures/divergence/3770-root-overflow-zero-base/	divergence-case	corpus:3770-root-overflow-zero-base	pending	-	-	-	-	-
 test/fixtures/divergence/3771-ignore-unreachable-register-preupload/	divergence-case	corpus:3771-ignore-unreachable-register-preupload	pending	-	-	-	-	-
 test/fixtures/divergence/3777-unarchive-zip-arg-max/	divergence-case	corpus:3777-unarchive-zip-arg-max	pending	-	-	-	-	-
+test/fixtures/divergence/3778-include-vars-vars-prefixed/	divergence-case	corpus:3778-include-vars-vars-prefixed	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4377,6 +4378,7 @@ test/integration/divergence_cases/3769-real-number-lazy-container-name.cr	diverg
 test/integration/divergence_cases/3770-root-overflow-zero-base.cr	divergence-case	corpus:3770-root-overflow-zero-base	pending	-	-	-	-	-
 test/integration/divergence_cases/3771-ignore-unreachable-register-preupload.cr	divergence-case	corpus:3771-ignore-unreachable-register-preupload	pending	-	-	-	-	-
 test/integration/divergence_cases/3777-unarchive-zip-arg-max.cr	divergence-case	corpus:3777-unarchive-zip-arg-max	pending	-	-	-	-	-
+test/integration/divergence_cases/3778-include-vars-vars-prefixed.cr	divergence-case	corpus:3778-include-vars-vars-prefixed	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

@@ -828,8 +828,13 @@ module Krikri
     private def resolve_include_vars_path(task : Task, candidate : String) : String?
       return File.exists?(candidate) ? candidate : nil if candidate.starts_with?("/")
 
+      # Ansible's path_dwim_relative_stack skips the vars/ dirname join when
+      # the source itself already starts with vars/ (source_root == dirname),
+      # so the synthetic vars/ roots must not be offered for those sources:
+      # they would resolve <role>/vars/vars/<src> instead of <role>/<src>.
+      vars_prefixed = candidate.split('/')[0] == "vars"
       roots = [] of String
-      if vars_dir = task.role_vars_dir
+      if (vars_dir = task.role_vars_dir) && !vars_prefixed
         # Ansible's include_vars search stack (its "Searched in:" list,
         # issue #796) covers the role's vars/ dir, the role root, the
         # including file's own dir (+ its vars/) and the play dir - the
@@ -855,7 +860,7 @@ module Krikri
       # present only in the declaring role's vars/ loads from inside the
       # dependency - issue #297).
       task.role_parent_paths.try(&.reverse.each do |path|
-        roots << File.join(path, "vars")
+        roots << File.join(path, "vars") unless vars_prefixed
         roots << path
       end)
       # A relative include_vars: path in a role's own top-level tasks/
@@ -2815,9 +2820,14 @@ module Krikri
       task.role_parent_paths.try(&.reverse.each { |path| bases << path })
       (task.include_file_dir || (task.role_path.try { |role| File.join(role, "tasks") })).try { |dir| bases << dir }
       bases << Dir.current
-      searched = bases.flat_map do |base|
-        [File.join(base, "vars", file), File.join(base, file)]
-      end
+      # path_dwim_relative_stack skips the dirname join when the source
+      # already starts with vars/ (source_root == dirname), so the searched
+      # list has one candidate per base rather than a vars/ pair.
+      searched = if file.split('/')[0] == "vars"
+                   bases.map { |base| File.join(base, file) }
+                 else
+                   bases.flat_map { |base| [File.join(base, "vars", file), File.join(base, file)] }
+                 end
       NeedleLookup.not_found_message(file, searched, falsy_native)
     end
 
