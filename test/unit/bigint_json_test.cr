@@ -184,4 +184,15 @@ describe "Krikri::BigJson" do
     parsed["big"].as_s.must_equal(Krikri.bigint_sentinel("9223372036854775808"))
     (elapsed < 2.seconds).must_equal(true)
   end
+
+  it "copies mixed-width multibyte text through the byte scan unchanged" do
+    # The #3851 fix scans bytes, so 2-, 3- and 4-byte UTF-8 must come
+    # back byte-identical (a char-based re-encoding would not).
+    filler = "café 你好 🚀 " * 10_000
+    doc = %({"pkg": "deb13u6", "msg": "#{filler}", "big": 9223372036854775808})
+    parsed = Krikri::BigJson.parse(doc)
+    parsed["pkg"].as_s.must_equal("deb13u6")
+    parsed["msg"].as_s.must_equal(filler)
+    parsed["big"].as_s.must_equal(Krikri.bigint_sentinel("9223372036854775808"))
+  end
 end
