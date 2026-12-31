@@ -1,0 +1,15 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: to_nice_json honors ensure_ascii
+      ansible.builtin.debug:
+        msg: "{{ {'a': 'é'} | to_nice_json(ensure_ascii=false) }}"
+
+    - name: to_nice_json accepts string indent
+      ansible.builtin.debug:
+        msg: "{{ {'a': 1} | to_nice_json(indent='2') }}"
+
+    - name: to_nice_json rejects unknown kwarg
+      ansible.builtin.debug:
+        msg: "{{ {'a': 1} | to_nice_json(bogus=1) }}"
+      ignore_errors: true

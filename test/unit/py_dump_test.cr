@@ -14,6 +14,11 @@ describe Krikri::PyDump do
     Krikri::PyDump.json(v, 1, true, false).must_equal("{\n \"a\": \"é\",\n \"b\": 2\n}")
   end
 
+  it "dumps json with a string indent" do
+    v = JSON.parse(%({"a": [1, 2]}))
+    Krikri::PyDump.json(v, "2", true).must_equal("{\n2\"a\": [\n221,\n222\n2]\n}")
+  end
+
   it "dumps yaml like PyYAML" do
     Krikri::PyDump.yaml(JSON.parse(%({"b": 2, "a": 1}))).must_equal("{a: 1, b: 2}\n")
     Krikri::PyDump.yaml(JSON.parse(%(["123", "yes", "a b", ""]))).must_equal("['123', 'yes', a b, '']\n")
