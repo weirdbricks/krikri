@@ -1,0 +1,21 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [literal lookup( text in a container renders as Python repr] **************
+ok: [localhost] => {
+    "msg": "val=['lookup(']"
+}
+
+TASK [side-effecting custom filter returning container-shaped text] ************
+ok: [localhost] => {
+    "msg": "filter=[1]"
+}
+
+TASK [report the custom filter ran once] ***************************************
+ok: [localhost] => {
+    "msg": "count=1"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -3649,4 +3649,48 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       File.read_lines(counter).size.must_equal(1)
     end
   end
+
+  # issue #3704: the expression evaluator's private side_effecting_call? was a
+  # weaker duplicate of the shared guard. It missed spaced lookup/q calls and
+  # custom filter plugins (double-running side effects) while matching literal
+  # text like 'lookup(' (skipping structured container formatting).
+  describe "shared side-effect guard" do
+    it "recognizes spaced lookup and q calls but not quoted or prefixed substrings" do
+      Krikri.probe_has_side_effecting_call?("lookup ('url', 'http://x')").must_equal(true)
+      Krikri.probe_has_side_effecting_call?("q('file', '/tmp/x')").must_equal(true)
+      Krikri.probe_has_side_effecting_call?("mylookup('x')").must_equal(false)
+      Krikri.probe_has_side_effecting_call?("['lookup(']").must_equal(false)
+    end
+
+    it "formats a container containing literal lookup( text as Python repr" do
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      evaluator.evaluate_output("['lookup(']").must_equal("['lookup(']")
+    end
+
+    it "does not render a custom filter twice when formatting container-shaped output" do
+      dir = PluginSpecHelper.tmp_path("expression-filter-guard")
+      Dir.mkdir_p(File.join(dir, "filter_plugins"))
+      File.write(File.join(dir, "filter_plugins", "bump.py"), <<-PY)
+        import os
+
+
+        def bump(value, path):
+            p = os.path.join(path, "count.txt")
+            with open(p, "a") as f:
+                f.write("x")
+            return "[1]"
+
+
+        class FilterModule(object):
+            def filters(self):
+                return {"bump": bump}
+        PY
+      v = Hash(String, JSON::Any).new
+      v["playbook_dir"] = JSON::Any.new(dir)
+      v["count_dir"] = JSON::Any.new(dir)
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      evaluator.evaluate_output("'' | bump(count_dir)").must_equal("[1]")
+      File.read(File.join(dir, "count.txt")).size.must_equal(1)
+    end
+  end
 end

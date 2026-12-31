@@ -3208,9 +3208,17 @@ module Krikri
   # Whether *expr* must NOT be probed because a second evaluation would
   # run side-effecting lookups or custom filter plugins twice (the same
   # convention bracket_index_failure_message applies to its own probe).
+  # Lookups match call syntax (whitespace allowed before the paren, only
+  # outside quoted text) so `lookup ('url', ...)` and `q(...)` count while
+  # a literal `'lookup('` or `mylookup(...)` does not.
   def self.probe_has_side_effecting_call?(expr : String, vars : Hash(String, JSON::Any)? = nil) : Bool
-    return true if expr.includes?("lookup(") || expr.includes?("query(") || expr.matches?(/\bq\s*\(/)
+    return true if side_effecting_call_syntax?(expr)
     vars ? plugin_filter_call?(expr, vars) : false
+  end
+
+  private def self.side_effecting_call_syntax?(expr : String) : Bool
+    scan = expr.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+    scan.matches?(/\b(?:lookup|query|q)\s*\(/)
   end
 
   # A role-local/playbook-adjacent `filter_plugins/*.py` filter runs in a
