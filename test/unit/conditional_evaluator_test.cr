@@ -1206,6 +1206,44 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate("str_ab is issuperset(str_abc)", v).must_equal(false)
     end
 
+    it "raises the test plugin failure for non-iterable subset/superset operands (issue #3829)" do
+      # Same fix as the engine registrations: Python's set() TypeError for
+      # a non-iterable operand is the test plugin's failure (real wraps it
+      # as "The test plugin '<name>' failed: ..."), under the test name the
+      # condition wrote. Variable operands so the hand-rolled resolver is
+      # exercised the way a bare when: reaches it.
+      v = Hash(String, JSON::Any).new
+      v["num"] = JSON::Any.new(5_i64)
+      v["flag"] = JSON::Any.new(true)
+      v["nothing"] = JSON.parse("null")
+      v["frac"] = JSON::Any.new(1.5)
+      v["big"] = JSON::Any.new(Krikri.bigint_sentinel("123456789012345678901234567890"))
+      v["list_1"] = JSON.parse(%(["1"]))
+      v["str_1"] = JSON.parse(%("1"))
+
+      [
+        {"num is subset(list_1)", "subset", "'int' object is not iterable"},
+        {"list_1 is subset(num)", "subset", "'int' object is not iterable"},
+        {"num is superset(list_1)", "superset", "'int' object is not iterable"},
+        {"list_1 is superset(num)", "superset", "'int' object is not iterable"},
+        {"flag is subset(list_1)", "subset", "'bool' object is not iterable"},
+        {"nothing is subset(list_1)", "subset", "'NoneType' object is not iterable"},
+        {"frac is subset(list_1)", "subset", "'float' object is not iterable"},
+        {"big is subset(list_1)", "subset", "'int' object is not iterable"},
+        # The written spelling names the plugin even for the aliases.
+        {"num is issubset(list_1)", "issubset", "'int' object is not iterable"},
+        {"num is issuperset(list_1)", "issuperset", "'int' object is not iterable"},
+      ].each do |condition, test_name, detail|
+        ex = assert_raises(Krikri::TestPluginError) do
+          Krikri::ConditionalEvaluator.evaluate(condition, v)
+        end
+        ex.message.to_s.must_equal(
+          "The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
+      end
+      # The str operand is iterable (its characters), so it keeps a verdict.
+      Krikri::ConditionalEvaluator.evaluate("str_1 is subset(list_1)", v).must_equal(true)
+    end
+
     it "evaluates 'is exists' / 'is file' / 'is directory' / 'is link' / 'is link_exists' against the CONTROLLER's filesystem" do
       file_path = PluginSpecHelper.tmp_path("conditional_path_test.txt")
       dir_path = PluginSpecHelper.tmp_path("conditional_path_test_dir")

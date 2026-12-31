@@ -677,6 +677,39 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ 'ab' is issuperset('abc') }}").must_equal("False")
   end
 
+  it "raises the subset/superset test plugin failure for non-iterable operands" do
+    # ansible-core's mathstuff.py tests are literally `set(a) <= set(b)` /
+    # `set(a) >= set(b)`, so a non-iterable operand fails Python's own
+    # set() TypeError inside the test plugin wrapper (issue #3829,
+    # live-verified against ansible-core 2.21.6); krikri used to coerce
+    # it to [] (#3828's fallback) and answer from the empty-set
+    # comparison. Iterable operands keep #3828's verdicts.
+    render("{{ 'ab' is subset('aab') }} {{ 'aab' is superset('ab') }} {{ {'a': 1} is subset({'a': 1}) }}")
+      .must_equal("True True True")
+    [
+      {"subset", "{{ 5 is subset([1]) }}", "'int' object is not iterable"},
+      {"issubset", "{{ 5 is issubset([1]) }}", "'int' object is not iterable"},
+      {"subset", "{{ [1] is subset(5) }}", "'int' object is not iterable"},
+      {"superset", "{{ 5 is superset([1]) }}", "'int' object is not iterable"},
+      {"issuperset", "{{ 5 is issuperset([1]) }}", "'int' object is not iterable"},
+      {"superset", "{{ [1] is superset(5) }}", "'int' object is not iterable"},
+      # Python evaluates set(a) before set(b), so the tested value's type
+      # is the one reported when both operands are non-iterable.
+      {"subset", "{{ 5 is subset(true) }}", "'int' object is not iterable"},
+      {"subset", "{{ true is subset([1]) }}", "'bool' object is not iterable"},
+      {"subset", "{{ none is subset([1]) }}", "'NoneType' object is not iterable"},
+      {"subset", "{{ 1.5 is subset([1]) }}", "'float' object is not iterable"},
+      {"subset", "{{ 123456789012345678901234567890 is subset([1]) }}", "'int' object is not iterable"},
+    ].each do |test_name, template, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
+    end
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ value is subset([1]) }}", {"value" => JSON::Any.new(5_i64)})
+    end
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.subset' failed: 'int' object is not iterable")
+  end
+
   it "raises the any/all test plugin failure for non-iterable operands" do
     render("{{ [1, 2] is any }} {{ [false, 0, ''] is any }} {{ [] is any }} {{ [] is all }} {{ [1, ''] is all }}")
       .must_equal("True False False True False")

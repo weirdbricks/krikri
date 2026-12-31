@@ -1,0 +1,8 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: subset rejects a non-iterable operand
+      debug:
+        msg: "{{ 5 is subset([1]) }}"
