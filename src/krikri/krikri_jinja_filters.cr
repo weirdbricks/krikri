@@ -562,11 +562,25 @@ module Krikri
     def self.register_json_test(name : String, &block : KrikriJinja::JsonTestFn) : KrikriJinja::Engine
       KrikriJinja.register_default_test(name) do |value, args, kwargs, _ctx|
         block.call(
-          jsonify_deferred(value),
-          args.map { |arg| jsonify_deferred(arg) },
-          kwargs.transform_values { |arg| jsonify_deferred(arg) }
+          jsonify_test_operand(value),
+          args.map { |arg| jsonify_test_operand(arg) },
+          kwargs.transform_values { |arg| jsonify_test_operand(arg) }
         )
       end
+    end
+
+    # The JSON conversion of a test's value and arguments (issue #3862):
+    # real ansible-core fails EVERY test applied to an undefined value -
+    # defined/undefined excepted, which the engine answers itself and so
+    # never reach a JSON test - with the undefined wording, while the
+    # lenient undefined marker would otherwise convert to JSON null and the
+    # test would answer from NoneType ("'NoneType' object is not iterable"
+    # where real reports "'no_such_var' is undefined").
+    private def self.jsonify_test_operand(value : KrikriJinja::AnyValue) : JSON::Any
+      if (raw = value.raw).is_a?(KrikriJinja::Undefined)
+        raise KrikriJinja.undefined_error(raw.as(KrikriJinja::Undefined))
+      end
+      jsonify_deferred(value)
     end
 
     # test/core.py truthy(value, convert_bool=False) takes the flag either

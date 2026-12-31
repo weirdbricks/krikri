@@ -1,0 +1,15 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: "bare when with a literal scalar operand fails the test plugin's TypeError"
+      debug:
+        msg: hi
+      when: 5 is subset([1])
+      ignore_errors: true
+    - name: "bare when with an undefined operand fails with the undefined wording"
+      debug:
+        msg: hi
+      when: no_such_var is superset([1])
+      ignore_errors: true

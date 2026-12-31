@@ -821,6 +821,34 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     ex.raw_message.must_equal("The test plugin 'ansible.builtin.subset' failed: 'int' object is not iterable")
   end
 
+  it "fails every JSON test applied to an undefined value with the undefined wording (issue #3862)" do
+    # real ansible-core fails EVERY test applied to an undefined value -
+    # defined/undefined excepted, which the engine answers itself - with
+    # the undefined wording (live-verified against 2.21.6); krikri's lenient
+    # undefined marker used to convert to JSON null at the JSON-test
+    # boundary, so the tests answered from NoneType ("'NoneType' object is
+    # not iterable" where real reports "'no_such_var' is undefined").
+    [
+      "{{ no_such_var is subset([1]) }}",
+      "{{ no_such_var is superset([1]) }}",
+      "{{ no_such_var is issubset([1]) }}",
+      "{{ [1] is subset(no_such_var) }}",
+      "{{ no_such_var is contains('x') }}",
+      "{{ no_such_var is any }}",
+      "{{ no_such_var is all }}",
+    ].each do |template|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.kind.must_equal(KrikriJinja::ErrorKind::Undefined)
+      ex.raw_message.must_equal("'no_such_var' is undefined")
+    end
+    # A defined null is NOT undefined: it keeps its own verdicts.
+    render("{{ value is none }}", {"value" => JSON.parse("null")}).must_equal("True")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ value is subset([1]) }}", {"value" => JSON.parse("null")})
+    end
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.subset' failed: 'NoneType' object is not iterable")
+  end
+
   it "raises unhashable type for subset/superset container elements (issue #3831)" do
     [
       {"subset", "{{ [[1]] is subset([[1]]) }}", "unhashable type: '_AnsibleLazyTemplateList'"},

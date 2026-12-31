@@ -1,0 +1,54 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [bare when with a literal scalar operand fails the test plugin's TypeError] ***
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.subset' failed: 'int' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: "bare when with a literal scalar operand fails the test plugin's TypeError"
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.subset' failed: 'int' object is not iterable
+Origin: <WORK>/playbook.yml:9:13
+
+7       debug:
+8         msg: hi
+9       when: 5 is subset([1])
+              ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.subset' failed: 'int' object is not iterable"}
+...ignoring
+
+TASK [bare when with an undefined operand fails with the undefined wording] ****
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'no_such_var' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       when: 5 is subset([1])
+10       ignore_errors: true
+11     - name: "bare when with an undefined operand fails with the undefined wording"
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'no_such_var' is undefined
+Origin: <WORK>/playbook.yml:14:13
+
+12       debug:
+13         msg: hi
+14       when: no_such_var is superset([1])
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'no_such_var' is undefined"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
