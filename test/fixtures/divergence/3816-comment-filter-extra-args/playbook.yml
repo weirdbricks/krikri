@@ -1,0 +1,8 @@
+# Issue #3816: real's `comment(text, style='plain', **kw)` binds at most two
+# positional arguments, so a third positional is rejected by CPython with a
+# TypeError instead of being silently ignored.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ 'a' | comment('c', 'x', 'y') }}"
