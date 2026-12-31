@@ -103,8 +103,18 @@ module Krikri
     # already prints as Infinity/-Infinity/NaN.
     private CONSTANT_HINT = /NaN|Infinity/
 
+    # An exponent can put a short float literal out of Float64 range
+    # (`1e309`, `1e-324`); without this the scan would skip the document
+    # and leave the overflow to Crystal's JSON.parse.
+    private EXPONENT_HINT = /[eE][+-]?\d/
+
+    private def self.needs_rewrite_scan?(text : String) : Bool
+      (text.size > 18 && text.matches?(WIDE_INT_HINT)) ||
+        text.matches?(CONSTANT_HINT) || text.matches?(EXPONENT_HINT)
+    end
+
     private def self.quote_wide_ints(text : String) : String
-      return text unless text.size > 18 && text.matches?(WIDE_INT_HINT) || text.matches?(CONSTANT_HINT)
+      return text unless needs_rewrite_scan?(text)
 
       String.build(text.size) do |out_io|
         in_string = false
@@ -193,7 +203,9 @@ module Krikri
       digits = negative ? "-#{text[digit_start...i]}" : text[digit_start...i]
       i, float = skip_float_tail(text, i)
 
-      if float || digits.to_i64?
+      if float
+        out_io << rewrite_float(text[start...i])
+      elsif digits.to_i64?
         out_io << text[start...i]
       else
         # \uE000 escaped: JSON.parse decodes it back to the marker char,
@@ -202,6 +214,58 @@ module Krikri
         out_io << '"' << "\\uE000\\uE001bigint:" << digits << '"'
       end
       i
+    end
+
+    # A grammatically valid float literal whose value overflows IEEE-754
+    # double parses as ±inf under Python's json.loads, and one that rounds
+    # to zero parses as ±0.0; Crystal's JSON.parse instead raises "Invalid
+    # Float64". Only such a well-formed out-of-range literal is rewritten:
+    # overflow rides the non-finite sentinel (restored to Float64 infinity,
+    # like the bare Infinity constant), underflow becomes the zero text
+    # itself. Malformed tokens pass through so JSON.parse keeps reporting
+    # its own error.
+    private FLOAT_LITERAL = /\A-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?\z/
+
+    private def self.rewrite_float(token : String) : String
+      return token unless FLOAT_LITERAL.matches?(token)
+      return token unless token.to_f64?.nil?
+
+      negative = token.starts_with?('-')
+      if overflows_float?(token)
+        "\"\\uE000\\uE001nonfinite:#{negative ? "-Infinity" : "Infinity"}\""
+      else
+        negative ? "-0.0" : "0.0"
+      end
+    end
+
+    # Whether a well-formed out-of-range float literal overflows (its
+    # magnitude is >= 1) rather than underflowing to zero. The two regimes
+    # sit ~300 orders of magnitude apart, so the leading digit's decimal
+    # order settles it without expanding a possibly huge exponent.
+    private def self.overflows_float?(token : String) : Bool
+      mantissa, exp_text = split_float_exponent(token)
+      mantissa = mantissa[1..] if mantissa.starts_with?('-')
+      dot = mantissa.index('.')
+      int_part = dot ? mantissa[0...dot] : mantissa
+      frac_part = dot ? mantissa[(dot + 1)..] : ""
+      digits = int_part + frac_part
+      lead = nil
+      digits.each_char_with_index do |char, index|
+        unless char == '0'
+          lead = index
+          break
+        end
+      end
+      return false unless lead
+      int_part.size - 1 - lead + BigInt.new(exp_text) >= 0
+    end
+
+    private def self.split_float_exponent(token : String) : {String, String}
+      if idx = (token.index('e') || token.index('E'))
+        {token[0...idx], token[(idx + 1)..]}
+      else
+        {token, "0"}
+      end
     end
 
     private def self.scan_digits(text : String, i : Int32) : Int32
