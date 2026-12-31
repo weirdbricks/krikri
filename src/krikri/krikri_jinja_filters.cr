@@ -2019,14 +2019,17 @@ module Krikri
 
       {"subset", "issubset"}.each do |test_name|
         KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
-          other = args[0]?.try(&.as_a?) || [] of JSON::Any
-          (value.as_a? || [] of JSON::Any).all? { |item| other.includes?(item) }
+          first = args[0]?
+          other = first ? VariableSubstitutor::FilterCore.test_operand_items(first) : [] of JSON::Any
+          VariableSubstitutor::FilterCore.test_operand_items(value).all? { |item| other.includes?(item) }
         end
       end
       {"superset", "issuperset"}.each do |test_name|
         KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
-          target = value.as_a? || [] of JSON::Any
-          (args[0]?.try(&.as_a?) || [] of JSON::Any).all? { |item| target.includes?(item) }
+          target = VariableSubstitutor::FilterCore.test_operand_items(value)
+          first = args[0]?
+          arg = first ? VariableSubstitutor::FilterCore.test_operand_items(first) : [] of JSON::Any
+          arg.all? { |item| target.includes?(item) }
         end
       end
 
