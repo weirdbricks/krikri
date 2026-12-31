@@ -1,0 +1,106 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+Origin: <WORK>/playbook.yml:5:14
+
+3   tasks:
+4     - debug:
+5         msg: "{{ [{'0':'x'}] | map(attribute='0') | list }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0"}
+...ignoring
+
+TASK [the same miss through sum] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       ignore_errors: true
+7
+8     - name: the same miss through sum
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7
+8     - name: the same miss through sum
+9       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+Origin: <WORK>/playbook.yml:10:14
+
+ 8     - name: the same miss through sum
+ 9       debug:
+10         msg: "{{ [{'0':'x'}] | sum(attribute='0') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0"}
+...ignoring
+
+TASK [a nested numeric segment over the mapping] *******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       ignore_errors: true
+12
+13     - name: a nested numeric segment over the mapping
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12
+13     - name: a nested numeric segment over the mapping
+14       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+Origin: <WORK>/playbook.yml:15:14
+
+13     - name: a nested numeric segment over the mapping
+14       debug:
+15         msg: "{{ [{'a':{'0':'x'}}] | map(attribute='a.0') | list }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0"}
+...ignoring
+
+TASK [a working integer index still indexes] ***********************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        3
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

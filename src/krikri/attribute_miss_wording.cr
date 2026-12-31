@@ -155,6 +155,25 @@ module Krikri
       "object of type '#{plain_type}' has no attribute #{shown}"
     end
 
+    # The wording for an integer-INDEX attribute miss at index 0 - the one
+    # falsy integer, so ansible's Marker (whose "has no attribute" hint is
+    # only built for a truthy name) lets it fall through to jinja's own
+    # element message, which prints the owner's RUNTIME class: ansible's
+    # lazy containers for a dict/list owner, the lazy access tuple for a
+    # tuple, "None" for a null, and the plain builtins name for the
+    # untagged scalars (all live-verified vs ansible-core 2.21.6 on
+    # `map(attribute='0')` over literals of each owner type, issue #3824).
+    # A TRUTHY index keeps the attribute_miss_repr_wording shape above.
+    def self.integer_index_miss_element_wording(plain_type : String) : String
+      case plain_type
+      when "dict"     then "#{qualified_type_name("dict")} object has no element 0"
+      when "list"     then "#{qualified_type_name("list")} object has no element 0"
+      when "tuple"    then "ansible._internal._templating._lazy_containers._AnsibleLazyAccessTuple object has no element 0"
+      when "NoneType" then "None has no element 0"
+      else                 "#{plain_type} object has no element 0"
+      end
+    end
+
     # The runtime class label Jinja's own fallback wording prints for an
     # object whose missing non-string key is falsy: ansible wraps variable
     # scalars and containers in their datatag/lazy classes, while a value
