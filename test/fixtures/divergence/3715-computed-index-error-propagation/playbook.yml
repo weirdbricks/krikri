@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l: [one, two]
+  tasks:
+    - name: division by zero in a computed index
+      debug:
+        msg: ran
+      when: l[1 / 0] is defined
+      ignore_errors: true
+    - name: failing filter plugin in an index expression
+      debug:
+        msg: ran
+      when: l[5 | list] == 'x'
+      ignore_errors: true

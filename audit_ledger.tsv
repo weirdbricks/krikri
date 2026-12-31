@@ -2363,6 +2363,7 @@ test/fixtures/divergence/3704-shared-side-effect-guard/	divergence-case	corpus:3
 test/fixtures/divergence/3705-ternary-number-grammar/	divergence-case	corpus:3705-ternary-number-grammar	pending	-	-	-	-	-
 test/fixtures/divergence/3711-read-paths-parse-fallback/	divergence-case	corpus:3711-read-paths-parse-fallback	pending	-	-	-	-	-
 test/fixtures/divergence/3712-read-paths-call-in-whole-value/	divergence-case	corpus:3712-read-paths-call-in-whole-value	pending	-	-	-	-	-
+test/fixtures/divergence/3715-computed-index-error-propagation/	divergence-case	corpus:3715-computed-index-error-propagation	pending	-	-	-	-	-
 test/fixtures/divergence/3721-unreachable-register-msg-prefix/	divergence-case	corpus:3721-unreachable-register-msg-prefix	pending	-	-	-	-	-
 test/fixtures/divergence/3726-shlex-dquote-backslash-escape/	divergence-case	corpus:3726-shlex-dquote-backslash-escape	pending	-	-	-	-	-
 test/fixtures/divergence/3727-script-trailing-backslash/	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
@@ -4366,6 +4367,7 @@ test/integration/divergence_cases/3704-shared-side-effect-guard.cr	divergence-ca
 test/integration/divergence_cases/3705-ternary-number-grammar.cr	divergence-case	corpus:3705-ternary-number-grammar	pending	-	-	-	-	-
 test/integration/divergence_cases/3711-read-paths-parse-fallback.cr	divergence-case	corpus:3711-read-paths-parse-fallback	pending	-	-	-	-	-
 test/integration/divergence_cases/3712-read-paths-call-in-whole-value.cr	divergence-case	corpus:3712-read-paths-call-in-whole-value	pending	-	-	-	-	-
+test/integration/divergence_cases/3715-computed-index-error-propagation.cr	divergence-case	corpus:3715-computed-index-error-propagation	pending	-	-	-	-	-
 test/integration/divergence_cases/3721-unreachable-register-msg-prefix.cr	divergence-case	corpus:3721-unreachable-register-msg-prefix	pending	-	-	-	-	-
 test/integration/divergence_cases/3726-shlex-dquote-backslash-escape.cr	divergence-case	corpus:3726-shlex-dquote-backslash-escape	pending	-	-	-	-	-
 test/integration/divergence_cases/3727-script-trailing-backslash.cr	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-

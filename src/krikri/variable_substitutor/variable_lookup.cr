@@ -1027,11 +1027,9 @@ module Krikri
         if top_level_keyword_index(index_expr, " or ") ||
            top_level_keyword_index(index_expr, " and ") ||
            index_expr.includes?('|')
-          evaluated = begin
-            VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_value!(index_expr)
-          rescue
-            nil
-          end
+          # An engine failure here is ansible's own failure too: real fails
+          # the task rather than falling through to a literal key.
+          evaluated = evaluate_index_expression(index_expr)
           case raw = evaluated.try(&.raw)
           when String       then return raw
           when Int64, Int32 then return raw.to_i
@@ -1049,16 +1047,14 @@ module Krikri
       # A computed index expression resolves to the key ansible would
       # subscript with through krikri-jinja (the same engine the
       # surrounding expression evaluates through). A non-string/int/float
-      # result, engine failure or undefined member returns nil so
-      # resolve_index_key's literal-key branches keep answering as before.
+      # or undefined result returns nil so resolve_index_key's literal-key
+      # branches keep answering as before; an evaluation error propagates
+      # because real fails the task instead of treating the index as a
+      # miss (issue #3715).
       private def evaluate_computed_index(index_expr : String) : (String | Int32 | Float64)?
         return nil unless computed_index_expression?(index_expr)
 
-        evaluated = begin
-          VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_value!(index_expr)
-        rescue
-          nil
-        end
+        evaluated = evaluate_index_expression(index_expr)
         case raw = evaluated.try(&.raw)
         when String       then return raw
         when Int64, Int32 then return raw.to_i
@@ -1067,6 +1063,27 @@ module Krikri
           # subscript with either - the literal-key branches in
           # resolve_index_key keep answering those, as before.
         end
+      end
+
+      # Evaluates a bracket index expression through the shared Jinja
+      # engine. A failure is real ansible's task failure too (division by
+      # zero, a failing filter/test plugin, a recursion cycle), so it must
+      # propagate rather than fall through to literal-key handling; convert
+      # it to the same exception types the surrounding conditional/expression
+      # path already words (issue #3715).
+      private def evaluate_index_expression(index_expr : String) : JSON::Any?
+        JinjaRenderer.new(@vars).evaluate_value!(index_expr)
+      rescue e : KrikriJinja::TemplateError
+        Rerender.re_raise_recursion(e)
+        if detail = PluginFailure.executed_filter_detail(e.raw_message)
+          raise PluginFailure.filter_plugin_error(e, detail)
+        end
+        if e.raw_message.starts_with?("The test plugin '")
+          _, cause = PluginFailure.split_chain(e.raw_message)
+          raise Krikri::TestPluginError.new(e.raw_message, cause)
+        end
+        raise e if e.kind == KrikriJinja::ErrorKind::Undefined
+        raise RenderExpressionError.new(e.raw_message)
       end
 
       private def quoted_index_literal(index_expr : String) : String?
