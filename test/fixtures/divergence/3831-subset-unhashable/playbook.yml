@@ -1,0 +1,8 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: subset rejects unhashable elements
+      debug:
+        msg: "{{ [[1]] is subset([[1]]) }}"

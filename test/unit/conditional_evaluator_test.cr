@@ -1244,6 +1244,29 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate("str_1 is subset(list_1)", v).must_equal(true)
     end
 
+    it "raises unhashable type for subset/superset container elements (issue #3831)" do
+      v = Hash(String, JSON::Any).new
+      v["list_elem"] = JSON.parse(%([[1]]))
+      v["dict_elem"] = JSON.parse(%([{"a": 1}]))
+      v["list_1"] = JSON.parse(%([1]))
+      v["empty"] = JSON.parse(%([]))
+
+      [
+        {"list_elem is subset(list_elem)", "subset", "unhashable type: '_AnsibleLazyTemplateList'"},
+        {"list_1 is subset(list_elem)", "subset", "unhashable type: '_AnsibleLazyTemplateList'"},
+        {"dict_elem is subset(empty)", "subset", "unhashable type: '_AnsibleLazyTemplateDict'"},
+        {"list_elem is superset(empty)", "superset", "unhashable type: '_AnsibleLazyTemplateList'"},
+        {"list_elem is issubset(list_elem)", "issubset", "unhashable type: '_AnsibleLazyTemplateList'"},
+        {"empty is issuperset(dict_elem)", "issuperset", "unhashable type: '_AnsibleLazyTemplateDict'"},
+      ].each do |condition, test_name, detail|
+        ex = assert_raises(Krikri::TestPluginError) do
+          Krikri::ConditionalEvaluator.evaluate(condition, v)
+        end
+        ex.message.to_s.must_equal(
+          "The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
+      end
+    end
+
     it "evaluates 'is exists' / 'is file' / 'is directory' / 'is link' / 'is link_exists' against the CONTROLLER's filesystem" do
       file_path = PluginSpecHelper.tmp_path("conditional_path_test.txt")
       dir_path = PluginSpecHelper.tmp_path("conditional_path_test_dir")

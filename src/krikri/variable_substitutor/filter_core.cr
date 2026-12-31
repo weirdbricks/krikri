@@ -1888,12 +1888,24 @@ module Krikri
       # it as the test plugin's failure (issue #3829), and each engine's
       # caller wraps this error in that engine's plugin-failure shape.
       # Shared by the krikri-jinja engine registrations and the hand-rolled
-      # ConditionalEvaluator so the two cannot drift.
+      # ConditionalEvaluator so the two cannot drift. Python's set() also
+      # hashes every iterated element, so a list/dict element raises
+      # "unhashable type: ..." (issue #3831).
       def self.test_operand_items(value : JSON::Any) : Array(JSON::Any)
-        if items = iterable_set_items(value)
-          return items
+        items = if found = iterable_set_items(value)
+                  found
+                else
+                  raise SetOperandError.new("'#{operand_type_name(value)}' object is not iterable", false)
+                end
+        items.each do |item|
+          case item.raw
+          when Array
+            raise SetOperandError.new("unhashable type: '_AnsibleLazyTemplateList'", false)
+          when Hash
+            raise SetOperandError.new("unhashable type: '_AnsibleLazyTemplateDict'", false)
+          end
         end
-        raise SetOperandError.new("'#{operand_type_name(value)}' object is not iterable", false)
+        items
       end
 
       # Set operations over JSON arrays - Ansible's own filters

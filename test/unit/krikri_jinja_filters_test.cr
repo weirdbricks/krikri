@@ -710,6 +710,20 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     ex.raw_message.must_equal("The test plugin 'ansible.builtin.subset' failed: 'int' object is not iterable")
   end
 
+  it "raises unhashable type for subset/superset container elements (issue #3831)" do
+    [
+      {"subset", "{{ [[1]] is subset([[1]]) }}", "unhashable type: '_AnsibleLazyTemplateList'"},
+      {"subset", "{{ [1] is subset([[1]]) }}", "unhashable type: '_AnsibleLazyTemplateList'"},
+      {"subset", "{{ [{'a': 1}] is subset([]) }}", "unhashable type: '_AnsibleLazyTemplateDict'"},
+      {"superset", "{{ [[1]] is superset([]) }}", "unhashable type: '_AnsibleLazyTemplateList'"},
+      {"issubset", "{{ [[1]] is issubset([[1]]) }}", "unhashable type: '_AnsibleLazyTemplateList'"},
+      {"issuperset", "{{ [] is issuperset([{'a': 1}]) }}", "unhashable type: '_AnsibleLazyTemplateDict'"},
+    ].each do |test_name, template, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
+    end
+  end
+
   it "raises the any/all test plugin failure for non-iterable operands" do
     render("{{ [1, 2] is any }} {{ [false, 0, ''] is any }} {{ [] is any }} {{ [] is all }} {{ [1, ''] is all }}")
       .must_equal("True False False True False")
