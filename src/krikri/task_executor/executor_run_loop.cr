@@ -3407,6 +3407,10 @@ module Krikri
         unreachable = PluginManager.staging_refusal_unreachable_result(ex, host.vars, host)
         resend.each { |idx| interpreted[idx] = unreachable }
         return interpreted
+      rescue ex : SSHManager::RemoteStagingFailureError
+        unreachable = PluginManager.remote_staging_unreachable_result(ex, host.vars, host)
+        resend.each { |idx| interpreted[idx] = unreachable }
+        return interpreted
       rescue ex
         raise ex unless SSHManager.connection_level_exception?(ex)
         detail = ex.message.to_s.strip
@@ -4257,6 +4261,8 @@ module Krikri
         # produce for a refused staging tree (issue #3583) - this path
         # also serves looped tasks (execute_looped_task_batched).
         return PluginManager.staging_refusal_unreachable_result(ex, vars_context, host)
+      rescue ex : SSHManager::RemoteStagingFailureError
+        return PluginManager.remote_staging_unreachable_result(ex, vars_context, host)
       rescue ex : SSHManager::TransferFailureError
         return PluginManager.transfer_failure_result(ex, vars_context, host)
       rescue ex : SSHControllerError

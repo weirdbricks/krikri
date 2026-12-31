@@ -1,5 +1,6 @@
 require "../plugin_manager"
 require "../rsync_upload"
+require "../plugin_helpers/script_remote_staging"
 
 module Krikri
   class PluginManager
@@ -81,7 +82,7 @@ module Krikri
       # outrank inventory host vars, live-verified), and the staging dir
       # is per-user, so plugins must be staged where the tasks will
       # actually execute and under the user they will run as.
-      remote_hosts = [] of {host: Host, conn: ConnectionSettings}
+      remote_hosts = [] of {host: Host, conn: ConnectionSettings, vars: Hash(String, JSON::Any)}
       host_keys_seen = Set(String).new
       # Per-spec: the settings to upload under, and every (host, play)
       # that contributed it - with whether THAT play contains any task
@@ -232,7 +233,7 @@ module Krikri
           host_key = conn.spec_key
 
           unless host_keys_seen.includes?(host_key)
-            remote_hosts << {host: host, conn: conn}
+            remote_hosts << {host: host, conn: conn, vars: play.vars}
             host_keys_seen.add(host_key)
             spec_conns[host_key] = conn
             spec_contributions[host_key] = [] of {String, Bool}
@@ -298,7 +299,7 @@ module Krikri
           buffer = IO::Memory.new
           OutputRouting.redirect_current_fiber_to(buffer)
           begin
-            upload_plugins_to_host(entry[:host], spec_plugins[entry[:conn].spec_key].to_a, entry[:conn])
+            upload_plugins_to_host(entry[:host], spec_plugins[entry[:conn].spec_key].to_a, entry[:conn], entry[:vars])
           rescue ex
             # Captured rather than left to propagate: an exception
             # escaping a spawned fiber takes the whole process down with
@@ -582,7 +583,7 @@ module Krikri
     # Collapsed to 3 SSH round trips total (was 2N+1): one to mkdir +
     # dump every existing remote .md5 in one pass, one rsync/scp transfer
     # for whatever needs uploading, one to write all the new .md5 files.
-    private def self.upload_plugins_to_host(host : Host, plugin_names : Array(String), conn : ConnectionSettings? = nil) : Nil
+    private def self.upload_plugins_to_host(host : Host, plugin_names : Array(String), conn : ConnectionSettings? = nil, vars : Hash(String, JSON::Any)? = nil) : Nil
       # Connection settings default to the HOST's own inventory-level
       # view (the pre-upload pass has no per-task vars); a per-task
       # caller (ensure_uploaded/recover_*) hands in the task's effective
@@ -687,6 +688,17 @@ module Krikri
       if list_result[:exit_code] == STAGING_FAILED_EXIT_CODE
         # No staging dir (a full disk, a read-only filesystem): ansible's
         # failed tmpdir creation is unreachable too (issue #3595).
+        probed_tmpdir = ansible_tmpdir_probe(conn, host, vars)
+        SSHManager.exec_script(
+          connection_host,
+          user,
+          RemoteStaging.tmpdir_sweep_command(probed_tmpdir),
+          conn.port,
+          identity_file: identity_file,
+          extra_args: extra_args,
+          ssh_executable: conn.ssh_executable,
+          connection: conn
+        )
         detail = {list_result[:stderr], list_result[:stdout]}.map(&.strip).find { |text| !text.empty? } || "staging command failed"
         raise SSHManager::RemoteStagingFailureError.new(detail)
       end
@@ -880,6 +892,86 @@ module Krikri
       verb = rsync_ok ? "Successfully uploaded" : "Uploaded"
       via = rsync_ok ? "" : " via scp"
       puts "   ✓ #{verb} #{representatives.size} plugin binar#{representatives.size == 1 ? "y" : "ies"} covering #{plugins_to_upload.size} module names#{via}".colorize(:green) if @@verbose
+    end
+
+    private def self.ansible_tmpdir_probe(conn : ConnectionSettings, host : Host, vars : Hash(String, JSON::Any)?) : String
+      basetmpdir = expand_remote_tmp_base(conn, host, vars)
+      basefile = PluginHelpers::ScriptRemoteStaging.tmp_dir_name
+      command = RemoteStaging.make_tmp_path_command(basetmpdir, basefile)
+      result = SSHManager.exec_script(
+        conn.conn_host,
+        conn.user,
+        command,
+        conn.port,
+        identity_file: conn.identity_file,
+        extra_args: conn.ssh_extra_options,
+        ssh_executable: conn.ssh_executable,
+        connection: conn
+      )
+      unless result[:exit_code] == 0
+        if SSHManager.connection_level_failure?(result[:exit_code], result[:stderr], result[:stdout])
+          detail = {result[:stderr], result[:stdout]}.map(&.strip).find { |text| !text.empty? } || ""
+          raise SSHManager::SshTransportFailureError.new(detail)
+        end
+        if result[:stderr].includes?("No space left on device")
+          raise SSHManager::RemoteStagingFailureError.new(result[:stderr].strip)
+        end
+        raise SSHManager::RemoteStagingFailureError.new(command, result[:exit_code])
+      end
+      "#{basetmpdir}/#{basefile}"
+    end
+
+    private def self.remote_tmp_base(host : Host, vars : Hash(String, JSON::Any)?) : String
+      sources = [] of Hash(String, JSON::Any)
+      sources << RunOptions.extra_vars
+      sources << vars if vars
+      sources << host.vars
+      sources.each do |source|
+        configured = source["ansible_remote_tmp"]?.try(&.as_s?)
+        next if configured.nil? || configured.empty? || configured == Krikri::NONE_SENTINEL
+        return configured
+      end
+      setting = AnsibleConfig.remote_tmp_setting
+      setting && !setting.empty? ? setting : "~/.ansible/tmp"
+    end
+
+    private def self.expand_remote_tmp_base(conn : ConnectionSettings, host : Host, vars : Hash(String, JSON::Any)?) : String
+      base = remote_tmp_base(host, vars)
+      return base unless base.starts_with?('~')
+      head, tail = base.split('/', 2)
+      expand_path = head == "~" ? "~#{conn.user}" : head
+      result = SSHManager.exec_script(
+        conn.conn_host,
+        conn.user,
+        RemoteStaging.expand_user_command(expand_path),
+        conn.port,
+        identity_file: conn.identity_file,
+        extra_args: conn.ssh_extra_options,
+        ssh_executable: conn.ssh_executable,
+        connection: conn
+      )
+      if result[:exit_code] != 0 &&
+         SSHManager.connection_level_failure?(result[:exit_code], result[:stderr], result[:stdout])
+        detail = {result[:stderr], result[:stdout]}.map(&.strip).find { |text| !text.empty? } || ""
+        raise SSHManager::SshTransportFailureError.new(detail)
+      end
+      stripped = result[:stdout].strip
+      fragment = stripped.empty? ? nil : stripped.lines.last?
+      if fragment.nil? || fragment.empty?
+        pwd = SSHManager.exec_script(
+          conn.conn_host,
+          conn.user,
+          RemoteStaging.pwd_command,
+          conn.port,
+          identity_file: conn.identity_file,
+          extra_args: conn.ssh_extra_options,
+          ssh_executable: conn.ssh_executable,
+          connection: conn
+        )[:stdout].strip
+        fragment = pwd.empty? ? base : pwd
+      end
+      return fragment if tail.nil? || tail.empty?
+      fragment.ends_with?('/') ? "#{fragment}#{tail}" : "#{fragment}/#{tail}"
     end
   end
 end

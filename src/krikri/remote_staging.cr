@@ -1,4 +1,5 @@
 require "digest/sha1"
+require "./shell"
 
 module Krikri
   # The shared per-host staging tree: plugin binaries, batch working dirs and
@@ -60,6 +61,33 @@ module Krikri
 
     def self.staging_check_functions : String
       STAGING_CHECK_FUNCTIONS
+    end
+
+    def self.make_tmp_path_command(basetmpdir : String, basefile : String) : String
+      basetmp = "#{basetmpdir}/#{basefile}"
+      cmd = "mkdir -p \"` echo #{basetmpdir} `\""
+      cmd += "&& mkdir \"` echo #{basetmp} `\""
+      cmd += " && echo #{basefile}=\"` echo #{basetmp} `\""
+      "( umask 77 && #{cmd} )"
+    end
+
+    USER_HOME_PATH_RE = /^~[_.A-Za-z0-9][-_.A-Za-z0-9]*$/
+
+    def self.expand_user_command(user_home_path : String) : String
+      path = user_home_path
+      unless path == "~" || path.matches?(USER_HOME_PATH_RE)
+        path = Shell.single_quote(path)
+      end
+      "echo #{path}"
+    end
+
+    def self.pwd_command : String
+      "echo \"`pwd`\""
+    end
+
+    def self.tmpdir_sweep_command(path : String) : String
+      target = path.matches?(/\s/) ? Shell.single_quote(path) : path
+      "rm -f -r #{target} > /dev/null 2>&1"
     end
   end
 end

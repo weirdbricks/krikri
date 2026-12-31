@@ -49,13 +49,13 @@ module Krikri
       # no_log redaction applies on the unreachable path too (Ansible honors no_log there): the SSH transport error can echo
       # task context (a command line, a URL with embedded credentials)
       # the task asked to keep out of the output.
-      detail = ssh_error.try { |err| PluginStagingRefusalError.refusal_text?(err) ? err.strip : ssh_transport_detail(err) } ||
+      detail = ssh_error.try { |err| PluginStagingRefusalError.refusal_text?(err) || SSHManager::RemoteStagingFailureError.staging_failure_text?(err) ? err.strip : ssh_transport_detail(err) } ||
                @unreachable_ssh_errors[host.name]? || connection_host
       # The lead is pipelining-dependent (SSHUnreachableMsg): ansible's ssh
       # plugin only reaches the "Data could not be sent" wrap when the
       # failing exec carried pipelined module data. Only the host's own var
       # layer is consulted here - this path has no task vars context.
-      inner = if PluginStagingRefusalError.refusal_text?(detail)
+      inner = if PluginStagingRefusalError.refusal_text?(detail) || SSHManager::RemoteStagingFailureError.staging_failure_text?(detail)
                 detail
               else
                 SSHUnreachableMsg.unreachable_msg(detail, msg_host.vars, msg_host)
@@ -1851,6 +1851,8 @@ module Krikri
         return JSON.parse({"changed" => false, "failed" => true, "msg" => ex.message.to_s}.to_json)
       rescue ex : PluginStagingRefusalError
         return PluginManager.staging_refusal_unreachable_result(ex, vars, exec_host)
+      rescue ex : SSHManager::RemoteStagingFailureError
+        return PluginManager.remote_staging_unreachable_result(ex, vars, exec_host)
       rescue ex : SSHManager::TransferFailureError
         return PluginManager.transfer_failure_result(ex, vars, exec_host)
       rescue ex : SSHControllerError

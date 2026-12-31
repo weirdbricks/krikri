@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [run a command when remote tmp creation fails] ****************************
+[ERROR]: Task failed: Failed to create temporary directory. In some cases, you may have been able to authenticate and did not have permissions on the target directory. Consider changing the remote tmp path in ansible.cfg to a path rooted in "/tmp", for more error information use -vvv. Failed command was: ( umask 77 && mkdir -p "` echo ~k3795/.ansible/tmp `"&& mkdir "` echo ~k3795/.ansible/tmp/ansible-tmp-<RND> `" && echo ansible-tmp-<RND>="` echo ~k3795/.ansible/tmp/ansible-tmp-<RND> `" ), exited with result 1
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     ansible_ssh_transfer_method: piped
+10   tasks:
+11     - name: run a command when remote tmp creation fails
+         ^ column 7
+
+fatal: [localhost]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to create temporary directory. In some cases, you may have been able to authenticate and did not have permissions on the target directory. Consider changing the remote tmp path in ansible.cfg to a path rooted in \"/tmp\", for more error information use -vvv. Failed command was: ( umask 77 && mkdir -p \"` echo ~k3795/.ansible/tmp `\"&& mkdir \"` echo ~k3795/.ansible/tmp/ansible-tmp-<RND> `\" && echo ansible-tmp-<RND>=\"` echo ~k3795/.ansible/tmp/ansible-tmp-<RND> `\" ), exited with result 1", "unreachable": true}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0   
+
