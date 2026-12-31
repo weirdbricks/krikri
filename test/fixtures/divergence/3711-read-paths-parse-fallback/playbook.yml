@@ -1,0 +1,15 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d:
+      a: ok
+      b: "{{ lookup('pipe', 'false') }}"
+  tasks:
+    - name: a lazy container subscript reads only the selected member
+      ansible.builtin.debug:
+        msg: "{{ d.a | upper }}"
+    - name: an unparseable filter chain still reports the parser error
+      ansible.builtin.debug:
+        msg: "{{ d.a | no_such_filter_3711 }}"
+      ignore_errors: true
