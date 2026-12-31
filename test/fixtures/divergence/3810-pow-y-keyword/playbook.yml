@@ -1,0 +1,8 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: pow with y keyword
+      debug:
+        msg: "{{ 2 | pow(y=3) }}"

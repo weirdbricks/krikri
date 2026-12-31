@@ -4170,7 +4170,7 @@ module Krikri
       end
 
       KrikriJinjaFilters.register_json_filter("pow") do |value, args, kwargs|
-        JSON::Any.new(VariableSubstitutor::FilterCore.pow(value, args[0]? || kwargs["x"]? || JSON::Any.new(0_i64)))
+        JSON::Any.new(VariableSubstitutor::FilterCore.pow(value, args[0]? || kwargs["y"]? || JSON::Any.new(0_i64)))
       end
 
       KrikriJinjaFilters.register_json_filter("combinations") do |value, args, kwargs|

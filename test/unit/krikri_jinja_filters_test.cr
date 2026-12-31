@@ -730,6 +730,14 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ 4 | root }}").must_equal("2.0")
   end
 
+  # mathstuff.power(x, y) takes the exponent as `y`; the piped value is `x`
+  # (issue #3810: the filter read the `x` keyword instead and ignored `y`).
+  it "registers pow with the y keyword" do
+    render("{{ 2 | pow(y=3) }}").must_equal("8.0")
+    render("{{ 2 | pow(3) }}").must_equal("8.0")
+    render("{{ 2 | pow(y=0.5) }}").must_equal("1.4142135623730951")
+  end
+
   # Python's math.pow raises OverflowError past the float range and `1.0 / 0`
   # raises ZeroDivisionError; real ansible lets both propagate (issue #3770).
   it "raises for root overflow and a zero base" do
