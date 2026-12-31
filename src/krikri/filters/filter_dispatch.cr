@@ -853,6 +853,10 @@ module Krikri
           # the role's own data bug) lives in the registration, enforced by
           # test/unit/lists_mergeby_test.cr through this delegated path.
           recursive_arg, list_merge_arg, positional_args = parse_combine_kwargs(filter_args)
+          if positional_args.any? { |part| part.matches?(/\A[A-Za-z_]\w*\s*=(?!=)/) }
+            KrikriJinjaFilters.raise_plugin_failure("filter", "community.general.lists_mergeby",
+              "'recursive' and 'list_merge' are the only valid keyword arguments.")
+          end
           # Upstream raises AnsibleFilterError("At least one list and
           # index are needed.") when len(terms) < 2 (community.general
           # lists_mergeby.py): the piped list alone is one term with no

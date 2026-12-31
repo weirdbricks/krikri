@@ -4525,6 +4525,10 @@ module Krikri
 
       {"lists_mergeby", "list_mergeby"}.each do |filter_name|
         KrikriJinjaFilters.register_json_filter(filter_name) do |value, args, kwargs|
+          if kwargs.keys.any? { |key| !{"recursive", "list_merge"}.includes?(key) }
+            raise_plugin_failure("filter", "community.general.lists_mergeby",
+              "'recursive' and 'list_merge' are the only valid keyword arguments.")
+          end
           # Upstream (community.general lists_mergeby.py) raises
           # AnsibleFilterError("At least one list and index are needed.")
           # when len(terms) < 2 - the piped list alone is one term with

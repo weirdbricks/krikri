@@ -2,6 +2,7 @@ require "../minitest_helper"
 require "../support/jinja_render_helper"
 require "../../src/krikri/variable_substitutor/filter_engine"
 require "../../src/krikri/variable_substitutor/expression_evaluator"
+require "../../src/krikri/variable_substitutor/jinja_renderer"
 
 private def engine : Krikri::VariableSubstitutor::FilterEngine
   Krikri::VariableSubstitutor::FilterEngine.new
@@ -43,6 +44,42 @@ describe "Krikri::VariableSubstitutor::FilterEngine (lists_mergeby_test.cr)" do
       value = j(%([{"name": "x", "n": 1}]))
       result = engine.apply(value, %(list_mergeby([{"name": "x", "m": 2}], "name")))
       result.as_a[0].as_h["m"].as_i.must_equal(2)
+    end
+
+    it "rejects an unknown keyword argument with community.general's own wording" do
+      value = j(%([{"name": "a"}]))
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "'recursive' and 'list_merge' are the only valid keyword arguments.") do
+        engine.apply(value, %(lists_mergeby([{"name": "a"}], "name", bogus=1)))
+      end
+    end
+
+    it "rejects an unknown keyword argument under the community.general spelling" do
+      value = j(%([{"name": "a"}]))
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "'recursive' and 'list_merge' are the only valid keyword arguments.") do
+        engine.apply(value, %(community.general.lists_mergeby([{"name": "a"}], "name", bogus=1)))
+      end
+    end
+
+    it "checks keywords before the merge key, as the plugin's own order does" do
+      value = j(%([{"name": "a"}]))
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "'recursive' and 'list_merge' are the only valid keyword arguments.") do
+        engine.apply(value, %(lists_mergeby(bogus=1)))
+      end
+    end
+
+    it "rejects an unknown keyword argument on the krikri-jinja renderer path" do
+      renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "'recursive' and 'list_merge' are the only valid keyword arguments.") do
+        renderer.render!(%({{ [{'name':'a'}] | community.general.lists_mergeby([{'name':'a'}], 'name', bogus=1) }}))
+      end
     end
 
     # community.general's single-term form: the piped value with no
