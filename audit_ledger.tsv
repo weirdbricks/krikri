@@ -2449,6 +2449,7 @@ test/fixtures/divergence/3825-contains-dict-keys/	divergence-case	corpus:3825-co
 test/fixtures/divergence/3828-subset-string-dict-operands/	divergence-case	corpus:3828-subset-string-dict-operands	pending	-	-	-	-	-
 test/fixtures/divergence/3834-any-all-non-iterable-typeerror/	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
 test/fixtures/divergence/3835-divisibleby-escaped-percent/	divergence-case	corpus:3835-divisibleby-escaped-percent	pending	-	-	-	-	-
+test/fixtures/divergence/3836-divisibleby-incomplete-format/	divergence-case	corpus:3836-divisibleby-incomplete-format	pending	-	-	-	-	-
 test/fixtures/divergence/3838-uri-leading-space/	divergence-case	corpus:3838-uri-leading-space	pending	-	-	-	-	-
 test/fixtures/divergence/3842-uri-schemes-key-membership/	divergence-case	corpus:3842-uri-schemes-key-membership	pending	-	-	-	-	-
 test/fixtures/divergence/3844-tojson-nul-key-roundtrip/	divergence-case	corpus:3844-tojson-nul-key-roundtrip	pending	-	-	-	-	-
@@ -4494,6 +4495,7 @@ test/integration/divergence_cases/3825-contains-dict-keys.cr	divergence-case	cor
 test/integration/divergence_cases/3828-subset-string-dict-operands.cr	divergence-case	corpus:3828-subset-string-dict-operands	pending	-	-	-	-	-
 test/integration/divergence_cases/3834-any-all-non-iterable-typeerror.cr	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
 test/integration/divergence_cases/3835-divisibleby-escaped-percent.cr	divergence-case	corpus:3835-divisibleby-escaped-percent	pending	-	-	-	-	-
+test/integration/divergence_cases/3836-divisibleby-incomplete-format.cr	divergence-case	corpus:3836-divisibleby-incomplete-format	pending	-	-	-	-	-
 test/integration/divergence_cases/3838-uri-leading-space.cr	divergence-case	corpus:3838-uri-leading-space	pending	-	-	-	-	-
 test/integration/divergence_cases/3842-uri-schemes-key-membership.cr	divergence-case	corpus:3842-uri-schemes-key-membership	pending	-	-	-	-	-
 test/integration/divergence_cases/3844-tojson-nul-key-roundtrip.cr	divergence-case	corpus:3844-tojson-nul-key-roundtrip	pending	-	-	-	-	-

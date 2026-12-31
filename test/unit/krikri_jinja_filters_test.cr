@@ -1182,4 +1182,16 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ ['a'] | list | attr('remove') | type_debug }}").must_equal("method")
     render("{{ ['a'] | list | attr('sort') | type_debug }}").must_equal("method")
   end
+
+  # issue #3836: CPython rejects a format whose conversions never complete
+  # (a trailing lone '%', flags/width/precision digits running out) with
+  # "incomplete format" before it looks at the divisor, so real ansible
+  # fails the task with that wording - not the no-conversion outcome.
+  it "raises incomplete format for divisibleby string operands with unfinished conversions" do
+    ["'100%'", "'%'", "'%.'", "'%.2'", "'%-5'", "'%*'", "'%h'", "'%%%'"].each do |text|
+      ex = assert_raises(KrikriJinja::TemplateError) { render("{{ #{text} is divisibleby(2) }}") }
+      ex.raw_message.must_equal("incomplete format")
+    end
+    render("{{ '%-5.2f' is divisibleby(2) }}").must_equal("False")
+  end
 end

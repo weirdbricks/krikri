@@ -153,4 +153,19 @@ describe "Krikri::BigJson" do
     Krikri.bigint_digits("plain string").must_be_nil
     Krikri.bigint_digits("#{Krikri::BIGINT_SENTINEL_PREFIX}not digits").must_be_nil
   end
+
+  it "scans a large document containing non-ASCII text in linear time" do
+    # String#[] indexes by char and walks from the start, so a 600 KB
+    # async job file with any non-ASCII byte (apt output) made the rewrite
+    # scan O(n^2) and pinned a worker's async_status plugin at 100% CPU.
+    filler = "café " * 20_000
+    doc = %({"pkg": "deb13u6", "msg": "#{filler}", "big": 9223372036854775808})
+    started = Time.instant
+    parsed = Krikri::BigJson.parse(doc)
+    elapsed = Time.instant - started
+    parsed["pkg"].as_s.must_equal("deb13u6")
+    parsed["msg"].as_s.size.must_equal(filler.size)
+    parsed["big"].as_s.must_equal(Krikri.bigint_sentinel("9223372036854775808"))
+    (elapsed < 2.seconds).must_equal(true)
+  end
 end
