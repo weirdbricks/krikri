@@ -2446,6 +2446,7 @@ test/fixtures/divergence/3819-map-attribute-positional/	divergence-case	corpus:3
 test/fixtures/divergence/3821-sum-positional-attribute/	divergence-case	corpus:3821-sum-positional-attribute	pending	-	-	-	-	-
 test/fixtures/divergence/3823-sort-numeric-path-index/	divergence-case	corpus:3823-sort-numeric-path-index	pending	-	-	-	-	-
 test/fixtures/divergence/3825-contains-dict-keys/	divergence-case	corpus:3825-contains-dict-keys	pending	-	-	-	-	-
+test/fixtures/divergence/3827-contains-non-iterable/	divergence-case	corpus:3827-contains-non-iterable	pending	-	-	-	-	-
 test/fixtures/divergence/3828-subset-string-dict-operands/	divergence-case	corpus:3828-subset-string-dict-operands	pending	-	-	-	-	-
 test/fixtures/divergence/3834-any-all-non-iterable-typeerror/	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
 test/fixtures/divergence/3835-divisibleby-escaped-percent/	divergence-case	corpus:3835-divisibleby-escaped-percent	pending	-	-	-	-	-
@@ -4492,6 +4493,7 @@ test/integration/divergence_cases/3819-map-attribute-positional.cr	divergence-ca
 test/integration/divergence_cases/3821-sum-positional-attribute.cr	divergence-case	corpus:3821-sum-positional-attribute	pending	-	-	-	-	-
 test/integration/divergence_cases/3823-sort-numeric-path-index.cr	divergence-case	corpus:3823-sort-numeric-path-index	pending	-	-	-	-	-
 test/integration/divergence_cases/3825-contains-dict-keys.cr	divergence-case	corpus:3825-contains-dict-keys	pending	-	-	-	-	-
+test/integration/divergence_cases/3827-contains-non-iterable.cr	divergence-case	corpus:3827-contains-non-iterable	pending	-	-	-	-	-
 test/integration/divergence_cases/3828-subset-string-dict-operands.cr	divergence-case	corpus:3828-subset-string-dict-operands	pending	-	-	-	-	-
 test/integration/divergence_cases/3834-any-all-non-iterable-typeerror.cr	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
 test/integration/divergence_cases/3835-divisibleby-escaped-percent.cr	divergence-case	corpus:3835-divisibleby-escaped-percent	pending	-	-	-	-	-

@@ -2148,11 +2148,18 @@ module Krikri
       # `contains(item)`: Python's `item in value` for the value's shape.
       KrikriJinjaFilters.register_json_test("contains") do |value, args, _kwargs|
         other = args[0]? || JSON::Any.new(nil)
-        case raw = value.raw
+        raw = value.raw
+        if raw.is_a?(String) && Krikri.bigint_digits(raw)
+          raise_plugin_failure("test", "ansible.builtin.contains",
+            "argument of type 'int' is not iterable")
+        end
+        case raw
         when Array  then raw.includes?(other)
         when Hash   then dict_member?(raw, other)
         when String then raw.includes?(py_str(other))
-        else             false
+        else
+          raise_plugin_failure("test", "ansible.builtin.contains",
+            "argument of type '#{py_type_name(value)}' is not iterable")
         end
       end
 

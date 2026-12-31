@@ -655,6 +655,25 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ d is contains('1') }}", vars).must_equal("False")
   end
 
+  it "raises the contains test plugin failure for non-iterable operands" do
+    [
+      {"{{ 5 is contains(1) }}", "int"},
+      {"{{ none is contains(1) }}", "NoneType"},
+      {"{{ true is contains(1) }}", "bool"},
+      {"{{ 1.5 is contains(1) }}", "float"},
+      {"{{ 123456789012345678901234567890 is contains(1) }}", "int"},
+    ].each do |template, type_name|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.raw_message.must_equal(
+        "The test plugin 'ansible.builtin.contains' failed: argument of type '#{type_name}' is not iterable")
+    end
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ value is contains(1) }}", {"value" => JSON::Any.new(5_i64)})
+    end
+    ex.raw_message.must_equal(
+      "The test plugin 'ansible.builtin.contains' failed: argument of type 'int' is not iterable")
+  end
+
   it "iterates string characters and mapping keys for subset/superset (issue #3828)" do
     # ansible-core's issubset/issuperset are literally `set(a) <= set(b)` /
     # `set(a) >= set(b)` (plugins/test/mathstuff.py), so a string operand
