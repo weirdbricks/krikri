@@ -546,4 +546,26 @@ describe Krikri::VariableSubstitutor::VariableLookup do
     v["raw"] = JSON::Any.new("a\\nb")
     Krikri::VariableSubstitutor::JinjaRenderer.new(v).render("x={{ raw }}").must_equal("x=a\\nb")
   end
+
+  it "propagates an arithmetic failure in a computed index instead of treating it as a literal key (issue #3715)" do
+    v = Hash(String, JSON::Any).new
+    v["l"] = JSON.parse(%(["one", "two"]))
+    lookup = Krikri::VariableSubstitutor::VariableLookup.new(v)
+
+    error = assert_raises(Krikri::RenderExpressionError) do
+      lookup.indexed("l[1 / 0]")
+    end
+    error.message.to_s.must_equal("division by zero")
+  end
+
+  it "propagates a filter plugin failure in an index expression instead of treating it as a literal key (issue #3715)" do
+    v = Hash(String, JSON::Any).new
+    v["l"] = JSON.parse(%(["one", "two"]))
+    lookup = Krikri::VariableSubstitutor::VariableLookup.new(v)
+
+    error = assert_raises(Krikri::FilterPluginError) do
+      lookup.indexed("l[5 | list]")
+    end
+    error.message.to_s.must_include("The filter plugin 'ansible.builtin.list' failed")
+  end
 end
