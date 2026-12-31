@@ -1,0 +1,19 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x: [1, 2]
+  tasks:
+    - name: unselected inline-conditional arm test
+      debug:
+        msg: hi
+      when: "true if true else (x is nosuchtest)"
+
+    - name: unselected inline-conditional arm filter
+      debug:
+        msg: hi
+      when: "true if true else (x | nosuchfilter)"
+
+    - name: reached inline-conditional test
+      debug:
+        msg: "{{ 'yes' if x is nosuchtest else 'no' }}"

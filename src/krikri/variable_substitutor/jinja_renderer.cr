@@ -1047,8 +1047,27 @@ module Krikri
             ->(name : String) { KrikriJinjaFilters.ensure_shared_python_test(name, @vars) }
           ) { block.call(expr) }
           return outcome.unwrap_value if outcome.success?
-          raise outcome.unwrap_error
+          error = outcome.unwrap_error
+          if translated = soft_unknown_name_error(error)
+            raise translated
+          end
+          raise error
         end
+      end
+
+      # An unknown name inside an inline conditional expression's soft frame
+      # fails at RUNTIME in real ansible-core 2.21.6, worded "Error rendering
+      # template: No filter/test named 'x' found." - unlike a compile-time
+      # name, which ExpressionEvaluator resolves to its Syntax-error wording.
+      private def soft_unknown_name_error(error : KrikriJinja::TemplateError) : Exception?
+        return nil unless error.raw_message.ends_with?(" found.")
+        if test_name = UnknownFilter.unknown_name(error, "test")
+          return UnknownTestError.new("Error rendering template: No test named '#{test_name}' found.", test_name)
+        end
+        if filter_name = UnknownFilter.unknown_name(error)
+          return TemplateRenderError.new(UnknownFilter.render_wording(filter_name))
+        end
+        nil
       end
 
       # Parsed once per distinct expression source (task-param template

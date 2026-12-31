@@ -1,0 +1,49 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [unselected inline-conditional arm test] **********************************
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [unselected inline-conditional arm filter] ********************************
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [reached inline-conditional test] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: No test named 'nosuchtest' found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       when: "true if true else (x | nosuchfilter)"
+16
+17     - name: reached inline-conditional test
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16
+17     - name: reached inline-conditional test
+18       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: No test named 'nosuchtest' found.
+Origin: <WORK>/playbook.yml:19:14
+
+17     - name: reached inline-conditional test
+18       debug:
+19         msg: "{{ 'yes' if x is nosuchtest else 'no' }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: No test named 'nosuchtest' found."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

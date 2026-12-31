@@ -276,6 +276,21 @@ module Krikri
       names
     end
 
+    # Every filter call in an expression AST, including calls inside an
+    # inline conditional's soft frame - used to emit collection import
+    # deprecations before resolution, matching Jinja compiling the template.
+    def self.collect_expression_filter_calls(expr : KrikriJinja::Nodes::ExprNode) : Array({String, Int32})
+      collect_expr_filters(expr)
+    end
+
+    # The expression-AST twin of collect_compile_time_filter_calls: only
+    # filter names Jinja resolves while compiling. A CondExprNode softens its
+    # whole subtree (test and both arms), so its names are deferred to
+    # runtime exactly as in compiler.py's visit_CondExpr.
+    def self.collect_compile_time_expression_filter_calls(expr : KrikriJinja::Nodes::ExprNode) : Array({String, Int32})
+      compile_expr_filters(expr, false)
+    end
+
     def self.collect_compile_time_expression_test_calls(expr : KrikriJinja::Nodes::ExprNode) : Array(String)
       names = [] of String
       compile_test_expr(expr, false, names)
