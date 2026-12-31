@@ -129,3 +129,22 @@ describe "Krikri.failing_chain_step_name" do
     Krikri.failing_chain_step_name("nested.inner", vars).must_be_nil
   end
 end
+
+# Issue #3849: the chain-based constructor must spell the failing step's
+# name with Python's !r like real's mandatory() does, so a key holding a
+# single quote gets double quotes (live-verified vs 2.21.6).
+describe "Krikri.mandatory_filter_error quoted names" do
+  it "spells a step name holding a single quote with Python's repr" do
+    vars = {"d" => JSON::Any.new({"a" => JSON::Any.new(1)})}
+    error = Krikri.mandatory_filter_error(%(d["it's"] | mandatory), vars)
+    error.message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: " \
+                             "Mandatory variable \"it's\" not defined.")
+  end
+
+  it "keeps single quotes for a name holding none" do
+    vars = {"d" => JSON::Any.new({} of String => JSON::Any)}
+    error = Krikri.mandatory_filter_error("d.owner | mandatory", vars)
+    error.message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: " \
+                             "Mandatory variable 'owner' not defined.")
+  end
+end

@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [mandatory quoted name] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable "it's" not defined.
+
+Task failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5       a: 1
+6   tasks:
+7     - name: mandatory quoted name
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   tasks:
+7     - name: mandatory quoted name
+8       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable "it's" not defined.
+Origin: <WORK>/playbook.yml:9:14
+
+7     - name: mandatory quoted name
+8       debug:
+9         msg: "{{ d[\"it's\"] | mandatory }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable \"it's\" not defined."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

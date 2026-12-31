@@ -1493,16 +1493,19 @@ module Krikri
     end
 
     # ansible-core's mandatory() uses its msg argument verbatim when it is
-    # truthy, and otherwise quotes the UNDEFINED variable's name - for a
+    # truthy, and otherwise spells the UNDEFINED variable's name with
+    # Python's !r (core.py: f'{to_text(a._undefined_name)!r} ') - for a
     # missing attribute that is the attribute, not the root object
-    # (`d.nope` reports "'nope'", live-verified vs 2.21.6).
+    # (`d.nope` reports "'nope'"), and a name holding a single quote gets
+    # double quotes (`d["it's"]` reports "\"it's\"", issue #3849,
+    # live-verified vs 2.21.6).
     private def self.mandatory_message(undefined : KrikriJinja::Undefined,
                                        msg : KrikriJinja::AnyValue?) : String
       if (given = msg.try(&.raw)) &&
          !(given.nil? || given == false || (given.is_a?(String) && given.empty?))
         return given.to_s
       end
-      "Mandatory variable '#{mandatory_undefined_name(undefined)}' not defined."
+      "Mandatory variable #{PythonRepr.string(mandatory_undefined_name(undefined))} not defined."
     end
 
     # The name to quote: the undefined's own, or - for a deferred leaf the
