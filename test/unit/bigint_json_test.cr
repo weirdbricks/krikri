@@ -61,6 +61,18 @@ describe "Krikri::BigJson" do
     assert_raises(JSON::ParseException) { Krikri::BigJson.parse("") }
   end
 
+  it "parses JSON nested beyond Crystal's default 512-level cap" do
+    # Python's json.loads accepts deeply nested documents (up to 9998),
+    # and ansible's from_json translation must not rewrite a valid document
+    # as a JSON syntax error (issue #3800).
+    parsed = Krikri::BigJson.parse("[" * 513 + "]" * 513)
+    parsed.as_a.size.must_equal(1)
+    ex = assert_raises(Krikri::BigJson::NestingTooDeepError) do
+      Krikri::BigJson.parse("[" * 9999 + "]" * 9999)
+    end
+    ex.message.to_s.must_include("Nesting of 9999 is too deep")
+  end
+
   it "consumes a fraction-plus-exponent tail as ONE float token" do
     # The exponent digits after a fraction used to be re-scanned by the
     # main loop as a fresh number token, wrapping a long exponent into a

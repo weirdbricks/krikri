@@ -386,6 +386,16 @@ describe Krikri::VariableSubstitutor::FilterCore do
       assert_raises_message(Exception, "Expecting property name enclosed in double quotes") { core.from_json("{nope}") }
     end
 
+    it "from_json parses JSON nested beyond Crystal's default 512-level cap" do
+      # Real ansible parses 513 nested arrays; Crystal's JSON::Parser cap
+      # used to fail the parse and PyJson rewrote it as "Expecting value"
+      # (issue #3800).
+      core = Krikri::VariableSubstitutor::FilterCore
+      core.from_json("[" * 513 + "]" * 513).as_a.size.must_equal(1)
+      ex = assert_raises(Exception) { core.from_json("[" * 9999 + "]" * 9999) }
+      ex.message.to_s.must_include("Nesting of 9999 is too deep")
+    end
+
     it "from_json reports json.loads' error text and position (ansible's own wording)" do
       # Real divergence found benchmarking kameshsampath.minikube: in
       # check mode its `command` result is skipped, so

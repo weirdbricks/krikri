@@ -269,6 +269,15 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ {'a': 1} | to_yaml }}").must_equal("{a: 1}\n")
   end
 
+  it "parses from_json nested beyond Crystal's default 512-level cap" do
+    nested = "[" * 513 + "]" * 513
+    render("{{ value | from_json | length }}", {"value" => JSON::Any.new(nested)}).must_equal("1")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ value | from_json }}", {"value" => JSON::Any.new("[" * 9999 + "]" * 9999)})
+    end
+    ex.raw_message.must_include("Nesting of 9999 is too deep")
+  end
+
   it "refuses a Markup in to_yaml/to_nice_yaml like PyYAML's dumper" do
     # ansible's to_yaml/to_nice_yaml hand the value straight to yaml.dump,
     # whose AnsibleDumper has no representer for markupsafe's Markup: the

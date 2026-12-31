@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: from_json deeply nested valid JSON
+      debug:
+        msg: ran
+      when: "(('[' * 513) + (']' * 513)) | from_json | length == 1"

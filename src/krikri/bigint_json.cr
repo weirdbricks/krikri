@@ -30,6 +30,18 @@ module Krikri
   # identical errors (the rewrite only ever ADDS quoting around digits),
   # so the callers' rescue paths keep working unchanged.
   module BigJson
+    # CPython's json.loads decodes nested containers recursively and accepts
+    # up to 9998 levels before RecursionError (live-verified against
+    # ansible-core 2.21.6's Python 3.13). Crystal's JSON::Parser caps at 512
+    # by default, so valid deeply-nested documents ansible parses fell into
+    # from_json's error path (issue #3800).
+    MAX_NESTING = 9998
+
+    # Distinct from JSON::ParseException so from_json's syntax-error path
+    # does not rewrite a nesting overflow as a bogus "Expecting value".
+    class NestingTooDeepError < Exception
+    end
+
     # Parses JSON from an external producer (module/plugin stdout, a
     # user-supplied JSON document). With *escape_user_strings* (the
     # controller's default for plugin/module results) every raw string
@@ -42,7 +54,16 @@ module Krikri
     # result.
     def self.parse(text : String, escape_user_strings : Bool = false,
                    plugin_markers : Bool = false) : JSON::Any
-      parsed = JSON.parse(quote_wide_ints(text))
+      parser = JSON::Parser.new(quote_wide_ints(text))
+      parser.max_nesting = MAX_NESTING
+      parsed = begin
+        parser.parse
+      rescue ex : JSON::ParseException
+        if message = ex.message
+          raise NestingTooDeepError.new(message) if message.starts_with?("Nesting of ")
+        end
+        raise ex
+      end
       if escape_user_strings || !plugin_markers
         parsed = finalize_marker_strings(parsed, escape_user_strings, plugin_markers)
       end
