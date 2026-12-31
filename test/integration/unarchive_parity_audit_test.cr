@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "../support/zip_fixtures"
 require "../../src/krikri/task_executor"
 require "../../src/krikri/vault"
 require "file_utils"
@@ -34,15 +35,37 @@ private def fb_make_zip(dir_name : String, archive : String, paths : Array(Strin
       fb_touch(full, Time.utc(2024, 1, 2, 3, 4, 6).to_unix)
     end
   end
-  zip_names = if recursive
-                names = paths.map { |path| path.chomp("/").split("/").first }
-                names.uniq!
-                names
-              else
-                paths
-              end
-  args = ["zip", "-q"] + (recursive ? ["-r"] of String : [] of String) + [File.join(FB_TMP, archive)] + zip_names
-  fb_cmd(args, dir)
+  zip_time = Time.utc(2024, 1, 2, 3, 4, 6)
+  members = [] of ZipFixtures::Member
+  if recursive
+    names = paths.map { |path| path.chomp("/").split("/").first }
+    names.uniq!
+    names.each { |name| fb_zip_tree(dir, name, zip_time, members) }
+  else
+    paths.each do |path|
+      members << if path.ends_with?("/")
+        ZipFixtures.dir(path, zip_time)
+      else
+        ZipFixtures.file(path, "data\n", zip_time)
+      end
+    end
+  end
+  ZipFixtures.build(File.join(FB_TMP, archive), members)
+end
+
+# Members of a `zip -r`-shaped archive: the directory entry first, then
+# its children (sorted, so the fixture is deterministic) recursively.
+private def fb_zip_tree(root : String, relative : String, time : Time, members : Array(ZipFixtures::Member)) : Nil
+  full = File.join(root, relative)
+  if Dir.exists?(full)
+    members << ZipFixtures.dir(relative, time)
+    Dir.children(full).sort.each do |entry|
+      child = relative.ends_with?('/') ? relative + entry : "#{relative}/#{entry}"
+      fb_zip_tree(root, child, time, members)
+    end
+  else
+    members << ZipFixtures.file(relative, File.read(full), time)
+  end
 end
 
 private def fb_build_fixtures(root : String)

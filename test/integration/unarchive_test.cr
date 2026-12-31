@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "../support/zip_fixtures"
 require "file_utils"
 require "http/server"
 
@@ -14,44 +15,60 @@ private TMP_DIR = begin
   File.write(File.join(dir, "src", "a.txt"), "hello")
   File.write(File.join(dir, "src", "sub", "b.txt"), "nested")
   `tar czf #{File.join(dir, "archive.tar.gz")} -C #{File.join(dir, "src")} .`
-  `cd #{dir} && zip -qr archive.zip src`
 
-  # A zip containing a symlink member (`zip -y` stores it as an actual
-  # symlink, matching how e.g. square/sudo_pair's own GitHub release
-  # archive links a shared LICENSE/README into several sub-crate dirs) -
-  # regression fixture for zip_changed?'s own symlink handling.
-  Dir.mkdir_p(File.join(dir, "symlink_src"))
-  File.write(File.join(dir, "symlink_src", "real.txt"), "real content")
-  File.symlink("real.txt", File.join(dir, "symlink_src", "link.txt"))
-  `cd #{File.join(dir, "symlink_src")} && zip -qy #{File.join(dir, "symlink.zip")} real.txt link.txt`
+  # Fixed member timestamps for the plain fixtures: the specs compare the
+  # zipinfo timestamp against the mtime unzip wrote, so any consistent
+  # instant round-trips; this one is far from the 1.5e9 the mtime-drift
+  # spec sets and unambiguous in any host zone.
+  fixture_time = Time.utc(2024, 1, 2, 3, 4, 6)
+
+  ZipFixtures.build(File.join(dir, "archive.zip"), [
+    ZipFixtures.dir("src", fixture_time),
+    ZipFixtures.file("src/a.txt", "hello", fixture_time),
+    ZipFixtures.dir("src/sub", fixture_time),
+    ZipFixtures.file("src/sub/b.txt", "nested", fixture_time),
+  ])
+
+  # A zip containing a symlink member (stored as an actual symlink,
+  # matching how e.g. square/sudo_pair's own GitHub release archive links
+  # a shared LICENSE/README into several sub-crate dirs) - regression
+  # fixture for zip_changed?'s own symlink handling.
+  ZipFixtures.build(File.join(dir, "symlink.zip"), [
+    ZipFixtures.file("real.txt", "real content", fixture_time),
+    ZipFixtures.symlink("link.txt", "real.txt", fixture_time),
+  ])
 
   # A zip whose members sit under a directory - mullholland.rclone's own
   # rclone-<version>-linux-amd64/rclone shape (issue #1200), the fixture
   # extra_opts: ['-j', '-o'] exists to junk down to basenames.
-  Dir.mkdir_p(File.join(dir, "nested_zip_src", "rclone-v1.76.0-linux-amd64"))
-  File.write(File.join(dir, "nested_zip_src", "rclone-v1.76.0-linux-amd64", "rclone"), "binary")
-  `cd #{File.join(dir, "nested_zip_src")} && zip -qr #{File.join(dir, "nested.zip")} rclone-v1.76.0-linux-amd64`
+  ZipFixtures.build(File.join(dir, "nested.zip"), [
+    ZipFixtures.dir("rclone-v1.76.0-linux-amd64", fixture_time),
+    ZipFixtures.file("rclone-v1.76.0-linux-amd64/rclone", "binary", fixture_time),
+  ])
 
-  # A release zip whose member timestamps were recorded while the
-  # recording zone was on DST (2025-08-21 03:17:31 EDT) - the shape
-  # hashicorp's own vagrant release zip has, and what the #2367 spec
-  # needs to tell a standard-time conversion apart from real ansible's.
-  # Built under the TZ that spec pins both of its runs to, so the DOS
-  # wall clock and the UT extra field's epoch agree on any host.
-  Dir.mkdir_p(File.join(dir, "dst_zip_src"))
-  File.write(File.join(dir, "dst_zip_src", "vagrant"), "binary")
-  `TZ=America/New_York touch -d '2025-08-21 03:17:31' #{File.join(dir, "dst_zip_src", "vagrant")}`
-  `cd #{File.join(dir, "dst_zip_src")} && TZ=America/New_York zip -q #{File.join(dir, "dst.zip")} vagrant`
+  # A release zip whose member timestamp was recorded while the recording
+  # zone was on DST (2025-08-21 03:17:31 EDT) - the shape hashicorp's own
+  # vagrant release zip has, and what the #2367 spec needs to tell a
+  # standard-time conversion apart from real ansible's. The member's DOS
+  # wall clock and UT extra-field epoch are that one instant, so they
+  # agree on any host zone.
+  dst_time = Time.utc(2025, 8, 21, 7, 17, 31).in(Time::Location.load("America/New_York"))
+  ZipFixtures.build(File.join(dir, "dst.zip"), [
+    ZipFixtures.file("vagrant", "binary", dst_time),
+  ])
 
   # A zip whose listing starts with the top directory and then its nested
   # directories - bbaassssiiee.wso2db's wso2am pack shape (issue #1818).
   # With a directory member listed before its children, real's per-member
   # attribute pass removes that directory's search bit before reaching the
   # child, and its lstat on the child is what fails.
-  Dir.mkdir_p(File.join(dir, "searchless_zip_src", "pack-1.0", "repository", "conf"))
-  File.write(File.join(dir, "searchless_zip_src", "pack-1.0", "LICENSE.txt"), "license")
-  File.write(File.join(dir, "searchless_zip_src", "pack-1.0", "repository", "conf", "carbon.xml"), "conf")
-  `cd #{File.join(dir, "searchless_zip_src")} && zip -qr #{File.join(dir, "searchless.zip")} pack-1.0`
+  ZipFixtures.build(File.join(dir, "searchless.zip"), [
+    ZipFixtures.dir("pack-1.0", fixture_time),
+    ZipFixtures.file("pack-1.0/LICENSE.txt", "license", fixture_time),
+    ZipFixtures.dir("pack-1.0/repository", fixture_time),
+    ZipFixtures.dir("pack-1.0/repository/conf", fixture_time),
+    ZipFixtures.file("pack-1.0/repository/conf/carbon.xml", "conf", fixture_time),
+  ])
 
   # A GitHub-release-shaped archive: everything nested one level down
   # inside a single top-level directory (`myproject-1.0/...`), the shape
