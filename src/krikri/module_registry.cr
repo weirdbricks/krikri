@@ -11,8 +11,9 @@ module Krikri
 
     # Implemented plugins, keyed by canonical FQCN (mostly
     # ansible.builtin.*; non-core collections use their own namespace).
-    # `json_file` is krikri's own extension (issue #1835). A Set: it is
-    # membership-tested once per task in parse_task and again in validate.
+    # `json_file` and `github_release_install` are krikri's own extensions
+    # (issues #1835, #3790). A Set: it is membership-tested once per task
+    # in parse_task and again in validate.
     AVAILABLE_PLUGINS = Set{
       "ansible.builtin.copy",
       "ansible.builtin.template",
@@ -182,6 +183,15 @@ module Krikri
       # Deliberately registered under the BARE name (never shadows a real
       # module) rather than a fabricated FQCN. See plugins/json_file.cr.
       "json_file",
+      # github_release_install (issue #3790): a krikri EXTENSION, not an
+      # Ansible module (real ansible-playbook fails with "couldn't resolve
+      # module/action"; community.general.github_release only RESOLVES a
+      # release/asset URL - it does not download, unpack or install).
+      # Deliberately registered under the BARE name (a name verified unused
+      # by ansible-core, community.general and the Galaxy namespaces we
+      # care about, so it can never shadow a real module) rather than a
+      # fabricated FQCN. See plugins/github_release_install.cr.
+      "github_release_install",
       "community.general.timezone",
       # ansible.builtin.timezone: timezone lives in community.general, and
       # ansible-core's builtin runtime redirects the old core spelling there.
@@ -389,7 +399,7 @@ module Krikri
     # Krikri-only extension modules invoked by a bare name. Real's loader
     # refuses bare names with no builtin-runtime redirect, but these have no
     # Ansible spelling at all; the bare name is their documented entry point.
-    BARE_EXTENSION_MODULES = Set{"json_file"}
+    BARE_EXTENSION_MODULES = Set{"json_file", "github_release_install"}
 
     # Modules whose bare-string task arg is a raw command line, not
     # free-form key=value params - see the yaml.as_s? branch of
@@ -487,6 +497,12 @@ module Krikri
       # krikri.json_file is its only FQCN; ansible.builtin.json_file is
       # deliberately NOT aliased (no such Ansible module exists).
       "krikri.json_file" => "json_file",
+      # github_release_install (issue #3790) is krikri's own extension, so
+      # krikri.github_release_install is its only FQCN;
+      # ansible.builtin.github_release_install is deliberately NOT aliased
+      # (no such Ansible module exists, and pretending otherwise would
+      # hide the playbook's real ansible-playbook failure).
+      "krikri.github_release_install" => "github_release_install",
     }
 
     # community.docker's own removal text for docker_compose v1 (EOL since

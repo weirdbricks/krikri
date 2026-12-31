@@ -68,6 +68,10 @@ shards:
     git: https://github.com/naqvis/xz.cr.git
     version: 0.1.6
 
+  zip64:
+    git: https://github.com/crystal-garage/crystal-zip64.git
+    version: 0.3.0+git.commit.1e1fef528c4f5df760e81da04c3b8e33d8dc9d1b
+
   zstd:
     git: https://github.com/weirdbricks/zstd.cr.git
     version: 0.2.3+git.commit.4e45e4a11749529e6e13c307b63656202299bfec

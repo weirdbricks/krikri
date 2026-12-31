@@ -11,9 +11,15 @@ module Krikri
       YAML11_BOOL_TRUE  = %w[yes Yes YES true True TRUE on On ON]
       YAML11_BOOL_FALSE = %w[no No NO false False FALSE off Off OFF]
 
+      # github_release_install (issue #3790) takes a mode param, so its
+      # integer-mode typos are checked like file/copy/etc.; it lists both
+      # spellings because bare_module strips only ansible.builtin./
+      # ansible.legacy. prefixes, so a task written
+      # krikri.github_release_install: keeps that prefix here.
       MODULES = %w[
-        assemble copy file ini_file json_file lineinfile replace
-        synchronize template unarchive
+        assemble copy file github_release_install ini_file json_file
+        krikri.github_release_install lineinfile replace synchronize
+        template unarchive
       ]
 
       def id : String

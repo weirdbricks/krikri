@@ -1,5 +1,5 @@
 name: krikri
-version: 0.9.4392
+version: 0.9.4393
 
 description: |
   Fast, Ansible-compatible automation tool written in Crystal
@@ -29,6 +29,9 @@ dependencies:
   bz2:
     github: weirdbricks/bz2.cr
     version: 0.2.0
+  zip64:
+    github: crystal-garage/crystal-zip64
+    tag: v0.3.0
   krikri-aws-signer:
     github: weirdbricks/krikri-aws-signer
     tag: v1.0.0

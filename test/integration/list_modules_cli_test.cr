@@ -37,6 +37,9 @@ describe "krikri-playbook --list-modules" do
     modules.must_include "community.crypto.x509_certificate"
     # A krikri extension rather than an Ansible module (issue #1835).
     modules.must_include "json_file"
+    # A krikri extension rather than an Ansible module (issue #3790);
+    # the listing prints the AVAILABLE_PLUGINS entry - the bare name.
+    modules.must_include "github_release_install"
   end
 
   it "prints nothing but the JSON array, so a caller can parse stdout directly" do

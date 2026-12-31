@@ -70,6 +70,7 @@ plugins/get_url.cr	plugin	module:get_url	pending	-	-	-	-	-
 plugins/getent.cr	plugin	module:getent	pending	-	-	-	-	-
 plugins/git.cr	plugin	module:git	pending	-	-	-	-	-
 plugins/git_config.cr	plugin	module:git_config	pending	-	-	-	-	-
+plugins/github_release_install.cr	plugin	module:github_release_install	pending	-	-	-	-	-
 plugins/group.cr	plugin	module:group	pending	-	-	-	-	-
 plugins/homebrew.cr	plugin	module:homebrew	pending	-	-	-	-	-
 plugins/homebrew_cask.cr	plugin	module:homebrew_cask	pending	-	-	-	-	-
@@ -349,6 +350,7 @@ src/krikri/plugin_helpers/aws_module_args.cr	helper	engine:plugin_helpers	pendin
 src/krikri/plugin_helpers/aws_module_specs.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/block_editor.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/bool_conversion.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
+src/krikri/plugin_helpers/checksum.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/compose_v2_base.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/composer.cr	helper	module:composer	pending	-	-	-	-	-
 src/krikri/plugin_helpers/controlling_tty.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
@@ -396,6 +398,8 @@ src/krikri/plugin_helpers/firewalld_command.cr	helper	module:firewalld	pending	-
 src/krikri/plugin_helpers/gem_command.cr	helper	module:gem	pending	-	-	-	-	-
 src/krikri/plugin_helpers/get_bin_path.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/getfqdn.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
+src/krikri/plugin_helpers/github_api.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
+src/krikri/plugin_helpers/github_release_support.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/group_state.cr	helper	module:group	pending	-	-	-	-	-
 src/krikri/plugin_helpers/gvariant.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/heuristic_log_sanitize.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
@@ -449,6 +453,7 @@ src/krikri/plugin_helpers/python_mail_codecs.cr	helper	engine:plugin_helpers	pen
 src/krikri/plugin_helpers/python_path.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/python_pattern.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/redis_client.cr	helper	module:redis	pending	-	-	-	-	-
+src/krikri/plugin_helpers/release_extract.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/remote_rpm_staging.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/repo_cache_refresh.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/rmtree_errors.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
@@ -4508,6 +4513,7 @@ test/integration/getent_loop_invocation_test.cr	test-integration	-	pending	-	-	-
 test/integration/getent_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/git_config_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/git_test.cr	test-integration	-	pending	-	-	-	-	-
+test/integration/github_release_install_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/group_param_coverage_test.cr	test-integration	module:group	pending	-	-	-	-	-
 test/integration/group_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/groupby_pair_storage_warning_test.cr	test-integration	-	pending	-	-	-	-	-
@@ -5217,6 +5223,7 @@ test/unit/capabilities_bin_resolution_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/capabilities_parity_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/capabilities_state_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/cartesian_lookup_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/checksum_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/child_signal_defaults_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/cli_options_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/collection_index_test.cr	test-unit	-	pending	-	-	-	-	-
@@ -5408,6 +5415,8 @@ test/unit/get_certificate_validation_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/getent_validation_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/getfqdn_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/git_config_diff_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/github_api_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/github_release_support_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/glibc_symbol_version_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/group_state_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/handler_runner_test.cr	test-unit	-	pending	-	-	-	-	-
@@ -5609,6 +5618,7 @@ test/unit/python_spawn_classification_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/query_list_none_term_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/reboot_wait_unreachable_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/redis_plugin_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/release_extract_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/release_workflow_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/remote_staging_owner_check_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/remote_term_forwarding_test.cr	test-unit	-	pending	-	-	-	-	-
