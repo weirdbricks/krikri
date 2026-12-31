@@ -416,7 +416,12 @@ module Krikri
     # string idiom, while a real list (a YAML list or a whole-value
     # `{{ list_var }}` template) arrives natively marked. Real's
     # check_type_list only comma-splits a STRING; a JSON-looking string
-    # such as `["/tmp"]` is one literal path, never a decoded array. It
+    # such as `["/tmp"]` is one literal path, never a decoded array
+    # (issue #3760: the bracketed-JSON decode this used to run for
+    # unmarked values matched a decoded directory where real warned the
+    # literal was not a directory, under both the alias and the
+    # canonical spelling - a whole-value template that resolves to a
+    # list arrives natively marked, so nothing needs the decode). It
     # also does NOT strip whitespace or drop blank entries from either
     # form - `patterns: ""` is [""] (matches nothing) while an omitted
     # patterns is [] (defaults to *), and `patterns: "*.txt, *.log"` keeps
@@ -424,21 +429,6 @@ module Krikri
     private def parse_list_param(key : String, raw : String, keep_empty : Bool = true) : Array(String)
       if native = non_string_param(key)
         return list_from_native(native)
-      end
-
-      unless quoted_string_param?(key)
-        # Legacy string-only wire (direct plugin callers): a bracketed
-        # JSON array still decodes to its members. A playbook value that
-        # was a quoted/templated string carries the quoted marker instead.
-        trimmed = raw.strip
-        if trimmed.starts_with?('[') && trimmed.ends_with?(']')
-          parsed = begin
-            Array(String).from_json(trimmed)
-          rescue
-            nil
-          end
-          return parsed if parsed
-        end
       end
 
       entries = raw.split(",")

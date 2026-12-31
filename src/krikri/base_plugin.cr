@@ -562,6 +562,16 @@ module Krikri
           else
             @non_string_member_lists.delete(canonical)
           end
+          # Real copies the VALUE, and @quoted_string_params describes the
+          # value's nature (a quoted YAML string, not a container), so the
+          # marker follows the copied value to the canonical key - and a
+          # plain alias overwriting the canonical value must CLEAR a stale
+          # marker the canonical key picked up earlier (issue #3760).
+          if @quoted_string_params.includes?(alias_name)
+            @quoted_string_params << canonical
+          else
+            @quoted_string_params.delete(canonical)
+          end
           # Real copies the VALUE, so an explicitly-null alias spelling
           # leaves the canonical key None too - without this the demoted ""
           # under the canonical name read as a real empty string, and
@@ -576,6 +586,7 @@ module Krikri
           next unless drop_alias
           @params.delete(alias_name)
           @null_params.delete(alias_name)
+          @quoted_string_params.delete(alias_name)
         end
       end
     end
