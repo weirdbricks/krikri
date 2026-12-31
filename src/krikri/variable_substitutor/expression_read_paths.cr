@@ -72,10 +72,17 @@ module Krikri
       # member only, the way ansible's lazy container renders just that member
       # (issue #3007).
       def self.template_read_accesses(text : String, vars : Hash(String, JSON::Any)) : Hash(String, Array(Array(String))?)
-        template = KrikriJinja::Parser.parse(text, KrikriJinja::LexerOptions.new(trim_blocks: true))
+        template = parse_template_for_reads(text)
+        return {} of String => Array(Array(String))? unless template
         template_node_read_accesses(template, vars)
-      rescue
-        {} of String => Array(Array(String))?
+      end
+
+      # Only the lexer/parser may fail to make a template's reads unavailable;
+      # a bug in the walker beneath must not be mistaken for unparseable input.
+      private def self.parse_template_for_reads(text : String) : KrikriJinja::Nodes::TemplateNode?
+        KrikriJinja::Parser.parse(text, KrikriJinja::LexerOptions.new(trim_blocks: true))
+      rescue KrikriJinja::TemplateError
+        nil
       end
 
       def self.template_node_read_accesses(template : KrikriJinja::Nodes::TemplateNode,
@@ -322,11 +329,8 @@ module Krikri
         if node.nil?
           return nil if @expr.empty?
           return nil unless @expr.matches?(/(?<![A-Za-z0-9_])#{Regex.escape(name)}(?![A-Za-z0-9_])/)
-          node = begin
-            KrikriJinja.parse_expression(@expr)
-          rescue
-            return nil
-          end
+          node = parse_root
+          return nil unless node
         end
         found, needed = scan_name_usage(node, name, false)
         return nil unless found
@@ -735,20 +739,30 @@ module Krikri
       private def paths : Hash(String, Array(Array(String))?)?
         return @paths if @parsed
         @parsed = true
-        @paths = begin
-          collected = {} of String => Array(Array(String))?
-          operands = Set(String).new
-          root = @node || KrikriJinja.parse_expression(@expr)
-          @root_chain = chain_node?(root)
-          @filter_root = root.is_a?(KrikriJinja::Nodes::FilterNode) || root.is_a?(KrikriJinja::Nodes::CallExprNode)
-          @operand_names = operands
-          @member_preserving = member_preserving_filter_node?(root)
-          @list_operand_walks = list_operand_walking_node?(root)
-          @filter_argument_undefined = undefined_filter_argument_node?(root)
-          collect(root, [] of String, collected, operands) ? collected : nil
-        rescue
-          nil
+        root = @node
+        root ||= parse_root
+        unless root
+          @paths = nil
+          return @paths
         end
+        collected = {} of String => Array(Array(String))?
+        operands = Set(String).new
+        @root_chain = chain_node?(root)
+        @filter_root = root.is_a?(KrikriJinja::Nodes::FilterNode) || root.is_a?(KrikriJinja::Nodes::CallExprNode)
+        @operand_names = operands
+        @member_preserving = member_preserving_filter_node?(root)
+        @list_operand_walks = list_operand_walking_node?(root)
+        @filter_argument_undefined = undefined_filter_argument_node?(root)
+        @paths = collect(root, [] of String, collected, operands) ? collected : nil
+      end
+
+      # Parser failures are the only reason the expression's read shape is
+      # unknown; walker exceptions must propagate rather than masquerade as
+      # an unparseable expression.
+      private def parse_root : KrikriJinja::Nodes::ExprNode?
+        KrikriJinja.parse_expression(@expr)
+      rescue KrikriJinja::TemplateError
+        nil
       end
 
       # Whether any filter in *node*'s own chain is one of

@@ -43,8 +43,35 @@ private def renderer_for(vars : Hash(String, JSON::Any))
   Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
 end
 
+# A node whose walk-time accessor raises a non-parser exception: read-path
+# collection must only treat parser errors as an unparseable expression.
+class Issue3711ExplodingTestNode < KrikriJinja::Nodes::TestNode
+  def initialize
+    super("exploding_test_3711", [] of KrikriJinja::Nodes::ExprNode,
+      [] of Tuple(String, KrikriJinja::Nodes::ExprNode),
+      KrikriJinja::Nodes::NameNode.new("a", 0), false, 0)
+  end
+
+  def name : String
+    raise "issue 3711 walker failure"
+  end
+end
+
 describe Krikri::VariableSubstitutor::JinjaRenderer do
   serial! # mutates process-global state (ENV / engine settings)
+
+  it "keeps the parse-failure fallback for read paths without swallowing walker failures (issue #3711)" do
+    v = Hash(String, JSON::Any).new
+    v["a"] = JSON::Any.new("ok")
+    Krikri::VariableSubstitutor::ExpressionReadPaths.new("a +", v).read_accesses.must_equal(
+      {} of String => Array(Array(String))?)
+    Krikri::VariableSubstitutor::ExpressionReadPaths.template_read_accesses("{{ a + }}", v).must_equal(
+      {} of String => Array(Array(String))?)
+    ex = assert_raises(Exception) do
+      Krikri::VariableSubstitutor::ExpressionReadPaths.new(Issue3711ExplodingTestNode.new, v).read_accesses
+    end
+    ex.message.must_equal("issue 3711 walker failure")
+  end
 
   it "re-templates a variable whose own value is itself a {{ }} expression" do
     # Ansible recursively re-templates every variable value wherever it is
