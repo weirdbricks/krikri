@@ -107,6 +107,22 @@ describe "Krikri::BigJson" do
     assert_raises(JSON::ParseException) { Krikri::BigJson.parse(%({"f": 1.e999999})) }
   end
 
+  it "rejects a bare minus with no digits the way json.loads does" do
+    # A lone `-` starts no JSON number; the rewrite scan - triggered here
+    # by the exponent hint `1e2` and by the wide int - used to wrap it
+    # into a bigint sentinel string, so the document parsed where
+    # CPython's scanner refuses it with "Expecting value" (issue #3802).
+    assert_raises(JSON::ParseException) { Krikri::BigJson.parse(%({"a": -, "b": 1e2})) }
+    assert_raises(JSON::ParseException) { Krikri::BigJson.parse(%({"a": -, "b": 9223372036854775808})) }
+    assert_raises(JSON::ParseException) { Krikri::BigJson.parse("-") }
+    assert_raises(JSON::ParseException) { Krikri::BigJson.parse(%({"a": -})) }
+    # The minus passes through, but a wide int elsewhere in the same
+    # document still gets its sentinel.
+    parsed = Krikri::BigJson.parse(%({"a": 9223372036854775808, "b": 1e2}))
+    parsed["a"].as_s.must_equal(Krikri.bigint_sentinel("9223372036854775808"))
+    parsed["b"].as_f.must_equal(100.0)
+  end
+
   it "orders a wide integer against a float exactly" do
     modulus = "23688257652569231524904892537921609541236628215987918620647196265444254471219156591869830489816504690519050309738252706082906790370102917250013129807758266102036883360127166136832204551631104600018667512152866155447082040452828229084282082666887141431193046290573892051314225817230079732316580520281882349855927157561531766920329152776188412700104203560881623485424031595287444870709234449503813475884970204145019343410169951496067118683377577690877581826204994621521701045839752511443311726408982371278248533694344325362281793968655068114590705165735570867322661989881649035151803040759774533128975731350221690748159"
     # Converting these digits to Float64 raises "Invalid Float64"; the

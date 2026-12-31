@@ -2443,6 +2443,7 @@ test/fixtures/divergence/3796-lookup-template-unknown-test/	divergence-case	corp
 test/fixtures/divergence/3798-ansible-utils-filter-kwargs/	divergence-case	corpus:3798-ansible-utils-filter-kwargs	pending	-	-	-	-	-
 test/fixtures/divergence/3800-from-json-nesting-depth/	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
 test/fixtures/divergence/3801-from-json-lone-surrogate/	divergence-case	corpus:3801-from-json-lone-surrogate	pending	-	-	-	-	-
+test/fixtures/divergence/3802-from-json-bare-minus/	divergence-case	corpus:3802-from-json-bare-minus	pending	-	-	-	-	-
 test/fixtures/divergence/3808-rekey-on-member-key-keyword/	divergence-case	corpus:3808-rekey-on-member-key-keyword	pending	-	-	-	-	-
 test/fixtures/divergence/3809-rekey-missing-key/	divergence-case	corpus:3809-rekey-missing-key	pending	-	-	-	-	-
 test/fixtures/divergence/3810-pow-y-keyword/	divergence-case	corpus:3810-pow-y-keyword	pending	-	-	-	-	-
@@ -4510,6 +4511,7 @@ test/integration/divergence_cases/3796-lookup-template-unknown-test.cr	divergenc
 test/integration/divergence_cases/3798-ansible-utils-filter-kwargs.cr	divergence-case	corpus:3798-ansible-utils-filter-kwargs	pending	-	-	-	-	-
 test/integration/divergence_cases/3800-from-json-nesting-depth.cr	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
 test/integration/divergence_cases/3801-from-json-lone-surrogate.cr	divergence-case	corpus:3801-from-json-lone-surrogate	pending	-	-	-	-	-
+test/integration/divergence_cases/3802-from-json-bare-minus.cr	divergence-case	corpus:3802-from-json-bare-minus	pending	-	-	-	-	-
 test/integration/divergence_cases/3808-rekey-on-member-key-keyword.cr	divergence-case	corpus:3808-rekey-on-member-key-keyword	pending	-	-	-	-	-
 test/integration/divergence_cases/3809-rekey-missing-key.cr	divergence-case	corpus:3809-rekey-missing-key	pending	-	-	-	-	-
 test/integration/divergence_cases/3810-pow-y-keyword.cr	divergence-case	corpus:3810-pow-y-keyword	pending	-	-	-	-	-

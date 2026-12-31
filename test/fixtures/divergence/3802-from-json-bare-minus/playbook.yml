@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: from_json bare minus with exponent hint
+      debug:
+        msg: "{{ '{\"a\": -, \"b\": 1e2}' | from_json }}"
