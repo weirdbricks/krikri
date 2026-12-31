@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: non-iterable operand raises TypeError
+      debug:
+        msg: "{{ 5 is any }}"

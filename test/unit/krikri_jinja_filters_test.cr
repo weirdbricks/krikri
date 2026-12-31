@@ -516,6 +516,26 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ ['a', 'Port 1'] | select('search', '^Port ') | list }}").must_equal("['Port 1']")
   end
 
+  it "raises the any/all test plugin failure for non-iterable operands" do
+    render("{{ [1, 2] is any }} {{ [false, 0, ''] is any }} {{ [] is any }} {{ [] is all }} {{ [1, ''] is all }}")
+      .must_equal("True False False True False")
+    [
+      {"any", "{{ 5 is any }}", "'int' object is not iterable"},
+      {"all", "{{ 5 is all }}", "'int' object is not iterable"},
+      {"any", "{{ true is any }}", "'bool' object is not iterable"},
+      {"all", "{{ none is all }}", "'NoneType' object is not iterable"},
+      {"any", "{{ 1.5 is any }}", "'float' object is not iterable"},
+      {"any", "{{ 123456789012345678901234567890 is any }}", "'int' object is not iterable"},
+    ].each do |test_name, template, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
+    end
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ value is any }}", {"value" => JSON::Any.new(5_i64)})
+    end
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.any' failed: 'int' object is not iterable")
+  end
+
   it "honors regex match_type and rejects invalid values" do
     render("{{ 'abc' is regex('b', match_type='fullmatch') }}").must_equal("False")
     render("{{ 'abc' is regex('abc', match_type='fullmatch') }}").must_equal("True")

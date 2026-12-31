@@ -600,6 +600,32 @@ module Krikri
       end
     end
 
+    private def self.any_all_items(test_name : String, value : JSON::Any) : Array(JSON::Any)
+      if (items = value.as_a?)
+        return items
+      end
+      if !Krikri.bigint_digits(value).nil?
+        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+          "'int' object is not iterable")
+      end
+      case value.raw
+      when Nil
+        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+          "'NoneType' object is not iterable")
+      when Bool
+        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+          "'bool' object is not iterable")
+      when Int64, Int32
+        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+          "'int' object is not iterable")
+      when Float64
+        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+          "'float' object is not iterable")
+      else
+        [] of JSON::Any
+      end
+    end
+
     def self.any_list(items : Array(String)) : Array(JSON::Any)
       items.map { |item| JSON::Any.new(item) }
     end
@@ -1935,8 +1961,12 @@ module Krikri
         end
       end
 
-      KrikriJinjaFilters.register_json_test("any") { |value, _args, _kwargs| (value.as_a? || [] of JSON::Any).any? { |item| py_truthy(item) } }
-      KrikriJinjaFilters.register_json_test("all") { |value, _args, _kwargs| (value.as_a? || [] of JSON::Any).all? { |item| py_truthy(item) } }
+      {"any", "all"}.each do |test_name|
+        KrikriJinjaFilters.register_json_test(test_name) do |value, _args, _kwargs|
+          items = any_all_items(test_name, value)
+          test_name == "any" ? items.any? { |item| py_truthy(item) } : items.all? { |item| py_truthy(item) }
+        end
+      end
       KrikriJinjaFilters.register_json_test("truthy") { |value, args, kwargs| truthy_test(value, convert_bool_argument?(args, kwargs)) }
       KrikriJinjaFilters.register_json_test("falsy") { |value, args, kwargs| !truthy_test(value, convert_bool_argument?(args, kwargs)) }
 
