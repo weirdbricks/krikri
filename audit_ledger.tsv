@@ -2440,6 +2440,7 @@ test/fixtures/divergence/3791-atomic-move-exdev-symlink/	divergence-case	corpus:
 test/fixtures/divergence/3795-staging-failure-not-ssh/	divergence-case	corpus:3795-staging-failure-not-ssh	pending	-	-	-	-	-
 test/fixtures/divergence/3800-from-json-nesting-depth/	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
 test/fixtures/divergence/3801-from-json-lone-surrogate/	divergence-case	corpus:3801-from-json-lone-surrogate	pending	-	-	-	-	-
+test/fixtures/divergence/3812-combinations-permutations-string-r/	divergence-case	corpus:3812-combinations-permutations-string-r	pending	-	-	-	-	-
 test/fixtures/divergence/3816-comment-filter-extra-args/	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
 test/fixtures/divergence/3819-map-attribute-positional/	divergence-case	corpus:3819-map-attribute-positional	pending	-	-	-	-	-
 test/fixtures/divergence/3821-sum-positional-attribute/	divergence-case	corpus:3821-sum-positional-attribute	pending	-	-	-	-	-
@@ -4484,6 +4485,7 @@ test/integration/divergence_cases/3791-atomic-move-exdev-symlink.cr	divergence-c
 test/integration/divergence_cases/3795-staging-failure-not-ssh.cr	divergence-case	corpus:3795-staging-failure-not-ssh	pending	-	-	-	-	-
 test/integration/divergence_cases/3800-from-json-nesting-depth.cr	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
 test/integration/divergence_cases/3801-from-json-lone-surrogate.cr	divergence-case	corpus:3801-from-json-lone-surrogate	pending	-	-	-	-	-
+test/integration/divergence_cases/3812-combinations-permutations-string-r.cr	divergence-case	corpus:3812-combinations-permutations-string-r	pending	-	-	-	-	-
 test/integration/divergence_cases/3816-comment-filter-extra-args.cr	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
 test/integration/divergence_cases/3819-map-attribute-positional.cr	divergence-case	corpus:3819-map-attribute-positional	pending	-	-	-	-	-
 test/integration/divergence_cases/3821-sum-positional-attribute.cr	divergence-case	corpus:3821-sum-positional-attribute	pending	-	-	-	-	-

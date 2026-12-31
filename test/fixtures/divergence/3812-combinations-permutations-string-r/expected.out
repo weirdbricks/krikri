@@ -1,0 +1,293 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [combinations string r] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'str' object cannot be interpreted as an integer
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: combinations string r
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: combinations string r
+6       debug: {msg: "{{ [1,2,3] | combinations('2') }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'str' object cannot be interpreted as an integer
+Origin: <WORK>/playbook.yml:6:20
+
+4   tasks:
+5     - name: combinations string r
+6       debug: {msg: "{{ [1,2,3] | combinations('2') }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'str' object cannot be interpreted as an integer"}
+...ignoring
+
+TASK [permutations string r] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.permutations' failed: Expected int as r
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       debug: {msg: "{{ [1,2,3] | combinations('2') }}"}
+7       ignore_errors: true
+8     - name: permutations string r
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ignore_errors: true
+8     - name: permutations string r
+9       debug: {msg: "{{ [1,2,3] | permutations('2') }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.permutations' failed: Expected int as r
+Origin: <WORK>/playbook.yml:9:20
+
+7       ignore_errors: true
+8     - name: permutations string r
+9       debug: {msg: "{{ [1,2,3] | permutations('2') }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.permutations' failed: Expected int as r"}
+...ignoring
+
+TASK [combinations float r] ****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'float' object cannot be interpreted as an integer
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       debug: {msg: "{{ [1,2,3] | permutations('2') }}"}
+10       ignore_errors: true
+11     - name: combinations float r
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       ignore_errors: true
+11     - name: combinations float r
+12       debug: {msg: "{{ [1,2,3] | combinations(2.5) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'float' object cannot be interpreted as an integer
+Origin: <WORK>/playbook.yml:12:20
+
+10       ignore_errors: true
+11     - name: combinations float r
+12       debug: {msg: "{{ [1,2,3] | combinations(2.5) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'float' object cannot be interpreted as an integer"}
+...ignoring
+
+TASK [permutations float r] ****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.permutations' failed: Expected int as r
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       debug: {msg: "{{ [1,2,3] | combinations(2.5) }}"}
+13       ignore_errors: true
+14     - name: permutations float r
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14     - name: permutations float r
+15       debug: {msg: "{{ [1,2,3] | permutations(2.5) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.permutations' failed: Expected int as r
+Origin: <WORK>/playbook.yml:15:20
+
+13       ignore_errors: true
+14     - name: permutations float r
+15       debug: {msg: "{{ [1,2,3] | permutations(2.5) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.permutations' failed: Expected int as r"}
+...ignoring
+
+TASK [combinations negative float r] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'float' object cannot be interpreted as an integer
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       debug: {msg: "{{ [1,2,3] | permutations(2.5) }}"}
+16       ignore_errors: true
+17     - name: combinations negative float r
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17     - name: combinations negative float r
+18       debug: {msg: "{{ [1,2,3] | combinations(-1.5) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'float' object cannot be interpreted as an integer
+Origin: <WORK>/playbook.yml:18:20
+
+16       ignore_errors: true
+17     - name: combinations negative float r
+18       debug: {msg: "{{ [1,2,3] | combinations(-1.5) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'float' object cannot be interpreted as an integer"}
+...ignoring
+
+TASK [combinations none r] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'NoneType' object cannot be interpreted as an integer
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18       debug: {msg: "{{ [1,2,3] | combinations(-1.5) }}"}
+19       ignore_errors: true
+20     - name: combinations none r
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20     - name: combinations none r
+21       debug: {msg: "{{ [1,2,3] | combinations(None) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'NoneType' object cannot be interpreted as an integer
+Origin: <WORK>/playbook.yml:21:20
+
+19       ignore_errors: true
+20     - name: combinations none r
+21       debug: {msg: "{{ [1,2,3] | combinations(None) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: 'NoneType' object cannot be interpreted as an integer"}
+...ignoring
+
+TASK [permutations none r] *****************************************************
+ok: [localhost] => {
+    "msg": "[[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]"
+}
+
+TASK [combinations bool r] *****************************************************
+ok: [localhost] => {
+    "msg": "[[1], [2], [3]]"
+}
+
+TASK [permutations bool r] *****************************************************
+ok: [localhost] => {
+    "msg": "[[1], [2], [3]]"
+}
+
+TASK [combinations oversized int r] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: Python int too large to convert to C ssize_t
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27     - name: permutations bool r
+28       debug: {msg: "{{ [1,2,3] | permutations(true) | list | to_json }}"}
+29     - name: combinations oversized int r
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28       debug: {msg: "{{ [1,2,3] | permutations(true) | list | to_json }}"}
+29     - name: combinations oversized int r
+30       debug: {msg: "{{ [1,2,3] | combinations(99999999999999999999) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: Python int too large to convert to C ssize_t
+Origin: <WORK>/playbook.yml:30:20
+
+28       debug: {msg: "{{ [1,2,3] | permutations(true) | list | to_json }}"}
+29     - name: combinations oversized int r
+30       debug: {msg: "{{ [1,2,3] | combinations(99999999999999999999) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: Python int too large to convert to C ssize_t"}
+...ignoring
+
+TASK [permutations oversized int r] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.permutations' failed: Python int too large to convert to C ssize_t
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       debug: {msg: "{{ [1,2,3] | combinations(99999999999999999999) }}"}
+31       ignore_errors: true
+32     - name: permutations oversized int r
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32     - name: permutations oversized int r
+33       debug: {msg: "{{ [1,2,3] | permutations(99999999999999999999) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.permutations' failed: Python int too large to convert to C ssize_t
+Origin: <WORK>/playbook.yml:33:20
+
+31       ignore_errors: true
+32     - name: permutations oversized int r
+33       debug: {msg: "{{ [1,2,3] | permutations(99999999999999999999) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.permutations' failed: Python int too large to convert to C ssize_t"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+

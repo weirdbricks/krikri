@@ -1679,7 +1679,7 @@ module Krikri
           positional, kwargs = split_positional_and_kwargs(filter_args, ["n"])
           if n_arg = positional[0]? || kwargs["n"]?
             raw_n = n_arg.raw
-            if (raw_n.is_a?(Int64) && raw_n < 0) || (raw_n.is_a?(Float64) && raw_n < 0)
+            if raw_n.is_a?(Int64) && raw_n < 0
               raise "r must be non-negative"
             end
           end
@@ -1695,7 +1695,7 @@ module Krikri
           positional, kwargs = split_positional_and_kwargs(filter_args, ["n"])
           if n_arg = positional[0]? || kwargs["n"]?
             raw_n = n_arg.raw
-            if (raw_n.is_a?(Int64) && raw_n < 0) || (raw_n.is_a?(Float64) && raw_n < 0)
+            if raw_n.is_a?(Int64) && raw_n < 0
               raise "r must be non-negative"
             end
           end

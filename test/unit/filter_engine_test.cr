@@ -1406,6 +1406,47 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     result.map { |pth| pth.as_a.map(&.as_i) }.must_equal([[1, 2], [2, 1]])
   end
 
+  it "combinations/permutations reject a non-int r with Python's own wording" do
+    # itertools' r goes through operator.index(): only ints pass (bool is
+    # the int subclass it is), combinations names each rejecting type,
+    # permutations uses one wording for all of them but keeps None as its
+    # full-length default (issue #3812, live-verified vs ansible-core
+    # 2.21.6 on CPython 3.13).
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.combinations' failed: " \
+      "'str' object cannot be interpreted as an integer") do
+      engine.apply(JSON.parse(%([1, 2, 3])), "combinations('2')")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.permutations' failed: Expected int as r") do
+      engine.apply(JSON.parse(%([1, 2, 3])), "permutations('2')")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.combinations' failed: " \
+      "'float' object cannot be interpreted as an integer") do
+      engine.apply(JSON.parse(%([1, 2, 3])), "combinations(2.5)")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.permutations' failed: Expected int as r") do
+      engine.apply(JSON.parse(%([1, 2, 3])), "permutations(2.5)")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.combinations' failed: " \
+      "'NoneType' object cannot be interpreted as an integer") do
+      engine.apply(JSON.parse(%([1, 2, 3])), "combinations(None)")
+    end
+
+    # permutations keeps an explicit None as its full-length default, and
+    # a bool r converts like the int subclass it is.
+    result = engine.apply(JSON.parse(%([1, 2, 3])), "permutations(None)").as_a
+    result.map { |pth| pth.as_a.map(&.as_i) }.must_equal(
+      [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]])
+    result = engine.apply(JSON.parse(%([1, 2, 3])), "combinations(true)").as_a
+    result.map { |itm| itm.as_a.map(&.as_i) }.must_equal([[1], [2], [3]])
+    result = engine.apply(JSON.parse(%([1, 2, 3])), "permutations(true)").as_a
+    result.map { |pth| pth.as_a.map(&.as_i) }.must_equal([[1], [2], [3]])
+  end
+
   it "rekey_on_member converts a list of dicts into a dict keyed by a field" do
     input = JSON.parse(%([{"name": "a", "v": 1}, {"name": "b", "v": 2}]))
     result = engine.apply(input, "rekey_on_member('name')").as_h
