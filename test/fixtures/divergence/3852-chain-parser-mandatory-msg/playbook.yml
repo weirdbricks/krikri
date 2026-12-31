@@ -1,0 +1,24 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: mandatory false msg
+      debug:
+        msg: "{{ nothere | mandatory(false) }}"
+      ignore_errors: true
+
+    - name: mandatory true msg
+      debug:
+        msg: "{{ nothere | mandatory(true) }}"
+      ignore_errors: true
+
+    - name: mandatory empty msg
+      debug:
+        msg: "{{ nothere | mandatory('') }}"
+      ignore_errors: true
+
+    - name: mandatory msg variable
+      debug:
+        msg: "{{ nothere | mandatory(msg_var) }}"
+      vars:
+        msg_var: "from var"
+      ignore_errors: true

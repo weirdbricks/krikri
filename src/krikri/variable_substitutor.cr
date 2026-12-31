@@ -730,25 +730,47 @@ module Krikri
   # finalization chain words it (see #mandatory_message for the full text).
   MANDATORY_FAILED_PREFIX = PluginFailure.message("filter", "ansible.builtin.mandatory", "")
 
-  # mandatory's failure text: Ansible's filter plugin uses its msg argument
-  # when given ("custom message here"), else "Mandatory variable 'X' not
-  # defined." spelling the UNDEFINED variable's name with Python's !r
-  # (a name holding a single quote gets double quotes, issue #3849,
-  # live-verified vs 2.21.6). The keyword spelling `mandatory(msg='custom')`
-  # is the same argument to Python, so the `msg=` prefix is not part of the
-  # message (issue #2771, live-verified vs 2.21.6).
-  private def self.mandatory_message(chain : String, undefined_name : String) : String
+  # mandatory's failure text: Ansible's filter plugin raises to_text(msg)
+  # for ANY non-None msg argument - `false` is a MESSAGE ("False"), not an
+  # absent one (issue #3845's engine-side twin in krikri_jinja_filters.cr) -
+  # and the msg argument is EVALUATED as a Jinja expression first, like real
+  # Jinja evaluates filter arguments (issue #3852): `mandatory(false)` fails
+  # with "False", `mandatory(msg_var)` with the variable's value and
+  # `mandatory('')` with AnsibleError.__init__'s empty-message fallback. A
+  # msg the filter was not given - or one that cannot be evaluated - keeps
+  # the default "Mandatory variable 'X' not defined." wording spelling the
+  # UNDEFINED variable's name with Python's !r (a name holding a single
+  # quote gets double quotes, issue #3849, live-verified vs 2.21.6). The
+  # keyword spelling `mandatory(msg='custom')` is the same argument to
+  # Python, so the `msg=` prefix is not part of the message (issue #2771,
+  # live-verified vs 2.21.6).
+  private def self.mandatory_message(chain : String, undefined_name : String, vars : Hash(String, JSON::Any)) : String
     if (m = chain.match(/mandatory\((.*)\)\s*\z/m)) && !m[1].strip.empty?
       arg = m[1].strip
       if (keyword = arg.match(/\Amsg\s*=\s*(.*)\z/m))
         arg = keyword[1].strip
       end
-      if (arg.starts_with?('\'') && arg.ends_with?('\'')) || (arg.starts_with?('"') && arg.ends_with?('"'))
-        return arg[1..-2]
+      if (msg = evaluate_mandatory_msg_arg(arg, vars)) && !msg.raw.nil?
+        text = case raw = msg.raw
+               when String then raw
+               else             PythonRepr.str(msg)
+               end
+        return text.empty? ? "Unexpected AnsibleTemplatePluginError error." : text
       end
-      return arg
     end
     "Mandatory variable #{PythonRepr.string(undefined_name)} not defined."
+  end
+
+  # The msg argument evaluated the way Jinja evaluates a filter argument
+  # (issue #3852): the engine parses and evaluates the argument text against
+  # the same vars, so `mandatory(false)` reaches the message as Python's
+  # False and `mandatory(msg_var)` as the variable's value. An argument that
+  # cannot be evaluated - an undefined name, a raising expression - yields
+  # nil, which keeps the default wording above.
+  private def self.evaluate_mandatory_msg_arg(arg : String, vars : Hash(String, JSON::Any)) : JSON::Any?
+    VariableSubstitutor::JinjaRenderer.new(vars).evaluate_value!(arg)
+  rescue KrikriJinja::TemplateError
+    nil
   end
 
   # The ONE constructor for a `| mandatory` filter-plugin failure, for every
@@ -758,7 +780,7 @@ module Krikri
   # the wrapper and the quoted name can never drift apart. The quoted name
   # is the failing chain STEP, not the whole source (issue #2411).
   def self.mandatory_filter_error(chain : String, vars : Hash(String, JSON::Any)) : Krikri::FilterPluginError
-    detail = mandatory_message(chain, mandatory_undefined_name(chain, vars))
+    detail = mandatory_message(chain, mandatory_undefined_name(chain, vars), vars)
     Krikri::FilterPluginError.new(MANDATORY_FAILED_PREFIX + detail, detail)
   end
 

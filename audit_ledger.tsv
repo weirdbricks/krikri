@@ -2455,6 +2455,7 @@ test/fixtures/divergence/3844-tojson-nul-key-roundtrip/	divergence-case	corpus:3
 test/fixtures/divergence/3845-mandatory-false-msg/	divergence-case	corpus:3845-mandatory-false-msg	pending	-	-	-	-	-
 test/fixtures/divergence/3848-mandatory-unnamed-undefined/	divergence-case	corpus:3848-mandatory-unnamed-undefined	pending	-	-	-	-	-
 test/fixtures/divergence/3849-mandatory-quoted-name/	divergence-case	corpus:3849-mandatory-quoted-name	pending	-	-	-	-	-
+test/fixtures/divergence/3852-chain-parser-mandatory-msg/	divergence-case	corpus:3852-chain-parser-mandatory-msg	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4500,6 +4501,7 @@ test/integration/divergence_cases/3844-tojson-nul-key-roundtrip.cr	divergence-ca
 test/integration/divergence_cases/3845-mandatory-false-msg.cr	divergence-case	corpus:3845-mandatory-false-msg	pending	-	-	-	-	-
 test/integration/divergence_cases/3848-mandatory-unnamed-undefined.cr	divergence-case	corpus:3848-mandatory-unnamed-undefined	pending	-	-	-	-	-
 test/integration/divergence_cases/3849-mandatory-quoted-name.cr	divergence-case	corpus:3849-mandatory-quoted-name	pending	-	-	-	-	-
+test/integration/divergence_cases/3852-chain-parser-mandatory-msg.cr	divergence-case	corpus:3852-chain-parser-mandatory-msg	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-
