@@ -2398,6 +2398,7 @@ test/fixtures/divergence/3754-remote-tmp-makedirs-mode/	divergence-case	corpus:3
 test/fixtures/divergence/3755-file-attributes-lsattr-sbin/	divergence-case	corpus:3755-file-attributes-lsattr-sbin	pending	-	-	-	-	-
 test/fixtures/divergence/3756-copy-preserve-special-mode-bits/	divergence-case	corpus:3756-copy-preserve-special-mode-bits	pending	-	-	-	-	-
 test/fixtures/divergence/3759-quoted-string-param-marker/	divergence-case	corpus:3759-quoted-string-param-marker	pending	-	-	-	-	-
+test/fixtures/divergence/3761-fetch-nonregular-src-over-ssh/	divergence-case	corpus:3761-fetch-nonregular-src-over-ssh	pending	-	-	-	-	-
 test/fixtures/divergence/3762-python-shim-nested-options/	divergence-case	corpus:3762-python-shim-nested-options	pending	-	-	-	-	-
 test/fixtures/divergence/3763-lazy-copy-method-owner/	divergence-case	corpus:3763-lazy-copy-method-owner	pending	-	-	-	-	-
 test/fixtures/divergence/3764-shuffle-bool-seed/	divergence-case	corpus:3764-shuffle-bool-seed	pending	-	-	-	-	-
@@ -4406,6 +4407,7 @@ test/integration/divergence_cases/3754-remote-tmp-makedirs-mode.cr	divergence-ca
 test/integration/divergence_cases/3755-file-attributes-lsattr-sbin.cr	divergence-case	corpus:3755-file-attributes-lsattr-sbin	pending	-	-	-	-	-
 test/integration/divergence_cases/3756-copy-preserve-special-mode-bits.cr	divergence-case	corpus:3756-copy-preserve-special-mode-bits	pending	-	-	-	-	-
 test/integration/divergence_cases/3759-quoted-string-param-marker.cr	divergence-case	corpus:3759-quoted-string-param-marker	pending	-	-	-	-	-
+test/integration/divergence_cases/3761-fetch-nonregular-src-over-ssh.cr	divergence-case	corpus:3761-fetch-nonregular-src-over-ssh	pending	-	-	-	-	-
 test/integration/divergence_cases/3762-python-shim-nested-options.cr	divergence-case	corpus:3762-python-shim-nested-options	pending	-	-	-	-	-
 test/integration/divergence_cases/3763-lazy-copy-method-owner.cr	divergence-case	corpus:3763-lazy-copy-method-owner	pending	-	-	-	-	-
 test/integration/divergence_cases/3764-shuffle-bool-seed.cr	divergence-case	corpus:3764-shuffle-bool-seed	pending	-	-	-	-	-
@@ -5205,6 +5207,7 @@ test/unit/base_plugin_checksum_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/base_plugin_environment_bool_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/base_plugin_quoted_string_param_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/base_plugin_remote_exec_chdir_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/base_plugin_remote_file_exists_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/batch_resend_after_missing_binary_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/batch_script_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/batch_step_daemon_routing_test.cr	test-unit	-	pending	-	-	-	-	-

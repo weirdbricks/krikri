@@ -1872,7 +1872,10 @@ module Krikri
       if local_connection?
         LocalExecutor.file_exists?(path)
       else
-        result = remote_exec("test -f #{shell_single_quote(path)}")
+        # Ansible's ActionBase._remote_file_exists polls ShellModule.exists,
+        # which is `test -e` (any existing path, not just a regular file),
+        # matching LocalExecutor.file_exists? on the local branch.
+        result = remote_exec("test -e #{shell_single_quote(path)}")
         result[:exit_code] == 0
       end
     end
