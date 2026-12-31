@@ -3048,6 +3048,13 @@ module Krikri
       # into the rendered output, per the chosen style (os_hardening's
       # `{{ ansible_managed | comment }}` headers are the common case).
       KrikriJinjaFilters.register_json_filter("comment") do |value, args, kwargs|
+        # Real's `comment(text, style='plain', **kw)` binds at most two
+        # positional arguments, so CPython rejects a third with a TypeError
+        # before the body runs (issue #3816).
+        if args.size > 1
+          raise_plugin_failure("filter", "ansible.builtin.comment",
+            "comment() takes from 1 to 2 positional arguments but #{args.size + 1} were given")
+        end
         args_first = args[0]? || kwargs["style"]? || JSON::Any.new("plain")
         # real's `style not in comment_styles` hashes the operand first, so a
         # lazy list/dict raises TypeError before the style check.

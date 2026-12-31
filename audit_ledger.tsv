@@ -2431,6 +2431,7 @@ test/fixtures/divergence/3783-inline-conditional-soft-frame/	divergence-case	cor
 test/fixtures/divergence/3788-subelements-integer-field-index/	divergence-case	corpus:3788-subelements-integer-field-index	pending	-	-	-	-	-
 test/fixtures/divergence/3791-atomic-move-exdev-symlink/	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
 test/fixtures/divergence/3800-from-json-nesting-depth/	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
+test/fixtures/divergence/3816-comment-filter-extra-args/	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4454,6 +4455,7 @@ test/integration/divergence_cases/3783-inline-conditional-soft-frame.cr	divergen
 test/integration/divergence_cases/3788-subelements-integer-field-index.cr	divergence-case	corpus:3788-subelements-integer-field-index	pending	-	-	-	-	-
 test/integration/divergence_cases/3791-atomic-move-exdev-symlink.cr	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
 test/integration/divergence_cases/3800-from-json-nesting-depth.cr	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
+test/integration/divergence_cases/3816-comment-filter-extra-args.cr	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

@@ -76,6 +76,22 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ 'managed' | comment('c') }}").must_equal("//\n// managed\n//")
   end
 
+  it "rejects comment positional arguments beyond style" do
+    # Real's `comment(text, style='plain', **kw)` binds at most two positional
+    # arguments, so CPython rejects a third (issue #3816).
+    error = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ 'a' | comment('c', 'x', 'y') }}")
+    end
+    error.message.to_s.includes?("comment() takes from 1 to 2 positional arguments but 4 were given")
+      .must_equal(true)
+    error = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ 'a' | comment('c', 'x') }}")
+    end
+    error.message.to_s.includes?("comment() takes from 1 to 2 positional arguments but 3 were given")
+      .must_equal(true)
+    render("{{ 'a' | comment('c') }}").must_equal("//\n// a\n//")
+  end
+
   it "registers to_nice_json with sorted keys by default" do
     render("{{ value | to_nice_json }}", {"value" => JSON.parse(%({"b": 1, "a": 2}))})
       .must_equal("{\n    \"a\": 2,\n    \"b\": 1\n}")
