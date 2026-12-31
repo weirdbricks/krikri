@@ -686,11 +686,12 @@ module Krikri
     end
 
     # The scheme/netloc urlparse would read out of *text*, or nil where
-    # urlparse raises (the two shapes that actually do: an unbracketed
-    # IPv6 netloc and an NFKC-invalid character in one). Leading C0
-    # control and space characters are stripped first (WHATWG's basic
-    # URL parser strips them), then ASCII tab/CR/LF throughout, like
-    # urllib does since its CVE fix.
+    # urlparse raises: a netloc failing urlsplit's bracketed-IPv6
+    # validation (unmatched brackets, junk between ']' and the port, or a
+    # bracketed host that is not an IPv6/IPvFuture literal) or carrying an
+    # NFKC-invalid character. Leading C0 control and space characters are
+    # stripped first (WHATWG's basic URL parser strips them), then ASCII
+    # tab/CR/LF throughout, like urllib does since its CVE fix.
     def self.uri_test_parse(text : String) : {String, String}?
       text = text.lstrip { |char| char.ord <= 0x20 }
       text = text.gsub(/[\t\r\n]/, "")
@@ -716,7 +717,11 @@ module Krikri
         end
         netloc = after[0...cut]
       end
-      return nil if netloc.includes?('[') && !netloc.includes?(']')
+      begin
+        VariableSubstitutor::FilterCore.validate_urlsplit_brackets(netloc)
+      rescue ArgumentError
+        return nil
+      end
       return nil if netloc.each_char.any? { |char| char.to_s.unicode_normalize(:nfkc) != char.to_s }
       {scheme, netloc}
     end

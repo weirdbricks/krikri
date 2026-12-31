@@ -29,22 +29,25 @@ end
 describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
   private def vars
     {
-      "yes_str"        => JSON::Any.new("yes"),
-      "flag_true"      => JSON::Any.new(true),
-      "flag_false"     => JSON::Any.new(false),
-      "num_zero"       => JSON::Any.new(0_i64),
-      "num_one"        => JSON::Any.new(1_i64),
-      "float_zero"     => JSON::Any.new(0.0),
-      "empty_str"      => JSON::Any.new(""),
-      "empty_list"     => JSON.parse(%([])),
-      "empty_dict"     => JSON.parse(%({})),
-      "url_str"        => JSON::Any.new("https://example.com/a?b=1"),
-      "not_url"        => JSON::Any.new("example.com/a"),
-      "float_nan"      => JSON::Any.new(Float64::NAN),
-      "float_num"      => JSON::Any.new(3.5),
-      "lead_space_url" => JSON::Any.new(" http://x"),
-      "lead_space_urn" => JSON::Any.new(" urn:x"),
-      "lead_nul_url"   => JSON::Any.new("\u{0}http://x"),
+      "yes_str"           => JSON::Any.new("yes"),
+      "flag_true"         => JSON::Any.new(true),
+      "flag_false"        => JSON::Any.new(false),
+      "num_zero"          => JSON::Any.new(0_i64),
+      "num_one"           => JSON::Any.new(1_i64),
+      "float_zero"        => JSON::Any.new(0.0),
+      "empty_str"         => JSON::Any.new(""),
+      "empty_list"        => JSON.parse(%([])),
+      "empty_dict"        => JSON.parse(%({})),
+      "url_str"           => JSON::Any.new("https://example.com/a?b=1"),
+      "not_url"           => JSON::Any.new("example.com/a"),
+      "float_nan"         => JSON::Any.new(Float64::NAN),
+      "float_num"         => JSON::Any.new(3.5),
+      "lead_space_url"    => JSON::Any.new(" http://x"),
+      "lead_space_urn"    => JSON::Any.new(" urn:x"),
+      "lead_nul_url"      => JSON::Any.new("\u{0}http://x"),
+      "rbracket_url"      => JSON::Any.new("http://]x/"),
+      "junk_bracket_url"  => JSON::Any.new("http://[::1]x/"),
+      "valid_bracket_url" => JSON::Any.new("http://[::1]:80/"),
     }
   end
 
@@ -145,6 +148,35 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
       # Stripping must not invent a netloc: a scheme-less leading-space
       # string is still not a url.
       jinja_render(%({{ ' x' is url }})).must_equal("False")
+    end
+
+    it "rejects bracketed IPv6 netlocs urlsplit rejects (issue #3839)" do
+      # urlsplit rejects a ']' without a matching '[' (and vice versa) and
+      # any netloc whose ']' is followed by junk before the port delimiter,
+      # and _check_bracketed_host rejects a bracketed host that is not an
+      # IPv6/IPvFuture literal; the uri/urn/url tests answer false for
+      # those. Live-verified vs ansible-core 2.21.6.
+      Krikri::ConditionalEvaluator.evaluate("rbracket_url is uri", vars).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("rbracket_url is url", vars).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("junk_bracket_url is uri", vars).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("valid_bracket_url is uri", vars).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("valid_bracket_url is url", vars).must_equal(true)
+      jinja_render(%({{ 'http://]x/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://]x/' is url }})).must_equal("False")
+      jinja_render(%({{ 'http://[::1]x/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://user@[::1]x/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://[::1/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://[abc]/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://[1.2.3.4]/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://[]/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://[::1]:80/' is uri }})).must_equal("True")
+      jinja_render(%({{ 'http://[::1]/' is url }})).must_equal("True")
+      jinja_render(%({{ 'http://[v1.x]/' is uri }})).must_equal("True")
+      jinja_render(%({{ 'http://x/' is uri }})).must_equal("True")
+      # A bracket outside a netloc is just path text: still a uri, never a
+      # url (#3108).
+      jinja_render(%({{ '[abc' is uri }})).must_equal("True")
+      jinja_render(%({{ '[abc' is url }})).must_equal("False")
     end
   end
 

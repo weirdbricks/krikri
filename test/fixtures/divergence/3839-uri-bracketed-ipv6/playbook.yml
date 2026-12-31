@@ -1,0 +1,19 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg:
+          - "{{ 'http://]x/' is uri }}"
+          - "{{ 'http://[::1]x/' is uri }}"
+          - "{{ 'http://]x/' is url }}"
+          - "{{ 'http://user@]x/' is uri }}"
+          - "{{ 'http://[::1/' is uri }}"
+          - "{{ 'http://[abc]/' is uri }}"
+          - "{{ 'http://[1.2.3.4]/' is uri }}"
+          - "{{ 'http://[]/' is uri }}"
+          - "{{ 'http://[fe80::1%eth0]/' is uri }}"
+          - "{{ 'http://[v1.x]/' is uri }}"
+          - "{{ 'http://[::1]:80/' is uri }}"
+          - "{{ 'http://[::1]/' is url }}"
+          - "{{ 'http://x/' is uri }}"
+          - "{{ '[abc' is uri }}"

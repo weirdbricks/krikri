@@ -773,8 +773,10 @@ module Krikri
       # CPython's urllib.parse bracket validation: a '[' or ']' must be
       # paired, no data is allowed before '[' or after ']' other than the
       # ':port' suffix, and the bracketed host itself must be an IPv6 or
-      # IPvFuture literal (IPv4 in brackets is rejected).
-      private def self.validate_urlsplit_brackets(netloc : String) : Nil
+      # IPvFuture literal (IPv4 in brackets is rejected). Shared with the
+      # `is uri`/`is url`/`is urn` tests, which answer false where this
+      # raises.
+      def self.validate_urlsplit_brackets(netloc : String) : Nil
         has_open = netloc.includes?('[')
         has_close = netloc.includes?(']')
         if (has_open && !has_close) || (has_close && !has_open)
