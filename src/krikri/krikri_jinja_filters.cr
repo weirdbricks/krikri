@@ -1521,20 +1521,38 @@ module Krikri
       end
     end
 
-    # ansible-core's mandatory() uses its msg argument verbatim when it is
-    # truthy, and otherwise spells the UNDEFINED variable's name with
-    # Python's !r (core.py: f'{to_text(a._undefined_name)!r} ') - for a
-    # missing attribute that is the attribute, not the root object
+    # ansible-core's mandatory() raises to_text(msg) whenever the msg
+    # argument is not None (core.py: `if msg is not None: raise
+    # AnsibleFilterError(to_text(msg))`) - `false` is a MESSAGE ("False"),
+    # not an absent msg (issue #3845) - and otherwise spells the UNDEFINED
+    # variable's name with Python's !r (core.py: f'{to_text(a._undefined_name)!r} ')
+    # - for a missing attribute that is the attribute, not the root object
     # (`d.nope` reports "'nope'"), and a name holding a single quote gets
     # double quotes (`d["it's"]` reports "\"it's\"", issue #3849,
     # live-verified vs 2.21.6).
     private def self.mandatory_message(undefined : KrikriJinja::Undefined,
                                        msg : KrikriJinja::AnyValue?) : String
-      if (given = msg.try(&.raw)) &&
-         !(given.nil? || given == false || (given.is_a?(String) && given.empty?))
-        return given.to_s
+      if (msg_value = msg) && !msg_value.raw.nil?
+        text = mandatory_msg_text(msg_value)
+        # AnsibleError.__init__ replaces an EMPTY message with
+        # "Unexpected <class name> error." (errors/__init__.py), and
+        # AnsibleFilterError is a deprecated alias of
+        # AnsibleTemplatePluginError, so mandatory('') fails with that
+        # wording (live-verified vs 2.21.6).
+        return text.empty? ? "Unexpected AnsibleTemplatePluginError error." : text
       end
       "Mandatory variable #{PythonRepr.string(mandatory_undefined_name(undefined))} not defined."
+    end
+
+    # to_text(msg) for the mandatory filter: a string passes through,
+    # everything else is Python's str() of it (to_text's 'simplerepr'
+    # nonstring mode) - bools spell True/False, floats Python's float
+    # text, containers their repr (issue #3845, live-verified vs 2.21.6).
+    private def self.mandatory_msg_text(msg : KrikriJinja::AnyValue) : String
+      case raw = msg.raw
+      when String then raw
+      else             PythonRepr.str(KrikriJinja.to_json_any(msg))
+      end
     end
 
     # The name to quote: the undefined's own, or - for a deferred leaf the

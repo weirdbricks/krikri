@@ -233,6 +233,57 @@ describe Krikri::KrikriJinjaFilters do
                               "Mandatory variable \"it's\" not defined.")
   end
 
+  # Real's mandatory() tests `msg is not None`, not truthiness: to_text(msg)
+  # is the failure text for ANY non-None msg, so `mandatory(false)` fails
+  # with "False" - a falsy msg is a MESSAGE, not an absent one (issue
+  # #3845, live-verified vs 2.21.6). An empty msg is likewise not None:
+  # to_text('') is '', and AnsibleError.__init__ replaces an empty message
+  # with "Unexpected <class name> error." - AnsibleFilterError being a
+  # deprecated alias of AnsibleTemplatePluginError. A null msg IS None, so
+  # it keeps the default wording naming the undefined variable.
+  it "mandatory treats a falsy msg as a message, not an absent one" do
+    engine = KrikriJinja.derive_engine(nil, KrikriJinja::LexerOptions.new,
+      KrikriJinja.ansible_strict_undefined)
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ missing | mandatory(false) }}))
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: False")
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ missing | mandatory(true) }}))
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: True")
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ missing | mandatory(0) }}))
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: 0")
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ missing | mandatory(1.5) }}))
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: 1.5")
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ missing | mandatory('') }}))
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: " \
+                              "Unexpected AnsibleTemplatePluginError error.")
+
+    # Jinja has no `null` literal - the msg argument is the UNDEFINED NAME
+    # `null`, which fails before the filter runs (live-verified vs 2.21.6).
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ missing | mandatory(null) }}))
+    end
+    ex.raw_message.must_equal("'null' is undefined")
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ missing | mandatory(msg=false) }}))
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: False")
+  end
+
   it "default rejects a non-bool boolean argument with ansible's Type-Error text" do
     # jinja2's default(value, default_value, boolean) is ansible_default, whose
     # FIRST statement validates the type of `boolean`
