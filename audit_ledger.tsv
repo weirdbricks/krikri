@@ -2433,6 +2433,7 @@ test/fixtures/divergence/3782-template-ansible-host/	divergence-case	corpus:3782
 test/fixtures/divergence/3783-inline-conditional-soft-frame/	divergence-case	corpus:3783-inline-conditional-soft-frame	pending	-	-	-	-	-
 test/fixtures/divergence/3788-subelements-integer-field-index/	divergence-case	corpus:3788-subelements-integer-field-index	pending	-	-	-	-	-
 test/fixtures/divergence/3791-atomic-move-exdev-symlink/	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
+test/fixtures/divergence/3795-staging-failure-not-ssh/	divergence-case	corpus:3795-staging-failure-not-ssh	pending	-	-	-	-	-
 test/fixtures/divergence/3800-from-json-nesting-depth/	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
 test/fixtures/divergence/3801-from-json-lone-surrogate/	divergence-case	corpus:3801-from-json-lone-surrogate	pending	-	-	-	-	-
 test/fixtures/divergence/3816-comment-filter-extra-args/	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
@@ -4466,6 +4467,7 @@ test/integration/divergence_cases/3782-template-ansible-host.cr	divergence-case	
 test/integration/divergence_cases/3783-inline-conditional-soft-frame.cr	divergence-case	corpus:3783-inline-conditional-soft-frame	pending	-	-	-	-	-
 test/integration/divergence_cases/3788-subelements-integer-field-index.cr	divergence-case	corpus:3788-subelements-integer-field-index	pending	-	-	-	-	-
 test/integration/divergence_cases/3791-atomic-move-exdev-symlink.cr	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
+test/integration/divergence_cases/3795-staging-failure-not-ssh.cr	divergence-case	corpus:3795-staging-failure-not-ssh	pending	-	-	-	-	-
 test/integration/divergence_cases/3800-from-json-nesting-depth.cr	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
 test/integration/divergence_cases/3801-from-json-lone-surrogate.cr	divergence-case	corpus:3801-from-json-lone-surrogate	pending	-	-	-	-	-
 test/integration/divergence_cases/3816-comment-filter-extra-args.cr	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-

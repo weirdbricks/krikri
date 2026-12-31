@@ -41,6 +41,8 @@ module Krikri
       plugin_unavailable_result(ex)
     rescue ex : PluginStagingRefusalError
       staging_refusal_unreachable_result(ex, vars, host)
+    rescue ex : SSHManager::RemoteStagingFailureError
+      remote_staging_unreachable_result(ex, vars, host)
     rescue ex : SSHManager::TransferFailureError
       transfer_failure_result(ex, vars, host)
     rescue ex : SSHControllerError

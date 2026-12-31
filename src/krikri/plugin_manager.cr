@@ -92,6 +92,16 @@ module Krikri
       }.to_json)
     end
 
+    def self.remote_staging_unreachable_result(ex : SSHManager::RemoteStagingFailureError, _vars : Hash(String, JSON::Any)?, _host : Host) : JSON::Any
+      detail = ex.message.to_s.strip
+      JSON.parse({
+        "changed"     => false,
+        "msg"         => "Task failed: #{detail}",
+        "stderr"      => detail,
+        "unreachable" => true,
+      }.to_json)
+    end
+
     # A transfer failure's task result, classified by ansible-core's
     # ssh.py rule: exit 255 (and only that) is UNREACHABLE, every other
     # nonzero or signal status is a FAILED task with the transfer error

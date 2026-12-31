@@ -4189,8 +4189,8 @@ module Krikri
     # the non-looped report_unreachable path extracts).
     private def unreachable_loop_item_msg(result : JSON::Any, vars_context : Hash(String, JSON::Any)?, host : Host) : String
       raw = result["stderr"]?.try(&.as_s?) || result["msg"]?.try(&.as_s?) || ""
-      detail = PluginStagingRefusalError.refusal_text?(raw) ? raw.strip : ssh_transport_detail(raw)
-      inner = PluginStagingRefusalError.refusal_text?(detail) ? detail : SSHUnreachableMsg.unreachable_msg(detail, vars_context, host)
+      detail = PluginStagingRefusalError.refusal_text?(raw) || SSHManager::RemoteStagingFailureError.staging_failure_text?(raw) ? raw.strip : ssh_transport_detail(raw)
+      inner = PluginStagingRefusalError.refusal_text?(detail) || SSHManager::RemoteStagingFailureError.staging_failure_text?(detail) ? detail : SSHUnreachableMsg.unreachable_msg(detail, vars_context, host)
       "Task failed: #{inner}"
     end
 

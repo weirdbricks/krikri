@@ -155,6 +155,14 @@ module Krikri
     STAGED_ANSIBLE_TMP = /(\/)ansible-tmp-[\d.]+-\d+-\d+(?=\/)/
     STAGED_ANSIBLE_RND = "\\1ansible-tmp-<RND>"
 
+    # A failed tmpdir creation command names its generated directory three
+    # times, including once in the final `echo ansible-tmp-...=...` with no
+    # trailing separator. Normalize all occurrences of the same exact name so
+    # the stable command wording remains comparable while its time/pid/random
+    # components stay volatile.
+    STAGED_ANSIBLE_TMP_NAME     = /ansible-tmp-\d+\.\d+-\d+-\d+/
+    STAGED_ANSIBLE_TMP_NAME_RND = "ansible-tmp-<RND>"
+
     # fetch_file's staged download (issue #3557): the URL download apt's
     # `deb:` / dnf's remote-rpm paths install from is named
     # `<stem><rand8><ext>` (tempfile.NamedTemporaryFile under the module
@@ -440,6 +448,7 @@ module Krikri
       text = text.gsub(STAGED_ANSIBLE_HOME, ANSIBLE_HOME)
       text = text.gsub(FETCH_FILE_RAND8, "\\1<RND>\\2")
       text = text.gsub(STAGED_ANSIBLE_TMP, STAGED_ANSIBLE_RND)
+      text = text.gsub(STAGED_ANSIBLE_TMP_NAME, STAGED_ANSIBLE_TMP_NAME_RND)
       text = text.gsub(ANSIBLE_PAYLOAD_DIR, ANSIBLE_PAYLOAD_RND)
       text = text.gsub(ANSIBLE_MODULE_LOCATION, "\\1#{ANSIBLE_ENV_VALUE}")
       text = text.gsub(ANSIBLE_EXECUTABLE, "\\1#{ANSIBLE_ENV_VALUE}")

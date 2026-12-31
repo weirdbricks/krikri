@@ -376,7 +376,6 @@ module Krikri
     # refusal, an engine bug). Message-only, no exit code to gate on.
     def self.connection_level_exception?(ex : Exception) : Bool
       return ex.connection_failure? if ex.is_a?(TransferFailureError)
-      return true if ex.is_a?(RemoteStagingFailureError)
       return true if ex.is_a?(SshTransportFailureError)
       connection_level_exception_message?(ex.message.to_s)
     end
@@ -914,13 +913,21 @@ module Krikri
     end
 
     # A remote-side upload-staging command (mkdir/cat of the staging
-    # round trip) exited nonzero. ansible's own _make_tmp_path turns any
-    # remote tmpdir-creation failure into AnsibleConnectionFailure, so it
-    # stays an unreachable result carrying the remote side's stderr (a
-    # full remote disk's "No space left on device" must not be swallowed).
+    # round trip) exited nonzero. The host is reachable and the command
+    # itself failed, so this is not an SSH transport error; its message
+    # uses the same tmpdir-creation shape ansible-core reports, while
+    # keeping the remote command's own detail for actionable causes such
+    # as a full disk.
     class RemoteStagingFailureError < Exception
+      PREFIX = "Failed to create temporary directory. "
+      ADVICE = "In some cases, you may have been able to authenticate and did not have permissions on the target directory. Consider changing the remote tmp path in ansible.cfg to a path rooted in \"/tmp\", for more error information use -vvv."
+
+      def self.staging_failure_text?(detail : String) : Bool
+        detail.strip.starts_with?(PREFIX)
+      end
+
       def initialize(detail : String)
-        super(detail)
+        super("#{PREFIX}#{ADVICE} Failed command was: #{detail}, exited with result 1")
       end
     end
 
