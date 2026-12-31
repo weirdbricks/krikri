@@ -1295,8 +1295,9 @@ module Krikri
   # int(str) accepts optional surrounding Unicode whitespace, an optional
   # sign, any Unicode decimal digit, and single underscores BETWEEN digits
   # (int('١٢') == 12, int('\u00a01') == 1; int('_1')/int('1_')/int('1__0')
-  # are ValueErrors).
-  private def self.python_int_from_string(text : String) : {Int128?, String?}
+  # are ValueErrors). The error text carries the operand verbatim; callers
+  # that need a proper Python repr of it re-render it themselves.
+  def self.python_int_from_string(text : String) : {Int128?, String?}
     stripped = text.strip { |char| python_int_whitespace?(char) }
     body = stripped
     if body.starts_with?('+') || body.starts_with?('-')
