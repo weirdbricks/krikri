@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [seed keypair whose public key path is a symlink] *************************
+ok: [localhost]
+
+TASK [regenerate keypair whose public key path is a symlink] *******************
+changed: [localhost]
+
+TASK [inspect destination link] ************************************************
+ok: [localhost]
+
+TASK [report destination link] *************************************************
+ok: [localhost] => {
+    "msg": "mode=0644 islnk=False changed=True"
+}
+
+TASK [clean up temporary staging root] *****************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

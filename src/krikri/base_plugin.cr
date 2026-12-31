@@ -1800,36 +1800,56 @@ module Krikri
       umask.to_i32
     end
 
+    # atomic_move's fallback errnos (module_utils/basic.py): an EXDEV
+    # rename across mounts, plus the EPERM/EACCES/ETXTBSY/EBUSY ladder
+    # basic.py retries through the same sibling-stage path.
+    private ATOMIC_MOVE_FALLBACK_ERRNOS = [
+      Errno::EPERM.value, Errno::EXDEV.value, Errno::EACCES.value,
+      Errno::ETXTBSY.value, Errno::EBUSY.value,
+    ]
+
     # Atomic move with the cross-device fallback Ansible's
     # AnsibleModule.atomic_move provides: try rename(2) first, and on
-    # EXDEV specifically (temp under /tmp or ~, dest on a different
-    # mount - found on konstruktoid.hardening's openssh_keypair task,
-    # where /tmp is a separate tmpfs from /etc), fall back to a
-    # copy-then-delete that carries the source's mode/owner/group onto
-    # the destination. Other OSError kinds still propagate. Non-atomic
-    # on the fallback path, exactly as in Ansible.
+    # a workaround errno stage the bytes into a temp file NEXT TO dest,
+    # then rename that temp onto dest. Staging beside dest is what
+    # basic.py's tempfile.mkstemp(dir=dirname(dest)) + os.rename ladder
+    # does and is not cosmetic: the final rename replaces dest itself,
+    # so a symlink dest becomes a regular file instead of the copy
+    # following the link and overwriting its target (issue #3791), and
+    # a mid-copy failure or ENOSPC never truncates an existing dest.
+    # Other OSError kinds still propagate.
     protected def atomic_move(src : String, dest : String) : Nil
       begin
         File.rename(src, dest)
         return
       rescue ex : File::Error
-        raise ex unless ex.os_error.try(&.value) == Errno::EXDEV.value
+        errno = ex.os_error.try(&.value)
+        raise ex unless errno && ATOMIC_MOVE_FALLBACK_ERRNOS.includes?(errno)
       end
 
-      src_info = File.info(src, follow_symlinks: false)
-      File.open(src, "r") do |in_file|
-        File.open(dest, "wb", perm: src_info.permissions) do |out_file|
-          IO.copy(in_file, out_file)
-        end
-      end
-      File.chmod(dest, src_info.permissions)
+      stage_file = File.tempfile(".ansible_tmp", File.basename(dest), dir: File.dirname(dest))
+      stage = stage_file.path
       begin
-        File.chown(dest, uid: src_info.owner_id.to_i, gid: src_info.group_id.to_i)
-      rescue File::Error
-        # Best-effort, matching the copy plugin's own chown stance:
-        # non-root can't chown; the copy still lands correct-mode.
+        stage_file.close
+        src_info = File.info(src, follow_symlinks: false)
+        File.open(src, "r") do |in_file|
+          File.open(stage, "wb") do |out_file|
+            IO.copy(in_file, out_file)
+          end
+        end
+        File.chmod(stage, src_info.permissions)
+        begin
+          File.chown(stage, uid: src_info.owner_id.to_i, gid: src_info.group_id.to_i)
+        rescue File::Error
+          # Best-effort, matching the copy plugin's own chown stance:
+          # non-root can't chown; the copy still lands correct-mode.
+        end
+        File.rename(stage, dest)
+        File.delete(src)
+      rescue ex
+        File.delete(stage) if File.exists?(stage)
+        raise ex
       end
-      File.delete(src)
     end
 
     protected def remote_upload(local_path : String, remote_path : String) : Nil
