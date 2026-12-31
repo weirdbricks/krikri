@@ -1,0 +1,54 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() missing 1 required positional argument: 'value'
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() missing 1 required positional argument: 'value'
+Origin: <WORK>/playbook.yml:6:14
+
+4   tasks:
+5     - debug:
+6         msg: "{{ 5 is contains() }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() missing 1 required positional argument: 'value'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() missing 1 required positional argument: 'value'
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6         msg: "{{ 5 is contains() }}"
+7       ignore_errors: true
+8     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() missing 1 required positional argument: 'value'
+Origin: <WORK>/playbook.yml:9:14
+
+7       ignore_errors: true
+8     - debug:
+9         msg: "{{ [1] is contains() }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() missing 1 required positional argument: 'value'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

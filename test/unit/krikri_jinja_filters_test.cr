@@ -813,6 +813,27 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       "The test plugin 'ansible.builtin.contains' failed: argument of type 'int' is not iterable")
   end
 
+  it "raises the contains arity error when no needle is given (issue #3860)" do
+    # Python's `def contains(seq, value)` checks arity before `value in seq`
+    # runs, so a bare call fails the same way for every container shape.
+    [
+      "{{ 5 is contains() }}",
+      "{{ [1] is contains() }}",
+      "{{ {'a': 1} is contains() }}",
+      "{{ 'abc' is contains() }}",
+      "{{ value is contains() }}",
+    ].each do |template|
+      ex = assert_raises(KrikriJinja::TemplateError) do
+        render(template, {"value" => JSON::Any.new(5_i64)})
+      end
+      ex.raw_message.must_equal(
+        "The test plugin 'ansible.builtin.contains' failed: " \
+        "contains() missing 1 required positional argument: 'value'")
+    end
+    # An explicit null needle is still an argument, not a missing one.
+    render("{{ [none] is contains(none) }}").must_equal("True")
+  end
+
   it "iterates string characters and mapping keys for subset/superset (issue #3828)" do
     # ansible-core's issubset/issuperset are literally `set(a) <= set(b)` /
     # `set(a) >= set(b)` (plugins/test/mathstuff.py), so a string operand
