@@ -1,0 +1,6 @@
+# Issue #3665: vaulted_file wraps any open() OSError, including a directory.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ '/tmp' is vaulted_file }}"
+      ignore_errors: true

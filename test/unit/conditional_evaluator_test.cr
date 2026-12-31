@@ -1271,6 +1271,24 @@ describe Krikri::ConditionalEvaluator do
       File.delete(path)
     end
 
+    it "wraps vaulted_file directory OSErrors as its plugin failure" do
+      dir = PluginSpecHelper.tmp_path("conditional_vault_dir")
+      begin
+        Dir.mkdir_p(dir)
+        v = Hash(String, JSON::Any).new
+        v["path"] = JSON::Any.new(dir)
+
+        ex = assert_raises(Krikri::TestPluginError) do
+          Krikri::ConditionalEvaluator.evaluate("path is vaulted_file", v)
+        end
+        ex.message.to_s.must_equal(
+          "The test plugin 'ansible.builtin.vaulted_file' failed: " \
+          "Cannot test if the file '#{dir}' is a vault: [Errno 21] Is a directory: b'#{dir}'")
+      ensure
+        Dir.delete(dir) if Dir.exists?(dir)
+      end
+    end
+
     it "evaluates 'is urn'" do
       v = Hash(String, JSON::Any).new
       v["good"] = JSON::Any.new("urn:isbn:0451450523")

@@ -1709,6 +1709,14 @@ module Krikri
       nil
     end
 
+    # Python's OSError text from opening the path as bytes, e.g.
+    # "[Errno 21] Is a directory: b'/tmp'".
+    private def self.vaulted_file_os_error(path : String, ex : IO::Error) : String
+      errno = ex.os_error
+      return ex.message.to_s unless errno.is_a?(Errno)
+      "[Errno #{errno.value}] #{errno.message}: b#{ResultDisplay.python_repr_string(path)}"
+    end
+
     private def self.same_file_stat(operand : String | Int64, test_name : String) : File::Info
       if operand.is_a?(String)
         begin
@@ -1990,16 +1998,17 @@ module Krikri
       KrikriJinjaFilters.register_json_test("vault_encrypted") { |value, _args, _kwargs| Krikri::Vault.encrypted?(py_str(value)) }
       KrikriJinjaFilters.register_json_test("vaulted_file") do |value, _args, _kwargs|
         # Real opens the file and re-raises any OSError as its filter error
-        # ("Cannot test if the file ... is a vault"), so a missing path is a
-        # task failure rather than `false` (issue #2873).
+        # ("Cannot test if the file ... is a vault"), so a missing path,
+        # directory or unreadable file is a task failure rather than `false`
+        # or an uncaught read error (issues #2873, #3665).
         path = py_str(value)
         begin
           Krikri::Vault.encrypted?(File.read(path))
-        rescue File::NotFoundError
+        rescue ex : IO::Error
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("test", "ansible.builtin.vaulted_file",
               "Cannot test if the file '#{path}' is a vault: " \
-              "[Errno 2] No such file or directory: b'#{path}'"), 0)
+              "#{vaulted_file_os_error(path, ex)}"), 0)
         end
       end
 
