@@ -284,6 +284,31 @@ describe Krikri::KrikriJinjaFilters do
     ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: False")
   end
 
+  # Real's mandatory() spells the undefined name with Python's !r only when
+  # `_undefined_name` is set (plugins/filter/core.py: `if
+  # a._undefined_name is not None: name = f'{to_text(a._undefined_name)!r} '`
+  # `else: name = ''`). The undef() global returns an UndefinedMarker that
+  # carries NO name - only a hint - so core takes the `name = ''` branch and
+  # emits the nameless wording. krikri used to invent the name 'value' here
+  # (issue #3848, live-verified vs 2.21.6). A custom hint is not the name
+  # either: core never reads the hint for this message.
+  it "mandatory emits the nameless wording for an unnamed undef() value" do
+    engine = KrikriJinja.derive_engine(nil, KrikriJinja::LexerOptions.new,
+      KrikriJinja.ansible_strict_undefined)
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ undef() | mandatory }}))
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: " \
+                              "Mandatory variable not defined.")
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ undef(hint='custom hint') | mandatory }}))
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: " \
+                              "Mandatory variable not defined.")
+  end
+
   it "default rejects a non-bool boolean argument with ansible's Type-Error text" do
     # jinja2's default(value, default_value, boolean) is ansible_default, whose
     # FIRST statement validates the type of `boolean`

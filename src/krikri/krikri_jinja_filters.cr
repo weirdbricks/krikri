@@ -1529,7 +1529,11 @@ module Krikri
     # - for a missing attribute that is the attribute, not the root object
     # (`d.nope` reports "'nope'"), and a name holding a single quote gets
     # double quotes (`d["it's"]` reports "\"it's\"", issue #3849,
-    # live-verified vs 2.21.6).
+    # live-verified vs 2.21.6). An undef() value carries NO name, so
+    # core's `a._undefined_name is not None` test takes the `name = ''`
+    # branch and emits "Mandatory variable not defined." with no quoted
+    # name (issue #3848, live-verified vs 2.21.6) - krikri must not
+    # invent one.
     private def self.mandatory_message(undefined : KrikriJinja::Undefined,
                                        msg : KrikriJinja::AnyValue?) : String
       if (msg_value = msg) && !msg_value.raw.nil?
@@ -1541,7 +1545,11 @@ module Krikri
         # wording (live-verified vs 2.21.6).
         return text.empty? ? "Unexpected AnsibleTemplatePluginError error." : text
       end
-      "Mandatory variable #{PythonRepr.string(mandatory_undefined_name(undefined))} not defined."
+      if (name = mandatory_undefined_name(undefined))
+        "Mandatory variable #{PythonRepr.string(name)} not defined."
+      else
+        "Mandatory variable not defined."
+      end
     end
 
     # to_text(msg) for the mandatory filter: a string passes through,
@@ -1557,15 +1565,17 @@ module Krikri
 
     # The name to quote: the undefined's own, or - for a deferred leaf the
     # template scope loaded with a full message as its hint - the name that
-    # hint names.
-    private def self.mandatory_undefined_name(undefined : KrikriJinja::Undefined) : String
+    # hint names. nil when the undefined carries no name at all (an
+    # undef() value's `_undefined_name` is None in core), so the caller
+    # emits the nameless wording (issue #3848).
+    private def self.mandatory_undefined_name(undefined : KrikriJinja::Undefined) : String?
       if (name = undefined.name)
         return name
       end
       if (hint = undefined.hint) && (match = hint.match(/\A'([^']*)' is undefined\z/))
         return match[1]
       end
-      "value"
+      nil
     end
 
     # The `version` test shares FilterCore's LooseVersion comparison with
