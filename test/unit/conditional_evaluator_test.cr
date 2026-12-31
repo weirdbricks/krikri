@@ -1237,6 +1237,23 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate("notmount is not mount", v).must_equal(true)
     end
 
+    it "treats a symlink to a mount point as not a mount point (issue #3677)" do
+      link = PluginSpecHelper.tmp_path("conditional_mount_symlink")
+      File.delete(link) if File.symlink?(link)
+      File.symlink("/", link)
+      begin
+        v = Hash(String, JSON::Any).new
+        v["link"] = JSON::Any.new(link)
+        v["root"] = JSON::Any.new("/")
+        Krikri::ConditionalEvaluator.evaluate("link is mount", v).must_equal(false)
+        Krikri::ConditionalEvaluator.evaluate("link is is_mount", v).must_equal(false)
+        Krikri::ConditionalEvaluator.evaluate("link is not mount", v).must_equal(true)
+        Krikri::ConditionalEvaluator.evaluate("root is mount", v).must_equal(true)
+      ensure
+        File.delete(link) if File.symlink?(link)
+      end
+    end
+
     it "evaluates 'is vault_encrypted' / 'is vaulted_file'" do
       path = PluginSpecHelper.tmp_path("conditional_vault_test.txt")
       encrypted = Krikri::Vault.encrypt("secret", "password123")
