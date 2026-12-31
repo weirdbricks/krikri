@@ -2445,6 +2445,7 @@ test/fixtures/divergence/3801-from-json-lone-surrogate/	divergence-case	corpus:3
 test/fixtures/divergence/3808-rekey-on-member-key-keyword/	divergence-case	corpus:3808-rekey-on-member-key-keyword	pending	-	-	-	-	-
 test/fixtures/divergence/3809-rekey-missing-key/	divergence-case	corpus:3809-rekey-missing-key	pending	-	-	-	-	-
 test/fixtures/divergence/3810-pow-y-keyword/	divergence-case	corpus:3810-pow-y-keyword	pending	-	-	-	-	-
+test/fixtures/divergence/3811-pow-missing-exponent/	divergence-case	corpus:3811-pow-missing-exponent	pending	-	-	-	-	-
 test/fixtures/divergence/3812-combinations-permutations-string-r/	divergence-case	corpus:3812-combinations-permutations-string-r	pending	-	-	-	-	-
 test/fixtures/divergence/3816-comment-filter-extra-args/	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
 test/fixtures/divergence/3819-map-attribute-positional/	divergence-case	corpus:3819-map-attribute-positional	pending	-	-	-	-	-
@@ -4503,6 +4504,7 @@ test/integration/divergence_cases/3801-from-json-lone-surrogate.cr	divergence-ca
 test/integration/divergence_cases/3808-rekey-on-member-key-keyword.cr	divergence-case	corpus:3808-rekey-on-member-key-keyword	pending	-	-	-	-	-
 test/integration/divergence_cases/3809-rekey-missing-key.cr	divergence-case	corpus:3809-rekey-missing-key	pending	-	-	-	-	-
 test/integration/divergence_cases/3810-pow-y-keyword.cr	divergence-case	corpus:3810-pow-y-keyword	pending	-	-	-	-	-
+test/integration/divergence_cases/3811-pow-missing-exponent.cr	divergence-case	corpus:3811-pow-missing-exponent	pending	-	-	-	-	-
 test/integration/divergence_cases/3812-combinations-permutations-string-r.cr	divergence-case	corpus:3812-combinations-permutations-string-r	pending	-	-	-	-	-
 test/integration/divergence_cases/3816-comment-filter-extra-args.cr	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
 test/integration/divergence_cases/3819-map-attribute-positional.cr	divergence-case	corpus:3819-map-attribute-positional	pending	-	-	-	-	-

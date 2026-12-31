@@ -1391,6 +1391,19 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(JSON::Any.new(2.0), "pow(10)").as_f.must_be_close_to(1024.0, 0.0001)
   end
 
+  it "pow rejects a missing exponent with CPython's binding wording" do
+    # Ansible's pow is CPython's power(x, y): the exponent y is a required
+    # positional argument, so a call with no exponent fails the binding with
+    # "power() missing 1 required positional argument: 'y'" instead of
+    # defaulting the exponent to 0 and rendering 1.0 (issue #3811).
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.pow' failed: " \
+      "power() missing 1 required positional argument: 'y'") do
+      engine.apply(JSON::Any.new(2.0), "pow")
+    end
+    engine.apply(JSON::Any.new(2.0), "pow(10)").as_f.must_be_close_to(1024.0, 0.0001)
+  end
+
   it "to_uuid produces a deterministic UUID5 for the same input" do
     a = engine.apply(s("hello"), "to_uuid").as_s
     b = engine.apply(s("hello"), "to_uuid").as_s
