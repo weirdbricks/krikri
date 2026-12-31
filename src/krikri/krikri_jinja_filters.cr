@@ -693,10 +693,11 @@ module Krikri
     # The scheme/netloc urlparse would read out of *text*, or nil where
     # urlparse raises: a netloc failing urlsplit's bracketed-IPv6
     # validation (unmatched brackets, junk between ']' and the port, or a
-    # bracketed host that is not an IPv6/IPvFuture literal) or carrying an
-    # NFKC-invalid character. Leading C0 control and space characters are
-    # stripped first (WHATWG's basic URL parser strips them), then ASCII
-    # tab/CR/LF throughout, like urllib does since its CVE fix.
+    # bracketed host that is not an IPv6/IPvFuture literal), or whose NFKC
+    # normalization introduces a /?#@: delimiter. Leading C0 control and
+    # space characters are stripped first (WHATWG's basic URL parser
+    # strips them), then ASCII tab/CR/LF throughout, like urllib does
+    # since its CVE fix.
     def self.uri_test_parse(text : String) : {String, String}?
       text = text.lstrip { |char| char.ord <= 0x20 }
       text = text.gsub(/[\t\r\n]/, "")
@@ -727,7 +728,22 @@ module Krikri
       rescue ArgumentError
         return nil
       end
-      return nil if netloc.each_char.any? { |char| char.to_s.unicode_normalize(:nfkc) != char.to_s }
+      return nil if netloc.includes?('[') && !netloc.includes?(']')
+      # urlsplit's _checknetloc: an empty or ASCII netloc is never
+      # rejected; otherwise strip the ASCII @:#? the netloc legitimately
+      # carries (userinfo/port), NFKC-normalize what is left, and reject
+      # only when the normalization changed it AND the result introduces
+      # a /?#@: delimiter.
+      unless netloc.empty? || netloc.ascii_only?
+        stripped = netloc.gsub(/[@:#?]/, "")
+        normalized = stripped.unicode_normalize(:nfkc)
+        if stripped != normalized &&
+           (normalized.includes?('/') || normalized.includes?('?') ||
+           normalized.includes?('#') || normalized.includes?('@') ||
+           normalized.includes?(':'))
+          return nil
+        end
+      end
       {scheme, netloc}
     end
 

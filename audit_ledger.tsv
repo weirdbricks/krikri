@@ -2468,6 +2468,7 @@ test/fixtures/divergence/3835-divisibleby-escaped-percent/	divergence-case	corpu
 test/fixtures/divergence/3836-divisibleby-incomplete-format/	divergence-case	corpus:3836-divisibleby-incomplete-format	pending	-	-	-	-	-
 test/fixtures/divergence/3838-uri-leading-space/	divergence-case	corpus:3838-uri-leading-space	pending	-	-	-	-	-
 test/fixtures/divergence/3839-uri-bracketed-ipv6/	divergence-case	corpus:3839-uri-bracketed-ipv6	pending	-	-	-	-	-
+test/fixtures/divergence/3840-uri-nfkc-netlocs/	divergence-case	corpus:3840-uri-nfkc-netlocs	pending	-	-	-	-	-
 test/fixtures/divergence/3842-uri-schemes-key-membership/	divergence-case	corpus:3842-uri-schemes-key-membership	pending	-	-	-	-	-
 test/fixtures/divergence/3844-tojson-nul-key-roundtrip/	divergence-case	corpus:3844-tojson-nul-key-roundtrip	pending	-	-	-	-	-
 test/fixtures/divergence/3845-mandatory-false-msg/	divergence-case	corpus:3845-mandatory-false-msg	pending	-	-	-	-	-
@@ -4536,6 +4537,7 @@ test/integration/divergence_cases/3835-divisibleby-escaped-percent.cr	divergence
 test/integration/divergence_cases/3836-divisibleby-incomplete-format.cr	divergence-case	corpus:3836-divisibleby-incomplete-format	pending	-	-	-	-	-
 test/integration/divergence_cases/3838-uri-leading-space.cr	divergence-case	corpus:3838-uri-leading-space	pending	-	-	-	-	-
 test/integration/divergence_cases/3839-uri-bracketed-ipv6.cr	divergence-case	corpus:3839-uri-bracketed-ipv6	pending	-	-	-	-	-
+test/integration/divergence_cases/3840-uri-nfkc-netlocs.cr	divergence-case	corpus:3840-uri-nfkc-netlocs	pending	-	-	-	-	-
 test/integration/divergence_cases/3842-uri-schemes-key-membership.cr	divergence-case	corpus:3842-uri-schemes-key-membership	pending	-	-	-	-	-
 test/integration/divergence_cases/3844-tojson-nul-key-roundtrip.cr	divergence-case	corpus:3844-tojson-nul-key-roundtrip	pending	-	-	-	-	-
 test/integration/divergence_cases/3845-mandatory-false-msg.cr	divergence-case	corpus:3845-mandatory-false-msg	pending	-	-	-	-	-

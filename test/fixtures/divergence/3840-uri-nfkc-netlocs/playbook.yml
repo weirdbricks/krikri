@@ -1,0 +1,12 @@
+# Issue #3840: urlsplit NFKC-normalizes the netloc (minus the ASCII @:#?
+# it legitimately carries) and raises only when the normalized netloc
+# contains a /?#@: delimiter; krikri rejected any netloc where any
+# character changed under NFKC, so 'http://ａ.com/' is uri answered false.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg:
+          - "{{ 'http://ａ.com/' is uri }}"
+          - "{{ 'http://Ａ.COM/' is url }}"
+          - "{{ 'http://ａ／b/' is uri }}"
