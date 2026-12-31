@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ [[2],[1]] | sort(attribute='0') }}"
+
+    - name: sort strings by their integer-indexed first character
+      debug:
+        msg: "{{ ['cab','abc'] | sort(attribute='0') }}"

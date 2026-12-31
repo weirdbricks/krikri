@@ -2434,6 +2434,7 @@ test/fixtures/divergence/3788-subelements-integer-field-index/	divergence-case	c
 test/fixtures/divergence/3791-atomic-move-exdev-symlink/	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
 test/fixtures/divergence/3800-from-json-nesting-depth/	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
 test/fixtures/divergence/3816-comment-filter-extra-args/	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
+test/fixtures/divergence/3823-sort-numeric-path-index/	divergence-case	corpus:3823-sort-numeric-path-index	pending	-	-	-	-	-
 test/fixtures/divergence/3844-tojson-nul-key-roundtrip/	divergence-case	corpus:3844-tojson-nul-key-roundtrip	pending	-	-	-	-	-
 test/fixtures/divergence/3849-mandatory-quoted-name/	divergence-case	corpus:3849-mandatory-quoted-name	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
@@ -4462,6 +4463,7 @@ test/integration/divergence_cases/3788-subelements-integer-field-index.cr	diverg
 test/integration/divergence_cases/3791-atomic-move-exdev-symlink.cr	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
 test/integration/divergence_cases/3800-from-json-nesting-depth.cr	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
 test/integration/divergence_cases/3816-comment-filter-extra-args.cr	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
+test/integration/divergence_cases/3823-sort-numeric-path-index.cr	divergence-case	corpus:3823-sort-numeric-path-index	pending	-	-	-	-	-
 test/integration/divergence_cases/3844-tojson-nul-key-roundtrip.cr	divergence-case	corpus:3844-tojson-nul-key-roundtrip	pending	-	-	-	-	-
 test/integration/divergence_cases/3849-mandatory-quoted-name.cr	divergence-case	corpus:3849-mandatory-quoted-name	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-

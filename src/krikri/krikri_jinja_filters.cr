@@ -4667,9 +4667,25 @@ module Krikri
     end
 
     # `value["name"]`'s order: a mapping key comes before a method of the same
-    # name, which the engine's attribute lookup answers first.
+    # name, which the engine's attribute lookup answers first. Jinja2's
+    # make_attrgetter runs every segment through Environment.getitem, which
+    # retries an ALL-DIGIT segment as an integer index after the string lookup
+    # fails, so `sort(attribute='0')` indexes each list element (issue #3823);
+    # a segment carrying a sign or a non-digit stays a name (`attribute='-1'`
+    # misses, exactly as real ansible-core 2.21.6 fails it).
     private def self.item_or_attr(value : KrikriJinja::AnyValue, name : String) : KrikriJinja::AnyValue?
-      value.raw.as?(Hash).try(&.[name]?) || KrikriJinja.get_attr(value, name)
+      found = value.raw.as?(Hash).try(&.[name]?) || KrikriJinja.get_attr(value, name)
+      if found.nil? || found.raw.is_a?(KrikriJinja::Undefined)
+        if name.matches?(/\A\d+\z/) && (idx = name.to_i64?)
+          case raw = value.raw
+          when Array
+            found = raw[idx]?
+          when String
+            found = KrikriJinja::AnyValue.new(raw[idx]?.to_s) if (0...raw.size).covers?(idx)
+          end
+        end
+      end
+      found
     end
 
     private def self.item_or_attr_path(value : KrikriJinja::AnyValue, path : String) : KrikriJinja::AnyValue?
