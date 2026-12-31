@@ -2015,12 +2015,12 @@ module Krikri
     strict_undefined_failure(expr, vars).message
   end
 
-  def self.strict_undefined_error(expr : String, vars : Hash(String, JSON::Any)) : UndefinedVariableError
-    failure = strict_undefined_failure(expr, vars)
+  def self.strict_undefined_error(expr : String, vars : Hash(String, JSON::Any), decode : Bool = true) : UndefinedVariableError
+    failure = strict_undefined_failure(expr, vars, decode)
     UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
   end
 
-  def self.strict_undefined_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure
+  def self.strict_undefined_failure(expr : String, vars : Hash(String, JSON::Any), decode : Bool = true) : StrictUndefinedFailure
     # A chain that lands on a DEFERRED container member reports the leaf's
     # own missing-name message (its template bottoms out there), not the
     # root variable the chain merely resolved through (issue #3075).
@@ -2076,10 +2076,10 @@ module Krikri
     # the wording for the subscript shapes the hand-rolled walks above do
     # not cover (None/range/tuple/scalar bases and numeric keys). Hostvars
     # entries, escaped-quote keys and dynamic-key misses keep their walks.
-    if !dotted_numeric_index_chain?(expr) && (failure = engine_structured_undefined_failure(expr, vars))
+    if !dotted_numeric_index_chain?(expr) && (failure = engine_structured_undefined_failure(expr, vars, decode))
       return failure
     end
-    if msg = bracket_index_failure_message(expr, vars)
+    if msg = bracket_index_failure_message(expr, vars, decode)
       return StrictUndefinedFailure.new(msg, undefined_message_blamed_name(msg), msg.includes?("has no attribute"))
     end
     # Real names the chain's ROOT variable, never the whole expression
@@ -2240,7 +2240,7 @@ module Krikri
   # that; non-integer index; dict-key miss, lenient by long-standing
   # convention here; or a base containing a side-effecting lookup(...)/
   # query(...) call that must not run a second time).
-  def self.bracket_index_failure_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+  def self.bracket_index_failure_message(expr : String, vars : Hash(String, JSON::Any), decode : Bool = true) : String?
     # Issue #2320 (githubixx.harden_linux, live-verified vs ansible-core
     # 2.21.6): a top-level filter chain AFTER the subscript does not save
     # it. An out-of-range list index is Jinja's Undefined carrying ansible's
@@ -2253,10 +2253,10 @@ module Krikri
     # check-mode-skipped `shell` leaves stdout "") slipped through them and
     # the task ran green.
     if value_part = trailing_filter_chain_value_part(expr)
-      return bracket_index_failure_message(value_part, vars)
+      return bracket_index_failure_message(value_part, vars, decode)
     end
-    if VariableSubstitutor::JinjaRenderer.access_chain_with_subscript?(expr) &&
-       (failure = engine_structured_undefined_failure(expr, vars))
+    if VariableSubstitutor::JinjaRenderer.access_chain_with_subscript?(expr, decode) &&
+       (failure = engine_structured_undefined_failure(expr, vars, decode))
       return failure.message
     end
 
@@ -2816,7 +2816,7 @@ module Krikri
     end
   end
 
-  def self.strict_undefined_probe_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure?
+  def self.strict_undefined_probe_failure(expr : String, vars : Hash(String, JSON::Any), decode : Bool = true) : StrictUndefinedFailure?
     # A compile-time-invalid filter/test name declines the probe: ansible-core
     # COMPILES the whole template before evaluating any operand, so real fails
     # such an expression with the Syntax error wording no matter which clause
@@ -2831,7 +2831,7 @@ module Krikri
     # otherwise a loop item's tagged member would warn again here for a
     # clause that reads only its siblings (issue #2183).
     undefined = VariableSubstitutor::ExpressionReadPaths.with_scope(expr, vars) do
-      VariableSubstitutor::JinjaRenderer.evaluate_structured_undefined(expr, vars)
+      VariableSubstitutor::JinjaRenderer.evaluate_structured_undefined(expr, vars, decode)
     end
     if undefined
       # A filter that consumes its undefined operand propagates the marker as
@@ -2964,9 +2964,9 @@ module Krikri
     tail.each_char.all?(&.ascii_number?)
   end
 
-  def self.engine_structured_undefined_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure?
+  def self.engine_structured_undefined_failure(expr : String, vars : Hash(String, JSON::Any), decode : Bool = true) : StrictUndefinedFailure?
     return nil if probe_has_side_effecting_call?(expr, vars)
-    undefined = VariableSubstitutor::JinjaRenderer.evaluate_structured_undefined(expr, vars)
+    undefined = VariableSubstitutor::JinjaRenderer.evaluate_structured_undefined(expr, vars, decode)
     if undefined
       if wording = structured_or_dict_undef_wording(undefined, expr, vars)
         blamed = undefined.attribute || undefined.key || undefined.name
@@ -3073,8 +3073,8 @@ module Krikri
     StrictUndefinedFailure.new(msg, blamed, msg.includes?("has no attribute"))
   end
 
-  def self.strict_undefined_probe_message(expr : String, vars : Hash(String, JSON::Any)) : String?
-    strict_undefined_probe_failure(expr, vars).try(&.message)
+  def self.strict_undefined_probe_message(expr : String, vars : Hash(String, JSON::Any), decode : Bool = true) : String?
+    strict_undefined_probe_failure(expr, vars, decode).try(&.message)
   end
 
   # The ONE answer to "did this expression's lenient evaluation consume a
@@ -3093,7 +3093,7 @@ module Krikri
   # without moving that counter, so strict_probe_candidate? is ORed in. The
   # probe stays the sole authority - a miss signal is only a hint - and a
   # side-effecting lookup(...)/query(...) is never evaluated twice.
-  def self.consumed_miss_failure(expr : String, vars : Hash(String, JSON::Any), signal_before : Int32, share_lookups : Bool = false) : StrictUndefinedFailure?
+  def self.consumed_miss_failure(expr : String, vars : Hash(String, JSON::Any), signal_before : Int32, share_lookups : Bool = false, decode : Bool = true) : StrictUndefinedFailure?
     return nil unless KrikriJinja.miss_count > signal_before || strict_probe_candidate?(expr, vars)
     return nil if plugin_filter_call?(expr, vars)
     return nil if probe_has_side_effecting_call?(expr, vars) && (!share_lookups || expr.matches?(/\bundef\s*\(/))
@@ -3113,7 +3113,7 @@ module Krikri
     # the depth, so owning it here is safe.
     VarSubstitutor.enter_strict_span
     begin
-      strict_undefined_probe_failure(expr, vars)
+      strict_undefined_probe_failure(expr, vars, decode)
     ensure
       VarSubstitutor.exit_strict_span
     end
@@ -3597,7 +3597,7 @@ module Krikri
           # matrix vs 2.19.11). The probe runs BEFORE the memo write so a
           # raising evaluation is never cached as a value.
           if VarSubstitutor.strict_span_active? &&
-             (failure = Krikri.consumed_miss_failure(inner_expr, vars, signal_before))
+             (failure = Krikri.consumed_miss_failure(inner_expr, vars, signal_before, decode: false))
             # ansible-core 2.19 words a nested value whose own template is
             # an undefined-source chain piped FIRST through mandatory with
             # the mandatory filter-plugin wrapper, not the plain undefined
@@ -7482,11 +7482,11 @@ module Krikri
           failure = if mark && (replay = LookupReplay.current)
                       f = nil.as(Krikri::StrictUndefinedFailure?)
                       replay.replay_from(mark) do
-                        f = Krikri.consumed_miss_failure(expr, @vars, signal_before, share_lookups: true)
+                        f = Krikri.consumed_miss_failure(expr, @vars, signal_before, share_lookups: true, decode: false)
                       end
                       f
                     else
-                      Krikri.consumed_miss_failure(expr, @vars, signal_before)
+                      Krikri.consumed_miss_failure(expr, @vars, signal_before, decode: false)
                     end
           if failure && !failure.attribute_miss?
             raise UndefinedVariableError.new(failure.message, failure.blamed_name)
@@ -7514,11 +7514,11 @@ module Krikri
       failure = if mark && (replay = LookupReplay.current)
                   f = nil.as(Krikri::StrictUndefinedFailure?)
                   replay.replay_from(mark) do
-                    f = Krikri.consumed_miss_failure(expr, @vars, signal_before, share_lookups: true)
+                    f = Krikri.consumed_miss_failure(expr, @vars, signal_before, share_lookups: true, decode: false)
                   end
                   f
                 else
-                  Krikri.consumed_miss_failure(expr, @vars, signal_before)
+                  Krikri.consumed_miss_failure(expr, @vars, signal_before, decode: false)
                 end
       if failure
         raise UndefinedVariableError.new(failure.message, failure.blamed_name)
@@ -7873,11 +7873,11 @@ module Krikri
             failure = if (replay = LookupReplay.current) && mark
                         f = nil.as(Krikri::StrictUndefinedFailure?)
                         replay.replay_from(mark) do
-                          f = Krikri.consumed_miss_failure(stripped, @vars, signal_before, share_lookups: true)
+                          f = Krikri.consumed_miss_failure(stripped, @vars, signal_before, share_lookups: true, decode: false)
                         end
                         f
                       else
-                        Krikri.consumed_miss_failure(stripped, @vars, signal_before)
+                        Krikri.consumed_miss_failure(stripped, @vars, signal_before, decode: false)
                       end
             if failure && !failure.attribute_miss?
               raise UndefinedVariableError.new(failure.message, failure.blamed_name)
@@ -7887,11 +7887,11 @@ module Krikri
           failure = if (replay = LookupReplay.current) && mark
                       f = nil.as(Krikri::StrictUndefinedFailure?)
                       replay.replay_from(mark) do
-                        f = Krikri.consumed_miss_failure(stripped, @vars, signal_before, share_lookups: true)
+                        f = Krikri.consumed_miss_failure(stripped, @vars, signal_before, share_lookups: true, decode: false)
                       end
                       f
                     else
-                      Krikri.consumed_miss_failure(stripped, @vars, signal_before)
+                      Krikri.consumed_miss_failure(stripped, @vars, signal_before, decode: false)
                     end
           if failure
             raise UndefinedVariableError.new(failure.message, failure.blamed_name)
@@ -7994,7 +7994,7 @@ module Krikri
           # reaches below for a chain that does NOT raise - the signal
           # gate keeps a genuine empty-sequence failure (no miss anywhere
           # in the span) worded exactly as before.
-          if (failure = Krikri.consumed_miss_failure(stripped, @vars, signal_before))
+          if (failure = Krikri.consumed_miss_failure(stripped, @vars, signal_before, decode: false))
             raise UndefinedVariableError.new(failure.message, failure.blamed_name)
           end
           raise e
@@ -9926,7 +9926,7 @@ module Krikri
           if Krikri.chain_first_filter?(inner, "mandatory")
             raise Krikri.mandatory_filter_error(inner, @vars)
           end
-          raise Krikri.strict_undefined_error(undefined_name, @vars)
+          raise Krikri.strict_undefined_error(undefined_name, @vars, decode: false)
         end
         # A chained-subscript/dot expression whose actual lookup would
         # fail - `pkg_upgrade_update_cmds[ansible_distribution_major_
@@ -9976,7 +9976,7 @@ module Krikri
            !inner.includes?('(') && !inner.includes?('|') &&
            !inner.matches?(/\s(if|else)\s/) &&
            self.class.with_strict_span { Krikri.expression_resolves_to_undefined?(inner, @vars) }
-          raise Krikri.strict_undefined_error(inner, @vars)
+          raise Krikri.strict_undefined_error(inner, @vars, decode: false)
         end
         # Same strictness for an undefined root that is immediately
         # ACCESSED - `root.split(':') | map(...) | list` (round 0.9.879,
@@ -10000,7 +10000,7 @@ module Krikri
         # arm the guard reads, so the root must not be blamed up front.
         if !ConditionalEvaluator.whole_condition_is_defined_test?(inner) &&
            !inner.matches?(/\s(if|else)\s/) && (undefined_name = Krikri.undefined_access_chain_source(inner, @vars))
-          raise Krikri.strict_undefined_error(undefined_name, @vars) unless Krikri.undefined_tolerant_first_filter?(inner)
+          raise Krikri.strict_undefined_error(undefined_name, @vars, decode: false) unless Krikri.undefined_tolerant_first_filter?(inner)
         end
         # A filter chain's head inside its own parens - `(r.content |
         # from_json).tag_name` - starts with `(` and so escapes every probe
@@ -10029,7 +10029,7 @@ module Krikri
         # never reaches the check (Ansible answers that leniently too), and
         # a side-effecting lookup(...)/query(...) base is never evaluated a
         # second time.
-        if msg = Krikri.bracket_index_failure_message(inner, @vars)
+        if msg = Krikri.bracket_index_failure_message(inner, @vars, decode: false)
           raise UndefinedVariableError.new(msg)
         end
         # A scalar subscript miss NESTED inside the expression (a dict
@@ -10081,7 +10081,7 @@ module Krikri
         # "'x' is undefined" whenever the miss is one this probe can pin
         # down. nil (undefined base, non-integer index, dict miss) falls
         # back to the generic message exactly as before.
-        failure = Krikri.strict_undefined_failure(inner, @vars)
+        failure = Krikri.strict_undefined_failure(inner, @vars, decode: false)
         raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
       end
       # Resolved-value carve-out (same gap as the re-pass gate

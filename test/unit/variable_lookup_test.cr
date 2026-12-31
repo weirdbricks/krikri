@@ -568,4 +568,16 @@ describe Krikri::VariableSubstitutor::VariableLookup do
     end
     error.message.to_s.must_include("The filter plugin 'ansible.builtin.list' failed")
   end
+
+  it "keeps an escaped quote inside a quoted literal when splitting a dotted path (issue #3714)" do
+    # Real ansible-core 2.21.6 reads `"A\".B"` as one string literal, so a
+    # method call after it resolves the literal before the `.method` step;
+    # a scanner that closes the quote at `\"` splits inside the literal and
+    # leaves the whole dotted path undefined (a `when:` is-string test then
+    # skips instead of running).
+    lookup = Krikri::VariableSubstitutor::VariableLookup.new(Hash(String, JSON::Any).new)
+    lookup.resolve(%q("A\".B".startswith("A"))).must_equal(JSON::Any.new(true))
+    lookup.resolve(%q("A\".B".startswith("X"))).must_equal(JSON::Any.new(false))
+    lookup.resolve(%q("a\".b".split("."))).try(&.as_a.size).must_equal(2)
+  end
 end

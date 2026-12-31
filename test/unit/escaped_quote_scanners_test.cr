@@ -92,6 +92,14 @@ describe "escaped-quote scanners" do
     lookup.resolve(%(d["a\\"]b"])).must_be_nil
   end
 
+  it "keeps the backslash in an inline span's escaped-quote bracket key" do
+    v = Hash(String, JSON::Any).new
+    v["d"] = JSON.parse(%q({"a\\\"b":{"c":"OK"}}))
+    sub = Krikri::VarSubstitutor.new(vars: v)
+    sub.substitute(%q({{ d["a\"b"].c }}), strict: true).must_equal("OK")
+    Krikri.strict_undefined_probe_message(%q(d["a\"b"].c), v, decode: false).must_be_nil
+  end
+
   # The probe names the lookup subscript miss itself; its wording comes
   # from the engine hint (the engine unescapes the key), so the
   # backslash is absent here - the full span (consumed_miss_failure)

@@ -593,39 +593,33 @@ module Krikri
         end
       end
 
-      # Splits a dotted path on top-level "." only - outside quotes,
-      # parens and brackets - so `distribution_version.split('.')[0]` keeps
-      # "split('.')" whole for string_method_call.
+      # Splits a dotted path on top-level "." only - outside quotes and
+      # bracketing - so `distribution_version.split('.')[0]` keeps
+      # "split('.')" whole for string_method_call. Escaped quotes stay
+      # inside the literal (ansible-core 2.21.6 reads `"a\".b"` as one
+      # string) and a dot inside an unquoted `[...]` index expression is
+      # part of the subscript, not a path separator.
       private def split_dotted_parts(expr : String) : Array(String)
         parts = [] of String
         current = String::Builder.new
         depth = 0
-        quote_char = nil.as(Char?)
+        quote_state = QuoteScanState.new
 
         expr.each_char do |char|
-          if quote_char
+          if quote_state.quoted?
             current << char
-            quote_char = nil if char == quote_char
-            next
-          end
-
-          case char
-          when '\'', '"'
-            quote_char = char
+            quote_state.feed(char)
+          elsif quote_state.enter(char)
             current << char
-          when '(', '['
+          elsif "([{".includes?(char)
             depth += 1
             current << char
-          when ')', ']'
+          elsif ")]}".includes?(char)
             depth -= 1
             current << char
-          when '.'
-            if depth == 0
-              parts << current.to_s
-              current = String::Builder.new
-            else
-              current << char
-            end
+          elsif char == '.' && depth == 0
+            parts << current.to_s
+            current = String::Builder.new
           else
             current << char
           end

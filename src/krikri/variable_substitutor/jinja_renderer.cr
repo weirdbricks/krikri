@@ -2072,8 +2072,8 @@ module Krikri
       # strict probe needs it because a filter that propagates its undefined
       # operand (see the marker-aware filter dispatch) returns the marker as
       # the expression's result rather than raising.
-      def self.evaluate_structured_undefined(source : String, vars : Hash(String, JSON::Any)) : KrikriJinja::Undefined?
-        value = evaluate_structured_value(source, vars, strict: true)
+      def self.evaluate_structured_undefined(source : String, vars : Hash(String, JSON::Any), decode : Bool = true) : KrikriJinja::Undefined?
+        value = evaluate_structured_value(source, vars, strict: true, decode: decode)
         if value.raw.is_a?(KrikriJinja::Undefined)
           return first_undefined_in_value(value)
         end
@@ -2120,10 +2120,10 @@ module Krikri
         nil
       end
 
-      private def self.evaluate_structured_value(source : String, vars : Hash(String, JSON::Any), strict : Bool) : KrikriJinja::AnyValue
+      private def self.evaluate_structured_value(source : String, vars : Hash(String, JSON::Any), strict : Bool, decode : Bool = true) : KrikriJinja::AnyValue
         VarSubstitutor.with_prepared_value_scope do
           force_whole_structure_leaves!(source, vars)
-          node = KrikriJinja.parse_expression(source)
+          node = KrikriJinja.parse_expression(source, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !decode))
           resolver = JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars), strict)
           # See VarSubstitutor.emit_expression_fact_deprecations: the reads
           # jinja2's frame-open name resolution makes happen before the
@@ -2150,8 +2150,8 @@ module Krikri
         end
       end
 
-      def self.evaluate_structured(source : String, vars : Hash(String, JSON::Any), strict : Bool = false) : JSON::Any?
-        value = evaluate_structured_value(source, vars, strict)
+      def self.evaluate_structured(source : String, vars : Hash(String, JSON::Any), strict : Bool = false, decode : Bool = true) : JSON::Any?
+        value = evaluate_structured_value(source, vars, strict, decode)
         return nil if value.raw.is_a?(KrikriJinja::Undefined)
         result = KrikriJinja.to_json_any(restore_deferred_members(value))
         VarSubstitutor.taint_result(vars, source, result)
