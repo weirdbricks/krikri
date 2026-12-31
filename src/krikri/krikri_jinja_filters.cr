@@ -936,10 +936,15 @@ module Krikri
 
     # Python's `values[subelement]`: a string field keys a mapping, while a
     # sequence indexes with an integer (and a missing mapping key is the only
-    # subscript failure skip_missing swallows).
+    # subscript failure skip_missing swallows). A list/dict field item is
+    # unhashable against a mapping (issue #3789, live-verified vs 2.21.6).
     private def self.subelements_child(values : JSON::Any, field : JSON::Any,
                                        skip_missing : Bool) : JSON::Any?
       if hash = values.raw.as?(Hash(String, JSON::Any))
+        if field.raw.is_a?(Array) || field.raw.is_a?(Hash)
+          subelements_failure(
+            "the key #{py_str(field)} should point to a dictionary, got '#{py_str(values)}': unhashable type: '#{lazy_container_simple_name(field)}'")
+        end
         if key = subelements_field_key(hash, field)
           return hash[key]
         end
@@ -996,10 +1001,20 @@ module Krikri
     private def self.subelements_subscript_failure(values : JSON::Any, field : JSON::Any,
                                                    prefix : String, quoted : Bool = false) : NoReturn
       got = values.raw.is_a?(Hash) || values.raw.is_a?(Array) ? ResultDisplay.python_repr(values) : py_str(values)
-      type = py_type_name(field)
+      type = subelements_index_type_name(field)
       type = "'#{type}'" if quoted
       subelements_failure(
         "the key #{py_str(field)} should point to a dictionary, got '#{got}': #{prefix}, not #{type}")
+    end
+
+    # A Python index type name: strings stay their builtin name, while a
+    # list/dict comes from an ansible template and reports the lazy
+    # container wrapper's unquoted class name (issue #3789).
+    private def self.subelements_index_type_name(field : JSON::Any) : String
+      case field.raw
+      when Array, Hash then lazy_container_simple_name(field)
+      else                  py_type_name(field)
+      end
     end
 
     # Shared-engine twin of #ensure_python_test, for the `{{ }}` expression
