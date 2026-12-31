@@ -1865,12 +1865,7 @@ module Krikri
       rescue ex
         raise ex unless SSHManager.connection_level_exception?(ex)
         detail = ex.message.to_s.strip
-        return JSON.parse({
-          "changed"     => false,
-          "msg"         => SSHUnreachableMsg.unreachable_msg(detail, vars, exec_host),
-          "stderr"      => detail,
-          "unreachable" => true,
-        }.to_json)
+        return PluginManager.transport_unreachable_result(detail, vars, exec_host, task_failed: false)
       end
       become_pw = Passwords.become(vars, exec_host)
       conn = ConnectionSettings.resolve(exec_host, vars)

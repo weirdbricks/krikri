@@ -82,12 +82,7 @@ module Krikri
     def self.daemon_dispatch_unknown_result(ex : SSHManager::DaemonDispatchUnknownError, pipelining : Bool = false, connection_host : String = "") : JSON::Any
       if ex.transport_lost?
         detail = ex.message.to_s.lines.first?.to_s
-        return JSON.parse({
-          "changed"     => false,
-          "msg"         => SSHUnreachableMsg.unreachable_msg(detail, pipelining, connection_host),
-          "stderr"      => detail,
-          "unreachable" => true,
-        }.to_json)
+        return unreachable_result(detail, SSHUnreachableMsg.unreachable_msg(detail, pipelining, connection_host))
       end
       JSON.parse({
         "changed"             => false,

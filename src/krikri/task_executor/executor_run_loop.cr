@@ -3414,12 +3414,7 @@ module Krikri
       rescue ex
         raise ex unless SSHManager.connection_level_exception?(ex)
         detail = ex.message.to_s.strip
-        unreachable = JSON.parse({
-          "changed"     => false,
-          "msg"         => SSHUnreachableMsg.unreachable_msg(detail, host.vars, host),
-          "stderr"      => detail,
-          "unreachable" => true,
-        }.to_json)
+        unreachable = PluginManager.transport_unreachable_result(detail, host.vars, host, task_failed: false)
         resend.each { |idx| interpreted[idx] = unreachable }
         return interpreted
       end
@@ -4275,12 +4270,7 @@ module Krikri
       rescue ex
         raise ex unless SSHManager.connection_level_exception?(ex)
         detail = ex.message.to_s.strip
-        return JSON.parse({
-          "changed"     => false,
-          "msg"         => SSHUnreachableMsg.unreachable_msg(detail, vars_context, host),
-          "stderr"      => detail,
-          "unreachable" => true,
-        }.to_json)
+        return PluginManager.transport_unreachable_result(detail, vars_context, host, task_failed: false)
       end
       step_conn = ConnectionSettings.resolve(host, vars_context)
       plugin_target = PluginManager.remote_plugin_target(task.module_name, become, become_user, step_conn.become_baseline_user, Passwords.become(vars_context, host), substituted_become_flags, PluginManager.remote_term_forwarding(vars_context, step_conn), step_conn.staging_user, substituted_become_method)
@@ -5629,12 +5619,7 @@ module Krikri
 
       if SSHManager.connection_level_failure?(result[:exit_code], result[:stderr], result[:stdout])
         detail = result[:stderr].strip
-        return JSON.parse({
-          "changed"     => false,
-          "msg"         => SSHUnreachableMsg.unreachable_msg(detail, nil, exec_host),
-          "stderr"      => detail,
-          "unreachable" => true,
-        }.to_json)
+        return PluginManager.transport_unreachable_result(detail, nil, exec_host, task_failed: false)
       end
 
       if via_stdin
