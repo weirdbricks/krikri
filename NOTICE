@@ -42,3 +42,35 @@ marghidanu/docr (github.com/marghidanu/docr), MIT licensed, Copyright (c) 2021
 Tudor Marghidanu. The fork keeps the API surface krikri's docker_* modules use,
 carries the Docker/Podman compatibility fixes they need, and retains the
 upstream copyright notice in its own LICENSE.
+
+Third-party code
+-----------------
+The github_release_install module (plugins/github_release_install.cr, issue
+#3790) ports the asset-selection heuristics (wildcard * / ? semantics) and
+the release-resolution logic (the v-prefix retry) of dra
+(github.com/devmatteini/dra) as a Rust-to-Crystal translation; checksum
+verification, the idempotency record and the install/symlink/absent flow are
+krikri's own. dra is MIT licensed, Copyright (c) 2021 - present Cosimo
+Matteini. Its full license text:
+
+MIT License
+
+Copyright (c) 2021 - present Cosimo Matteini
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -42,9 +42,17 @@ module Krikri
       # Modules krikri ships that are NOT Ansible modules at all, so the
       # captured reference tables (and upstream ansible-lint) have never
       # heard of them. They do resolve for krikri-playbook, so a task
-      # using one must not be reported as an unknown module. Currently
-      # just json_file (issue #1835).
-      KRIKRI_EXTENSION_MODULES = %w[json_file]
+      # using one must not be reported as an unknown module. json_file
+      # (issue #1835) and github_release_install (issue #3790); the
+      # latter lists both spellings because the check sees the task's
+      # name as written (only LintTask#bare_module strips
+      # ansible.builtin./ansible.legacy. prefixes), so a task written
+      # krikri.github_release_install: needs its own entry here.
+      KRIKRI_EXTENSION_MODULES = %w[
+        json_file
+        github_release_install
+        krikri.github_release_install
+      ]
 
       def initialize(files : Array(String), targets : Array(String),
                      @kinds : Array(KindPattern) = [] of KindPattern)

@@ -6,6 +6,7 @@ require "uri"
 require "socket"
 require "../src/krikri/base_plugin"
 require "../src/krikri/python_literal"
+require "../src/krikri/plugin_helpers/checksum"
 require "../src/krikri/plugin_helpers/http_download"
 require "../src/krikri/plugin_helpers/fetch_url_failure"
 require "../src/krikri/plugin_helpers/python_lib_gate"
@@ -188,11 +189,14 @@ module Krikri
     end
 
     # Parses the checksum: param (if any) into its {algorithm, hash}
-    # tuple, or a failed PluginResult on resolution failure. An empty
-    # checksum: string is Ansible's own signal for "no checksum given"
-    # (get_url.py tests `if checksum:`), NOT a value to verify against.
-    # A whitespace-only value is truthy there and reaches the format
-    # check instead (juju4.openobserve's default(omit) renders "").
+    # tuple via PluginHelpers::Checksum - the shared "<algo>:<hex|url>"
+    # grammar extracted from here (github_release_install verifies
+    # checksums the same way this module does) - or a failed PluginResult
+    # on resolution failure. An empty checksum: string is Ansible's own
+    # signal for "no checksum given" (get_url.py tests `if checksum:`),
+    # NOT a value to verify against. A whitespace-only value is truthy
+    # there and reaches the format check instead (juju4.openobserve's
+    # default(omit) renders "").
     private def resolved_checksum(url : String, request_url : String, dest : String) : {String, String}? | PluginResult
       checksum_param = @params["checksum"]?
       return nil if checksum_param.nil? || checksum_param.empty?
@@ -207,9 +211,37 @@ module Krikri
       end
 
       begin
-        parsed = parse_checksum(checksum_param, request_url, dest)
-        return parsed if parsed.is_a?(PluginResult)
-        parsed.as({String, String})
+        spec = PluginHelpers::Checksum.parse(checksum_param)
+        # The URL form routes through #download (not the HTTP helper
+        # directly) so a file:// checksum file - also a valid fetch_url
+        # source for Ansible - resolves the same way as an http(s) one.
+        # Ansible runs the same url_get call for this file, so a failure
+        # here carries the same shape as the main download's, naming the
+        # CHECKSUM url (that is the request that failed) against the
+        # task's dest.
+        value = spec.hex || PluginHelpers::Checksum.resolve(spec, request_url) do |checksum_url, tmp_path|
+          download(checksum_url, tmp_path)
+        end
+        {spec.algorithm, value}
+      rescue PluginHelpers::Checksum::InvalidFormatError
+        # get_url.py's `int(checksum, 16)` rejects whatever is left after
+        # the \W strip that is not a hexdigest - for a literal value AND
+        # for one resolved from a checksum URL alike - with the module's
+        # initial result dict spread in.
+        result = PluginResult.new(changed: false, failed: true,
+          msg: "The checksum format is invalid",
+          checksum_dest: nil, checksum_src: nil,
+          dest: dest, elapsed: 0, url: url)
+        add_path_info(result, dest)
+        result
+      rescue ex : PluginHelpers::Checksum::EntryNotFoundError
+        # get_url.py: "Unable to find a checksum for file '%s' in '%s'" -
+        # a bare fail_json, no url/dest/elapsed (its module-level result
+        # dict is not spread here).
+        PluginResult.new(changed: false, failed: true,
+          msg: "Unable to find a checksum for file '#{ex.target_basename}' in '#{PluginHelpers::UrlMask.mask(ex.checksum_url)}'")
+      rescue ex : PluginHelpers::Checksum::FetchError
+        fetch_failure_result(ex.original, ex.checksum_url, dest)
       rescue ex
         PluginResult.new(changed: false, failed: true, msg: "failed to resolve checksum: #{ex.message}", status_code: -1)
       end
@@ -825,96 +857,6 @@ module Krikri
         end
       end
       File.delete(tmp_path)
-    end
-
-    # checksum: "<algo>:<value>" where value is either a literal hex hash or,
-    # per Ansible's documented get_url behavior, a URL pointing to a
-    # sha*sums-format file (one "<hash>  <filename>" line per file) - in
-    # which case the hash for `url`'s own basename is looked up within it.
-    # Returns a failed PluginResult when the checksum URL itself cannot be
-    # fetched or holds no entry for the target - both of Ansible's own
-    # fail_json points (get_url.py, before the main download is attempted).
-    private def parse_checksum(checksum_param : String, url : String, dest : String) : {String, String} | PluginResult
-      # get_url.py: `algorithm, checksum = checksum.split(':', 1)` - the
-      # name is handed to digest_from_file verbatim, so "SHA1:..." fails
-      # there exactly like "sha257:..." (the dict lookup is exact-name);
-      # only the checksum VALUE is lowercased below.
-      algorithm, _, value = checksum_param.partition(":")
-
-      if value.starts_with?("http://") || value.starts_with?("https://") || value.starts_with?("ftp://") || value.starts_with?("file:")
-        # Ansible's own is_url() gate is scheme-based too (http,
-        # https, ftp, file), so a "gopher://"-style value is just a
-        # (nonsense) literal hash here rather than a second fetch.
-        resolved = resolve_checksum_url(value, url, dest)
-        return resolved if resolved.is_a?(PluginResult)
-        value = resolved.as(String)
-      end
-
-      # get_url.py, right after URL resolution: `checksum =
-      # re.sub(r'\W+', '', checksum).lower()` strips EVERY non-word
-      # character (anything outside [a-zA-Z0-9_]) out of the expected
-      # value, then `int(checksum, 16)` rejects whatever is left that is
-      # not a hexdigest ("The checksum format is invalid"). The strip
-      # makes a regex_search backref render such as "sha256:['<hash>']"
-      # still verify (issue #858, SweBarre.opkssh); the same stripped
-      # value is what the mismatch message reports.
-      value = value.gsub(/\W/, "").downcase
-      unless value.matches?(/\A[0-9a-f]+\z/)
-        result = PluginResult.new(changed: false, failed: true,
-          msg: "The checksum format is invalid",
-          checksum_dest: nil, checksum_src: nil,
-          dest: dest, elapsed: 0, url: url)
-        add_path_info(result, dest)
-        return result
-      end
-      {algorithm, value}
-    end
-
-    private def resolve_checksum_url(checksum_url : String, target_url : String, dest : String) : String | PluginResult
-      tmp_path = "#{Dir.tempdir}/get_url_checksum_#{Process.pid}_#{Random.rand(1_000_000)}.tmp"
-      begin
-        # Route through #download (not the HTTP helper directly) so a
-        # file:// checksum file - also a valid fetch_url source for
-        # Ansible - resolves the same way as an http(s) one. Ansible runs
-        # the same url_get call for this file, so a failure here carries
-        # the same shape as the main download's, naming the CHECKSUM url
-        # (that is the request that failed) against the task's dest.
-        begin
-          download(checksum_url, tmp_path)
-        rescue ex
-          return fetch_failure_result(ex, checksum_url, dest)
-        end
-
-        target_basename = File.basename(URI.parse(target_url).path)
-        lines = File.read_lines(tmp_path).map(&.strip).reject(&.empty?)
-
-        # A checksum-url file holding exactly ONE line that is just a
-        # bare hex hash (no filename) - Ansible accepts this shape
-        # directly, commonly seen on Kubernetes artifacts (a dl.k8s.io
-        # "<binary>.sha512" file holds nothing but the hash). The
-        # sha*sums parsing below only matches "<hash> <filename>" lines,
-        # so this is a separate case (githubixx.kubectl).
-        if lines.size == 1 && lines[0].matches?(/\A[0-9a-fA-F]+\z/)
-          return lines[0].downcase
-        end
-
-        lines.each do |line|
-          # sha*sums format: "<hex-hash> [*]<filename>" (the optional "*"
-          # marks binary mode, per sha256sum(1)).
-          hash, _, filename = line.partition(/\s+/)
-          next if hash.empty? || filename.empty?
-          filename = filename.lstrip('*')
-          return hash.downcase if File.basename(filename) == target_basename
-        end
-
-        # get_url.py: "Unable to find a checksum for file '%s' in '%s'" -
-        # a bare fail_json, no url/dest/elapsed (its module-level result
-        # dict is not spread here).
-        PluginResult.new(changed: false, failed: true,
-          msg: "Unable to find a checksum for file '#{target_basename}' in '#{PluginHelpers::UrlMask.mask(checksum_url)}'")
-      ensure
-        File.delete(tmp_path) if File.exists?(tmp_path)
-      end
     end
 
     private def download(url : String, tmp_path : String, force = false, last_mod_time : Time? = nil, check_mode = false) : PluginHelpers::HTTPDownload::Result

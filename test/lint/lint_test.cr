@@ -332,6 +332,21 @@ module Krikri::Lint
       violations.map(&.rule_id).must_equal([] of String)
     end
 
+    it "does not flag krikri's own github_release_install extension module as unknown" do
+      # github_release_install is not an Ansible module, so the captured
+      # reference tables cannot place it - but krikri-playbook runs it,
+      # so lint must not refuse the playbook ansible-playbook would
+      # (issue #3790). Both registered spellings must stay lintable.
+      dir = PluginSpecHelper.tmp_path("lint_syntax_extension_gri")
+      FileUtils.mkdir_p(dir)
+      path = File.join(dir, "play.yml")
+      File.write(path, "---\n- name: Play one\n  hosts: all\n  tasks:\n" \
+                        + "    - name: P1\n      github_release_install:\n        repo: cli/cli\n        symlink: /usr/local/bin/gh\n        asset: \"gh_*_linux_amd64.tar.gz\"\n" \
+                           + "    - name: P2\n      krikri.github_release_install:\n        repo: cli/cli\n        symlink: /usr/local/bin/gh\n        asset: \"gh_*_linux_amd64.tar.gz\"\n")
+      violations = Runner.new(RuleRegistry.default).run([path])
+      violations.map(&.rule_id).must_equal([] of String)
+    end
+
     it "reports syntax-check[unknown-module] where ansible's own error points" do
       # ansible-playbook --syntax-check names the first task whose module
       # it cannot resolve: the task mapping's position (an unnamed task

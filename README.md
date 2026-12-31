@@ -61,7 +61,7 @@ What changes when you swap `ansible-playbook` for `krikri-playbook`:
 | Target architecture | Module binaries match the controller's CPU architecture. For a different-arch target (an x86_64 controller managing a Raspberry Pi, say), supply a `plugins-<arch>/` directory next to `krikri-playbook` - see [docs/build-from-source.md](docs/build-from-source.md#cross-architecture-targets). Without one, the run fails immediately with instructions. |
 | SSH round trips | Consecutive tasks for the same host are batched into one round trip (`--no-batching` to disable). |
 | Third-party collection modules | Not vendored wholesale: a `community.*` module runs only once ported to a native plugin (list: `AVAILABLE_PLUGINS` in `src/krikri/module_registry.cr`); anything else fails with a load-time `couldn't resolve module/action` refusal. A role's own `library/*.py` modules work as usual. |
-| Extra module | `json_file` - a krikri-only JSON file editor; see [docs/json-file.md](docs/json-file.md). |
+| Extra modules | `json_file` - a krikri-only JSON file editor; see [docs/json-file.md](docs/json-file.md). `github_release_install` - a krikri-only GitHub release binary installer (one idempotent task instead of the get_url + file + unarchive + symlink dance); see [docs/github-release-install.md](docs/github-release-install.md). |
 | External modules | Any executable in any language via `--plugin-path DIR` or `KRIKRI_PLUGIN_PATH` - see [docs/external-plugins.md](docs/external-plugins.md). |
 | Cloud provider modules | Out of scope, except AWS/EC2 (`ec2_instance` and its supporting modules, `aws_ec2` inventory). |
 
