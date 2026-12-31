@@ -2192,21 +2192,33 @@ module Krikri
       KrikriJinjaFilters.register_json_test("falsy") { |value, args, kwargs| !truthy_test(value, convert_bool_argument?(args, kwargs)) }
 
       {"subset", "issubset"}.each do |test_name|
-        KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
+        KrikriJinjaFilters.register_json_test(test_name) do |value, args, kwargs|
+          # mathstuff.py's `issubset(a, b)` (`set(a) <= set(b)`) takes the
+          # second operand as a required positional, so omitting it makes
+          # CPython raise at call time, before either set() runs; Python
+          # binds it as the `b` keyword too (issue #3830).
+          first = args[0]? || kwargs["b"]?
+          if first.nil?
+            raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+              "issubset() missing 1 required positional argument: 'b'")
+          end
           # Python evaluates set(a) before set(b) in `set(a) <= set(b)`,
           # so the tested value is iterated first: when both operands are
           # non-iterable, real reports the value's own TypeError.
           left_items = set_test_items(test_name, value)
-          first = args[0]?
-          other = first ? set_test_items(test_name, first) : [] of JSON::Any
+          other = set_test_items(test_name, first)
           left_items.all? { |item| other.includes?(item) }
         end
       end
       {"superset", "issuperset"}.each do |test_name|
-        KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
+        KrikriJinjaFilters.register_json_test(test_name) do |value, args, kwargs|
+          first = args[0]? || kwargs["b"]?
+          if first.nil?
+            raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+              "issuperset() missing 1 required positional argument: 'b'")
+          end
           target = set_test_items(test_name, value)
-          first = args[0]?
-          arg = first ? set_test_items(test_name, first) : [] of JSON::Any
+          arg = set_test_items(test_name, first)
           arg.all? { |item| target.includes?(item) }
         end
       end
