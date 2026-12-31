@@ -1,0 +1,8 @@
+---
+# Issue #3779: Python's json.loads parses a grammatically valid float
+# literal whose value overflows IEEE-754 double as infinity, while
+# Crystal's JSON.parse raises "Invalid Float64".
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ '1e999999' | from_json }}"

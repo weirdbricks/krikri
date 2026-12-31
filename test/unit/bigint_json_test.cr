@@ -65,16 +65,34 @@ describe "Krikri::BigJson" do
     # The exponent digits after a fraction used to be re-scanned by the
     # main loop as a fresh number token, wrapping a long exponent into a
     # sentinel-quoted string and corrupting the document into invalid
-    # JSON; now the whole tail is consumed in one go, and the resulting
-    # float overflow error is exactly what plain JSON.parse raises.
-    assert_raises(JSON::ParseException) do
-      Krikri::BigJson.parse(%({"f": 1.5e12345678901234567890}))
-    end
-    assert_raises(JSON::ParseException) { Krikri::BigJson.parse(%({"f": 1.5e400})) }
+    # JSON; now the whole tail is consumed in one go, and an overflowing
+    # exponent yields infinity as Python's json.loads does.
+    Krikri::BigJson.parse(%({"f": 1.5e12345678901234567890}))["f"].as_f.must_equal(Float64::INFINITY)
+    Krikri::BigJson.parse(%({"f": 1.5e400}))["f"].as_f.must_equal(Float64::INFINITY)
     parsed = Krikri::BigJson.parse(%({"f": 1.5e10, "g": 2.5e-7, "h": 1e300}))
     parsed["f"].as_f.must_equal(1.5e10)
     parsed["g"].as_f.must_equal(2.5e-7)
     parsed["h"].as_f.must_equal(1e300)
+  end
+
+  it "parses out-of-range floats as infinity and signed zero like Python" do
+    parsed = Krikri::BigJson.parse(%({"big": 1e999999, "neg": -1e999999, "tiny": 1e-999999, "ntiny": -1e-999999}))
+    parsed["big"].as_f.must_equal(Float64::INFINITY)
+    parsed["neg"].as_f.must_equal(-Float64::INFINITY)
+    parsed["tiny"].as_f.must_equal(0.0)
+    parsed["ntiny"].as_f.to_s.must_equal("-0.0")
+    # The edge between normal span, subnormal range and rounding to zero.
+    edges = Krikri::BigJson.parse(%({"over": 1.7976931348623159e308, "ok": 1.7976931348623157e308, "min": 5e-324, "zero": 1e-324}))
+    edges["over"].as_f.must_equal(Float64::INFINITY)
+    edges["ok"].as_f.must_equal(1.7976931348623157e308)
+    edges["min"].as_f.must_equal(5e-324)
+    edges["zero"].as_f.must_equal(0.0)
+  end
+
+  it "still rejects malformed float tokens" do
+    assert_raises(JSON::ParseException) { Krikri::BigJson.parse(%({"f": 1e})) }
+    assert_raises(JSON::ParseException) { Krikri::BigJson.parse(%({"f": 01e999999})) }
+    assert_raises(JSON::ParseException) { Krikri::BigJson.parse(%({"f": 1.e999999})) }
   end
 
   it "orders a wide integer against a float exactly" do
