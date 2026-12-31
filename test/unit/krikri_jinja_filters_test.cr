@@ -655,6 +655,37 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ d is contains('1') }}", vars).must_equal("False")
   end
 
+  it "raises the contains test plugin failure for non-string needles against a string value" do
+    # Python's `'x' in <string>` requires a string as its left operand
+    # (issue #3826): every other needle type raises the builtin's TypeError
+    # wording as the test plugin's failure. Live-verified against
+    # ansible-core 2.21.6. String needles keep the substring verdict.
+    render("{{ 'abc' is contains('a') }}").must_equal("True")
+    render("{{ 'abc' is contains('x') }}").must_equal("False")
+    render("{{ 'abc' is contains('') }}").must_equal("True")
+    [
+      {"{{ 'abc' is contains(1) }}", "int"},
+      {"{{ 'abc' is contains(none) }}", "NoneType"},
+      {"{{ 'abc' is contains(true) }}", "bool"},
+      {"{{ 'abc' is contains(1.5) }}", "float"},
+      {"{{ 'abc' is contains([1]) }}", "_AnsibleLazyTemplateList"},
+      {"{{ 'abc' is contains({'a': 1}) }}", "_AnsibleLazyTemplateDict"},
+      {"{{ 'abc' is contains(123456789012345678901234567890) }}", "int"},
+    ].each do |template, type_name|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.raw_message.must_equal(
+        "The test plugin 'ansible.builtin.contains' failed: " \
+        "'in <string>' requires string as left operand, not #{type_name}")
+    end
+    # A var-held non-string needle fails the same way.
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ 'abc' is contains(value) }}", {"value" => JSON::Any.new(1_i64)})
+    end
+    ex.raw_message.must_equal(
+      "The test plugin 'ansible.builtin.contains' failed: " \
+      "'in <string>' requires string as left operand, not int")
+  end
+
   it "iterates string characters and mapping keys for subset/superset (issue #3828)" do
     # ansible-core's issubset/issuperset are literally `set(a) <= set(b)` /
     # `set(a) >= set(b)` (plugins/test/mathstuff.py), so a string operand
