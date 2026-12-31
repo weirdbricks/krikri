@@ -1,0 +1,15 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    count_dir: "{{ playbook_dir }}"
+    count_file: "{{ playbook_dir }}/count_filter.txt"
+  tasks:
+    - name: literal lookup( text in a container renders as Python repr
+      ansible.builtin.debug:
+        msg: "val={{ ['lookup('] }}"
+    - name: side-effecting custom filter returning container-shaped text
+      ansible.builtin.debug:
+        msg: "filter={{ '' | bump(count_dir) }}"
+    - name: report the custom filter ran once
+      ansible.builtin.debug:
+        msg: "count={{ lookup('file', count_file) | length }}"

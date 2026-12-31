@@ -417,13 +417,11 @@ module Krikri
       #
       # Skipped entirely for an expression with a side effect
       # (`lookup('pipe', ...)` and friends), which must never run twice.
-      # The side-effect test matches a pipe lookup/query CALL specifically
-      # - the old bare `expr.includes?("pipe")` skipped structural
-      # resolution for any expression merely containing those letters
-      # (`mypipeline_list`).
+      # Delegates to the shared guard so this path cannot drift and miss
+      # non-pipe lookups, the q() alias or custom filter plugins: a second
+      # render would run those side effects twice.
       private def side_effecting_call?(expr : String) : Bool
-        expr.includes?("lookup(") || expr.includes?("query(") ||
-          expr.matches?(/(lookup|query|q)\s*\(\s*['"]pipe/)
+        Krikri.probe_has_side_effecting_call?(expr, @vars)
       end
 
       private def structured_container(expr : String) : JSON::Any?
