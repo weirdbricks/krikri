@@ -1,0 +1,7 @@
+# Issue #3827: `contains` on a non-iterable is real's task failure, not `false`.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ 5 is contains(1) }}"
+      ignore_errors: true

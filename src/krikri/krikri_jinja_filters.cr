@@ -2208,10 +2208,18 @@ module Krikri
       # Against a string value Python requires a string needle (issue
       # #3826): every other needle type raises the builtin's TypeError
       # wording as the test plugin's failure, and a bigint-sentinel
-      # string is an int on the wire, so it raises too.
+      # string is an int on the wire, so it raises too. A non-iterable
+      # value raises Python's `argument of type '<type>' is not iterable`
+      # (issue #3827), and a bigint-sentinel value is an int on the wire,
+      # so it raises the same wording before the string branch.
       KrikriJinjaFilters.register_json_test("contains") do |value, args, _kwargs|
         other = args[0]? || JSON::Any.new(nil)
-        case raw = value.raw
+        raw = value.raw
+        if raw.is_a?(String) && Krikri.bigint_digits(raw)
+          raise_plugin_failure("test", "ansible.builtin.contains",
+            "argument of type 'int' is not iterable")
+        end
+        case raw
         when Array then raw.includes?(other)
         when Hash  then dict_member?(raw, other)
         when String
@@ -2221,7 +2229,9 @@ module Krikri
             raise_plugin_failure("test", "ansible.builtin.contains",
               "'in <string>' requires string as left operand, not #{lazy_container_simple_name(other)}")
           end
-        else false
+        else
+          raise_plugin_failure("test", "ansible.builtin.contains",
+            "argument of type '#{py_type_name(value)}' is not iterable")
         end
       end
 
