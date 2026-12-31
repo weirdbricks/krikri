@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: mandatory unnamed
+      debug:
+        msg: "{{ undef() | mandatory }}"
