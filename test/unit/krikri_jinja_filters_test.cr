@@ -550,6 +550,21 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ [1, 2, 3, 4, 5] | shuffle(true) | join(',') }}").must_equal("3,4,5,1,2")
   end
 
+  # Python's mathstuff.py randomize_list gates on `if seed:`, so falsy
+  # seeds (0, False, "", 0.0, []) fall back to unseeded random.shuffle
+  # and consecutive calls differ run to run (issue #3668).
+  it "treats falsy shuffle seeds as unseeded" do
+    list = "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]"
+    ["0", "false", "''", "0.0", "[]"].each do |seed|
+      first = render("{{ #{list} | shuffle(#{seed}) | join(',') }}")
+      second = render("{{ #{list} | shuffle(#{seed}) | join(',') }}")
+      first.split(',').map(&.to_i).sort!.must_equal((1..20).to_a)
+      # A seeded RNG answers the same twice; an unseeded one only collides
+      # on 1/20! of runs, so the pair differing is the assertion.
+      first.wont_equal(second)
+    end
+  end
+
   it "rejects shuffle's invalid arguments like randomize_list" do
     assert_raises_message(KrikriJinja::TemplateError,
       "The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() got an unexpected keyword argument 'foo'") do
