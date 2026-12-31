@@ -1267,6 +1267,62 @@ describe Krikri::ConditionalEvaluator do
       end
     end
 
+    it "raises the contains test plugin failure for non-string needles against a string value (issue #3861)" do
+      # Same fix as the engine registration (#3826): Python's `'x' in
+      # <string>` requires a string as its left operand, so every other
+      # needle type fails the task with the builtin's TypeError wording
+      # instead of krikri answering from the stringified needle. Bare
+      # literal needles resolve to no value through the hand-rolled
+      # resolver, so their own spelling names the type (live-verified vs
+      # ansible-core 2.21.6); string needles keep the substring verdict.
+      v = Hash(String, JSON::Any).new
+      v["str_abc"] = JSON::Any.new("abc")
+      v["num"] = JSON::Any.new(1_i64)
+      v["flag"] = JSON::Any.new(true)
+      v["frac"] = JSON::Any.new(1.5)
+      v["nothing"] = JSON.parse("null")
+      v["list_1"] = JSON.parse(%(["1"]))
+      v["dict_a"] = JSON.parse(%({"a": 1}))
+      v["big"] = JSON::Any.new(Krikri.bigint_sentinel("123456789012345678901234567890"))
+
+      Krikri::ConditionalEvaluator.evaluate(%(str_abc is contains("a")), v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate(%(str_abc is contains("x")), v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate(%(str_abc is contains("")), v).must_equal(true)
+
+      [
+        {"str_abc is contains(1)", "int"},
+        {"str_abc is contains(-1)", "int"},
+        {"str_abc is contains(0x10)", "int"},
+        {"str_abc is contains(123456789012345678901234567890)", "int"},
+        {"str_abc is contains(true)", "bool"},
+        {"str_abc is contains(True)", "bool"},
+        {"str_abc is contains(none)", "NoneType"},
+        {"str_abc is contains(None)", "NoneType"},
+        {"str_abc is contains(1.5)", "float"},
+        {"str_abc is contains(1e2)", "float"},
+        {"str_abc is contains([1])", "_AnsibleLazyTemplateList"},
+        {"str_abc is contains({'a': 1})", "_AnsibleLazyTemplateDict"},
+        {"str_abc is contains(num)", "int"},
+        {"str_abc is contains(flag)", "bool"},
+        {"str_abc is contains(frac)", "float"},
+        {"str_abc is contains(nothing)", "NoneType"},
+        {"str_abc is contains(list_1)", "_AnsibleLazyTemplateList"},
+        {"str_abc is contains(dict_a)", "_AnsibleLazyTemplateDict"},
+        {"str_abc is contains(big)", "int"},
+        # The negation does not shield the needle: the test runs first.
+        {"str_abc is not contains(1)", "int"},
+      ].each do |condition, type_name|
+        ex = assert_raises(Krikri::TestPluginError) do
+          Krikri::ConditionalEvaluator.evaluate(condition, v)
+        end
+        ex.message.to_s.must_equal(
+          "The test plugin 'ansible.builtin.contains' failed: " \
+          "'in <string>' requires string as left operand, not #{type_name}")
+      end
+      # An unresolvable bare name keeps the resolver's lenient verdict.
+      Krikri::ConditionalEvaluator.evaluate("str_abc is contains(undef_var)", v).must_equal(true)
+    end
+
     it "evaluates 'is exists' / 'is file' / 'is directory' / 'is link' / 'is link_exists' against the CONTROLLER's filesystem" do
       file_path = PluginSpecHelper.tmp_path("conditional_path_test.txt")
       dir_path = PluginSpecHelper.tmp_path("conditional_path_test_dir")
