@@ -914,24 +914,96 @@ module Krikri
 
     # A remote-side upload-staging command (mkdir/cat of the staging
     # round trip) exited nonzero. The host is reachable and the command
-    # itself failed, so this is not an SSH transport error; its message
-    # uses the same tmpdir-creation shape ansible-core reports, while
-    # keeping the remote command's own detail for actionable causes such
-    # as a full disk.
+    # itself failed, so this is not an SSH transport error.
+    #
+    # Two message shapes travel in this error:
+    # - krikri's OWN staging command failed (the two #initialize overloads
+    #   below): ansible's tmpdir-creation shape quoting the command (or the
+    #   command's own detail) and its exit status, keeping the remote
+    #   command's detail for actionable causes such as a full disk.
+    # - ansible's _make_tmp_path probe failed (the #ansible_tmpdir_failure
+    #   factory): ansible-core 2.21.6 ActionBase._make_tmp_path's own output
+    #   for that command, VERBATIM - its rc==5 / rc==255-over-ssh / ENOSPC
+    #   branches and the stdout/stderr appends are ansible's words and are
+    #   never re-wrapped in the tmpdir-creation shape (issue #3856).
     class RemoteStagingFailureError < Exception
       PREFIX = "Failed to create temporary directory. "
       ADVICE = "In some cases, you may have been able to authenticate and did not have permissions on the target directory. Consider changing the remote tmp path in ansible.cfg to a path rooted in \"/tmp\", for more error information use -vvv."
 
+      # The default-branch wording ansible's _make_tmp_path composes for a
+      # tmpdir-creation command that exited nonzero without a more specific
+      # branch matching: the command verbatim plus its exit status.
+      def self.default_wording(command : String, exit_code : Int32) : String
+        "#{PREFIX}#{ADVICE} Failed command was: #{command}, exited with result #{exit_code}"
+      end
+
+      # ansible-core 2.21.6 ActionBase._make_tmp_path's error handling for a
+      # failed tmpdir-creation command, byte for byte (issue #3856): the
+      # rc==5 ("Authentication failure."), rc==255-over-ssh ("SSH
+      # encountered an unknown error...") and ENOSPC (the remote stderr
+      # verbatim) branches, in that order, then the default tmpdir-creation
+      # wording, then the ", stdout output:" append (any nonempty stdout)
+      # and the verbosity>3 ", stderr output:" append. *ssh_transport* is
+      # ansible's `self._connection.transport in ('ssh',)` gate on the
+      # rc==255 branch; *verbosity* is `display.verbosity`.
+      def self.ansible_tmpdir_output(command : String, exit_code : Int32, stdout : String, stderr : String, ssh_transport : Bool, verbosity : Int32) : String
+        output =
+          if exit_code == 5
+            "Authentication failure."
+          elsif exit_code == 255 && ssh_transport
+            if verbosity > 3
+              "SSH encountered an unknown error. The output was:\n#{stdout}#{stderr}"
+            else
+              "SSH encountered an unknown error during the connection. " \
+              "We recommend you re-run the command using -vvvv, which will enable SSH debugging output to help diagnose the issue"
+            end
+          elsif stderr.includes?("No space left on device")
+            stderr
+          else
+            default_wording(command, exit_code)
+          end
+        output += ", stdout output: #{stdout}" unless stdout.empty?
+        output += ", stderr output: #{stderr}" if verbosity > 3 && !stderr.empty?
+        output
+      end
+
+      # The error the upload path's tmpdir probe raises for a failed
+      # command: ansible's _make_tmp_path output, verbatim (see
+      # #ansible_tmpdir_output for the branch order and appends).
+      def self.ansible_tmpdir_failure(command : String, exit_code : Int32, stdout : String, stderr : String, ssh_transport : Bool, verbosity : Int32) : RemoteStagingFailureError
+        new(ansible_tmpdir_output(command, exit_code, stdout, stderr, ssh_transport, verbosity), :verbatim)
+      end
+
+      # Recognizes every message shape this error carries, so the display
+      # and loop paths embed it raw under "Task failed: " with no ssh lead
+      # (the #3725 wording choice) instead of wrapping a transport lead
+      # around ansible's own words. The ENOSPC branch's message is the
+      # remote stderr verbatim - arbitrary text - so it is matched by the
+      # phrase that selected the branch; a transport error that happened to
+      # carry that phrase in its own stderr is not a shape this error
+      # produces, and the string-only seam accepts that false match.
       def self.staging_failure_text?(detail : String) : Bool
-        detail.strip.starts_with?(PREFIX)
+        text = detail.strip
+        text.starts_with?(PREFIX) ||
+          text.starts_with?("Authentication failure.") ||
+          text.starts_with?("SSH encountered an unknown error") ||
+          text.includes?("No space left on device")
       end
 
       def initialize(command : String, exit_code : Int32)
-        super("#{PREFIX}#{ADVICE} Failed command was: #{command}, exited with result #{exit_code}")
+        super(self.class.default_wording(command, exit_code))
       end
 
       def initialize(detail : String)
         super("#{PREFIX}#{ADVICE} Failed command was: #{detail}, exited with result 1")
+      end
+
+      # ansible's _make_tmp_path output, verbatim (the #ansible_tmpdir_failure
+      # factory): the *verbatim* marker keeps this signature distinct from
+      # #initialize(detail : String), which wraps a krikri staging detail in
+      # the tmpdir-creation shape instead of using the message as-is.
+      def initialize(message : String, verbatim : Symbol)
+        super(message)
       end
     end
 

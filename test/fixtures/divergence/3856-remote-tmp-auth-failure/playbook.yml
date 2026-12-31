@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    ansible_connection: ssh
+    ansible_host: localhost
+    ansible_user: k3795
+    ansible_python_interpreter: /usr/bin/python3
+    ansible_ssh_executable: ./local-ssh
+    ansible_ssh_transfer_method: piped
+  tasks:
+    - name: run a command when remote tmp creation fails
+      ansible.builtin.command: /bin/true

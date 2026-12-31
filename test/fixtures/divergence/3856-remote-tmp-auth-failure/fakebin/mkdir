@@ -1,0 +1,4 @@
+#!/bin/sh
+printf "%s\n" "remote staging banner"
+printf "%s\n" "mkdir: cannot create directory: Read-only file system" >&2
+exit 5

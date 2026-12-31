@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [run a command when remote tmp creation fails] ****************************
+[ERROR]: Task failed: SSH encountered an unknown error during the connection. We recommend you re-run the command using -vvvv, which will enable SSH debugging output to help diagnose the issue
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     ansible_ssh_transfer_method: piped
+10   tasks:
+11     - name: run a command when remote tmp creation fails
+         ^ column 7
+
+fatal: [localhost]: UNREACHABLE! => {"changed": false, "msg": "Task failed: SSH encountered an unknown error during the connection. We recommend you re-run the command using -vvvv, which will enable SSH debugging output to help diagnose the issue", "unreachable": true}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0   
+

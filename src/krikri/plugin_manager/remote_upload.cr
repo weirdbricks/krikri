@@ -909,14 +909,29 @@ module Krikri
         connection: conn
       )
       unless result[:exit_code] == 0
+        # ansible's ssh plugin books a transport-level death (a 255 with no
+        # NOT_SSH_ERROR signature, or a connect-failure stderr) before
+        # _make_tmp_path ever sees the result; connection_level_failure? is
+        # the same rule (#1697).
         if SSHManager.connection_level_failure?(result[:exit_code], result[:stderr], result[:stdout])
           detail = {result[:stderr], result[:stdout]}.map(&.strip).find { |text| !text.empty? } || ""
           raise SSHManager::SshTransportFailureError.new(detail)
         end
-        if result[:stderr].includes?("No space left on device")
-          raise SSHManager::RemoteStagingFailureError.new(result[:stderr].strip)
-        end
-        raise SSHManager::RemoteStagingFailureError.new(command, result[:exit_code])
+        # Otherwise book ansible-core 2.21.6 ActionBase._make_tmp_path's own
+        # error handling for the failed command, verbatim: the rc==5
+        # ("Authentication failure."), rc==255-over-ssh ("SSH encountered an
+        # unknown error...") and ENOSPC (the remote stderr verbatim)
+        # branches, the default tmpdir-creation wording, and the
+        # stdout/stderr appends (issue #3856). The transport gate mirrors
+        # ansible's `transport in ('ssh',)`; the verbosity is the -v count.
+        raise SSHManager::RemoteStagingFailureError.ansible_tmpdir_failure(
+          command,
+          result[:exit_code],
+          result[:stdout],
+          result[:stderr],
+          !conn.ssm?,
+          RunOptions.verbosity,
+        )
       end
       "#{basetmpdir}/#{basefile}"
     end
