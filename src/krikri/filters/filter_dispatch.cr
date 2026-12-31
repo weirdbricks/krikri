@@ -839,6 +839,10 @@ module Krikri
           # the role's own data bug) lives in the registration, enforced by
           # test/unit/lists_mergeby_test.cr through this delegated path.
           recursive_arg, list_merge_arg, positional_args = parse_combine_kwargs(filter_args)
+          if positional_args.any? { |part| part.matches?(/\A[A-Za-z_]\w*\s*=(?!=)/) }
+            KrikriJinjaFilters.raise_plugin_failure("filter", "community.general.lists_mergeby",
+              "'recursive' and 'list_merge' are the only valid keyword arguments.")
+          end
           # Ansible fails the task on a missing merge key
           # (TypeError/KeyError from the Python side) - not silently an
           # empty list, which would hide the role's own data bug.

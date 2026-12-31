@@ -1,0 +1,7 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: lists_mergeby unknown kwargs
+      debug:
+        msg: "{{ [{'name':'a'}] | community.general.lists_mergeby([{'name':'a'}], 'name', bogus=1) }}"

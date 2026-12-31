@@ -4256,6 +4256,10 @@ module Krikri
 
       {"lists_mergeby", "list_mergeby"}.each do |filter_name|
         KrikriJinjaFilters.register_json_filter(filter_name) do |value, args, kwargs|
+          if kwargs.keys.any? { |key| !{"recursive", "list_merge"}.includes?(key) }
+            raise_plugin_failure("filter", "community.general.lists_mergeby",
+              "'recursive' and 'list_merge' are the only valid keyword arguments.")
+          end
           raise KrikriJinja::TemplateError.new("lists_mergeby: missing merge key argument", 0) if args.empty?
           VariableSubstitutor::FilterCore.lists_mergeby(
             [value] + args[0..-2], py_str(args[-1]),
