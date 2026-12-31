@@ -220,11 +220,20 @@ module Krikri
 
     # Copies the number token starting at *start* to *out_io*, wrapping it
     # in a sentinel-marked JSON string when it is a bare integer that does
-    # not fit Int64. Returns the index just past the token.
+    # not fit Int64. Returns the index just past the token. A `-` with no
+    # digit after it starts no JSON number at all: it passes through
+    # verbatim so JSON.parse rejects it with its own error, the way
+    # CPython's scanner reports it (issue #3802 - a document whose rewrite
+    # scan was triggered elsewhere, e.g. by an exponent hint, used to get
+    # the lone minus wrapped into a bigint sentinel string and parse).
     private def self.rewrite_number(text : String, start : Int32, out_io : IO) : Int32
       i = start
       negative = text[i] == '-'
       i += 1 if negative
+      if negative && (i >= text.size || !text[i].ascii_number?)
+        out_io << '-'
+        return start + 1
+      end
       digit_start = i
       i = scan_digits(text, i)
       digits = negative ? "-#{text[digit_start...i]}" : text[digit_start...i]
