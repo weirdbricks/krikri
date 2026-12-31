@@ -4226,7 +4226,12 @@ module Krikri
       end
 
       KrikriJinjaFilters.register_json_filter("rekey_on_member") do |value, args, kwargs|
-        member = py_str(args[0]? || kwargs["member"]? || JSON::Any.new(""))
+        member = if arg = args[0]? || kwargs["member"]?
+                   py_str(arg)
+                 else
+                   raise_plugin_failure("filter", "ansible.builtin.rekey_on_member",
+                     "rekey_on_member() missing 1 required positional argument: 'key'")
+                 end
         duplicates = py_str(args[1]? || kwargs["duplicates"]? || JSON::Any.new("error"))
         begin
           VariableSubstitutor::FilterCore.rekey_on_member(value, member, duplicates)

@@ -1,0 +1,7 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: rekey without key argument
+      debug:
+        msg: "{{ [{'id': 1}] | rekey_on_member }}"
