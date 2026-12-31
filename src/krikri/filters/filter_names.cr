@@ -77,7 +77,7 @@ module Krikri
     # but intentionally absent from the hand-rolled dispatch table: Jinja2
     # builtins the hand-rolled evaluator delegates to the engine for, the
     # Python-interop helpers, and krikri's engine-side-only Ansible filters
-    # (comment, community.crypto.*, mandatory, omit, quote, root, shuffle,
+    # (comment, community.crypto.*, mandatory, quote, root, shuffle,
     # splitlines, subelements, pytruthy). The sync spec pins the engine's
     # registered filter set to DISPATCH + this list so a new registration
     # cannot drift silently.
@@ -86,7 +86,7 @@ module Krikri
       community.crypto.openssl_privatekey_info
       community.crypto.split_pem
       community.crypto.x509_certificate_info
-      dictsort filesizeformat forceescape groupby indent items mandatory omit
+      dictsort filesizeformat forceescape groupby indent items mandatory
       pprint pytruthy quote root round safe shuffle slice splitlines striptags
       subelements tojson truncate urlize wordcount wordwrap xmlattr
     ]

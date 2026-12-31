@@ -3342,16 +3342,6 @@ module Krikri
         ]))
       end
 
-      KrikriJinjaFilters.register_json_filter("omit") do |value, args, _kwargs|
-        drop = args.map(&.to_s)
-        case raw = value.raw
-        when Hash
-          JSON::Any.new(raw.reject { |key, _| drop.includes?(key) })
-        else
-          value
-        end
-      end
-
       # Native rather than JSON-level because a JSON filter cannot see a
       # strict undefined: conversion would finalize it before the body runs.
       # A .j2 `{{ x | mandatory }}` fails with "The filter plugin
