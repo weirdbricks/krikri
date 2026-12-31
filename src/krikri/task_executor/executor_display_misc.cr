@@ -1883,7 +1883,20 @@ module Krikri
       extra_args = conn.ssh_extra_options
 
       jid = AsyncJobs.generate_jid
-      dir = "~/.ansible_async"
+      # The shell plugin's `async_dir` option: the task's ansible_async_dir
+      # var outranks the process's ANSIBLE_ASYNC_DIR/ini tiers, exactly as
+      # ansible's shell plugin resolves it. Hardcoding ~/.ansible_async here
+      # split the launch from async_status (which does honor the var) when a
+      # play pins ansible_async_dir to the login user's home under become
+      # (krikri#3784): the job landed in /root while the poll looked in
+      # /home/admin. A leading ~ stays literal so the target shell expands it
+      # in the become user's home, like ansible's async_wrapper does.
+      configured_dir = vars["ansible_async_dir"]?.try(&.as_s?).try { |v| v.empty? ? nil : v } || AsyncJobs.configured_dir
+      dir = if configured_dir
+              configured_dir.starts_with?("~") ? configured_dir : Shell.quote_arg(configured_dir)
+            else
+              "~/.ansible_async"
+            end
       encoded = Base64.strict_encode(config_json)
       # base64 alphabet can't break shell quoting; the tmp+mv makes the
       # status file's appearance atomic for the poll loop below (a
