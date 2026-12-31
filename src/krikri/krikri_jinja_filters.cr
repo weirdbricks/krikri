@@ -4185,12 +4185,32 @@ module Krikri
         end
       end
 
-      # `subelements(obj, 'key', skip_missing=false)`: [element, subelement]
-      # pairs, the filter form of `with_subelements`. A list of field names
-      # descends through nested elements; a missing key raises unless
-      # skip_missing is set.
+      # `subelements(obj, subelements, skip_missing=false)`: [element,
+      # subelement] pairs, the filter form of `with_subelements`. A list of
+      # field names descends through nested elements; a missing key raises
+      # unless skip_missing is set. Real calls core.py's function through
+      # CPython, whose binding refuses a keyword the signature does not have
+      # - or one colliding with a positional - before the body runs; the
+      # piped value fills `obj`, so `obj=` is a collision, never a field
+      # alias (issue #3806).
       KrikriJinjaFilters.register_json_filter("subelements") do |value, args, kwargs|
-        field_spec = args[0]? || kwargs["subelements"]? || kwargs["subfields"]? ||
+        kwargs.each do |key, _|
+          case key
+          when "obj"
+            subelements_failure("subelements() got multiple values for argument 'obj'")
+          when "subelements"
+            subelements_failure("subelements() got multiple values for argument 'subelements'") if args.size >= 1
+          when "skip_missing"
+            subelements_failure("subelements() got multiple values for argument 'skip_missing'") if args.size >= 2
+          else
+            subelements_failure("subelements() got an unexpected keyword argument '#{key}'")
+          end
+        end
+        if args.size > 2
+          subelements_failure(
+            "subelements() takes from 2 to 3 positional arguments but #{args.size + 1} were given")
+        end
+        field_spec = args[0]? || kwargs["subelements"]? ||
                      subelements_failure("subelements() missing 1 required positional argument: 'subelements'")
         fields = subelements_fields(field_spec)
         skip_missing = py_truthy(args[1]? || kwargs["skip_missing"]? || JSON::Any.new(false))
