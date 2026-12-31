@@ -1,0 +1,30 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    ints:
+      1: x
+      2.5: y
+    bools:
+      true: z
+    none_key:
+      null: w
+  tasks:
+    - debug:
+        msg:
+          - "{{ {1: 'x'} is contains(1) }}"
+          - "{{ {1: 'x'} is contains('1') }}"
+          - "{{ {1: 'x'} is contains(2) }}"
+          - "{{ {1: 'x'} is contains(none) }}"
+          - "{{ {1: 'x'} is contains(1.0) }}"
+          - "{{ {true: 'x'} is contains(1) }}"
+          - "{{ {1: 'x'} is contains(true) }}"
+          - "{{ {'1': 'x'} is contains(1) }}"
+          - "{{ {'1': 'x'} is contains('1') }}"
+          - "{{ {none: 'x'} is contains(none) }}"
+          - "{{ {'None': 'x'} is contains(none) }}"
+          - "{{ ints is contains(1) }}"
+          - "{{ ints is contains(2.5) }}"
+          - "{{ ints is contains('1') }}"
+          - "{{ bools is contains(true) }}"
+          - "{{ bools is contains(1) }}"
+          - "{{ none_key is contains(none) }}"

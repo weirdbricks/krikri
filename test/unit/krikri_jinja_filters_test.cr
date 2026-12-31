@@ -612,6 +612,32 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ ['a', 'Port 1'] | select('search', '^Port ') | list }}").must_equal("['Port 1']")
   end
 
+  it "contains tests dict membership natively, not against stringified keys" do
+    # Python's `item in dict` compares the keys natively (issue #3825):
+    # True/1 and 1/1.0 hash equal against each other's keys, and none
+    # matches only a real None key, never the string "None".
+    render("{{ {1: 'x'} is contains(1) }}").must_equal("True")
+    render("{{ {1: 'x'} is contains('1') }}").must_equal("False")
+    render("{{ {1: 'x'} is contains(2) }}").must_equal("False")
+    render("{{ {1: 'x'} is contains(none) }}").must_equal("False")
+    render("{{ {1: 'x'} is contains(1.0) }}").must_equal("True")
+    render("{{ {true: 'x'} is contains(1) }}").must_equal("True")
+    render("{{ {1: 'x'} is contains(true) }}").must_equal("True")
+    render("{{ {'1': 'x'} is contains(1) }}").must_equal("False")
+    render("{{ {'1': 'x'} is contains('1') }}").must_equal("True")
+    render("{{ {none: 'x'} is contains(none) }}").must_equal("True")
+    render("{{ {'None': 'x'} is contains(none) }}").must_equal("False")
+    # Host vars carry the same type-preserving marked keys the engine's
+    # dict literals use, so a var dict answers the same way.
+    marked = {} of String => JSON::Any
+    marked["\u0000i:1"] = JSON::Any.new("x")
+    marked["\u0000n"] = JSON::Any.new("y")
+    vars = {"d" => JSON::Any.new(marked)}
+    render("{{ d is contains(1) }}", vars).must_equal("True")
+    render("{{ d is contains(none) }}", vars).must_equal("True")
+    render("{{ d is contains('1') }}", vars).must_equal("False")
+  end
+
   it "raises the any/all test plugin failure for non-iterable operands" do
     render("{{ [1, 2] is any }} {{ [false, 0, ''] is any }} {{ [] is any }} {{ [] is all }} {{ [1, ''] is all }}")
       .must_equal("True False False True False")
