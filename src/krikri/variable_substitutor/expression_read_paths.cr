@@ -1116,7 +1116,7 @@ module Krikri
       # node type this walk does not know - which keeps the whole expression
       # unnarrowed rather than mis-reading a shape.
       private def whole_value_children(node : KrikriJinja::Nodes::ExprNode) : Array(KrikriJinja::Nodes::ExprNode)?
-        sequence_children(node) || operator_children(node) || call_children(node) || leaf_children(node)
+        sequence_children(node) || operator_children(node) || leaf_children(node)
       end
 
       private def sequence_children(node : KrikriJinja::Nodes::ExprNode) : Array(KrikriJinja::Nodes::ExprNode)?

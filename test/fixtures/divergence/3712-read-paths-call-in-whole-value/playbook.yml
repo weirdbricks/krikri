@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d:
+      a: ok
+      b: "{{ lookup('pipe', 'false') }}"
+  tasks:
+    - name: a method call inside a whole-value sequence reads only its requested key
+      ansible.builtin.debug:
+        msg: "{{ [d.get('a')] }}"
