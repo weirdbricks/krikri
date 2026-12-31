@@ -63,6 +63,46 @@ describe "unknown test names hard-fail like Jinja2/Ansible" do
     end
   end
 
+  it "keeps the soft-frame wording for an unknown test in a custom-delimiter template" do
+    # Issue #3797: a `#jinja2:` custom-delimiter template carries no
+    # `{{`/`{%`/`{#`, so the compile-time test classification used to
+    # parse it as a bare expression, fail, and its bare rescue returned
+    # true - the compile-time wording "No test named 'bogus'." - for a
+    # test inside an if block's SOFT frame, where real reports the
+    # render-time wording. The classification must parse the text with
+    # the renderer's own lexer options. (End-to-end via
+    # lookup('template', ...) is masked until #3796's lookup propagation
+    # lands; this drives the classification path directly.)
+    options = KrikriJinja::LexerOptions.new(
+      block_start: "[%", block_end: "%]",
+      var_start: "[[", var_end: "]]",
+      comment_start: "[#", comment_end: "#]",
+      trim_blocks: true
+    )
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars, lexer_options: options)
+    assert_raises_message(Krikri::VariableSubstitutor::UnknownTestError,
+      "Error rendering template: No test named 'bogus' found.") do
+      renderer.render_strict!(%([% if true %][[ 1 is bogus ]][% endif %]))
+    end
+  end
+
+  it "keeps the compile-time wording for an unknown test OUTSIDE any soft frame in a custom-delimiter template" do
+    # The frame rule is unchanged: a top-level unknown test in a
+    # custom-delimiter template is still resolved at compile time, so
+    # the strict wording stays "No test named 'bogus'." there.
+    options = KrikriJinja::LexerOptions.new(
+      block_start: "[%", block_end: "%]",
+      var_start: "[[", var_end: "]]",
+      comment_start: "[#", comment_end: "#]",
+      trim_blocks: true
+    )
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars, lexer_options: options)
+    assert_raises_message(Krikri::VariableSubstitutor::UnknownTestError,
+      "No test named 'bogus'.") do
+      renderer.render_strict!(%([[ 1 is bogus ]]))
+    end
+  end
+
   it "still accepts implemented `is` tests through the same paths" do
     Krikri::ConditionalEvaluator.evaluate(%(lst is iterable), vars).must_equal(true)
     Krikri::ConditionalEvaluator.evaluate(%(lst is not string), vars).must_equal(true)
