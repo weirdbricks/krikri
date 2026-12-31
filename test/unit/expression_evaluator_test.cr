@@ -2385,6 +2385,28 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     ).must_equal("1")
   end
 
+  it "preserves bool and None types through parenthesized filter operands" do
+    # Real ansible fails `((true) | length)` with the length filter's Python
+    # TypeError for bool (and NoneType for `(None)`); rendering the inner
+    # literal to text first turned True/None into 4-/5-character strings.
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.length' failed: object of type 'bool' has no len()") do
+      evaluator.evaluate("((true) | length)")
+    end
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.length' failed: object of type 'bool' has no len()") do
+      evaluator.evaluate("((false) | length)")
+    end
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.length' failed: object of type 'NoneType' has no len()") do
+      evaluator.evaluate("((None) | length)")
+    end
+    evaluator.evaluate("('7') | length").must_equal("1")
+    evaluator.evaluate("('True') | length").must_equal("4")
+  end
+
   it "walks a chained numeric dot-index (.0.0) into a parenthesized filter result" do
     # Real bug found benchmarking xolyu.mariadb (round 813338): its own
     # tasks/main.yml computes `mariadb_version.major`/`.minor`/`.build`
