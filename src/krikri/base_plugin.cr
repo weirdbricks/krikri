@@ -1828,7 +1828,13 @@ module Krikri
     # so a symlink dest becomes a regular file instead of the copy
     # following the link and overwriting its target (issue #3791), and
     # a mid-copy failure or ENOSPC never truncates an existing dest.
-    # Other OSError kinds still propagate.
+    # A final rename that STILL fails dies on basic.py's own wording -
+    # "Unable to make <src!r> into to <dest!r>, failed final rename from
+    # <stage!r>." (issue #3793: openssh_keypair regenerating over a
+    # foreign-uid dest in a sticky dir got the raw rename errno there
+    # instead) - with the rename's OSError chained as the cause, the
+    # way the Python `raise ... from ex` does. Other OSError kinds
+    # still propagate.
     protected def atomic_move(src : String, dest : String) : Nil
       begin
         File.rename(src, dest)
@@ -1855,7 +1861,14 @@ module Krikri
           # Best-effort, matching the copy plugin's own chown stance:
           # non-root can't chown; the copy still lands correct-mode.
         end
-        File.rename(stage, dest)
+        begin
+          File.rename(stage, dest)
+        rescue ex : File::Error
+          raise Exception.new(
+            "Unable to make '#{src}' into to '#{dest}', failed final rename from '#{stage}'.",
+            ex
+          )
+        end
         File.delete(src)
       rescue ex
         File.delete(stage) if File.exists?(stage)

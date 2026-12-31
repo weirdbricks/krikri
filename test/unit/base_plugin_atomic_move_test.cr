@@ -112,6 +112,60 @@ describe "BasePlugin#atomic_move" do
       end
     end
   end
+
+  it "wraps a failed ladder final rename in basic.py's wording (sticky-dir EPERM)" do
+    # The ladder's final rename can STILL fail EPERM: a root-owned
+    # sticky dir (/tmp) refuses a rename onto a dest neither the runner
+    # NOR the directory owns - the shape issue #3793 hit (openssh_keypair
+    # force-regenerating over a foreign-uid /tmp/.X0-lock). Real's
+    # atomic_move dies there with its own "Unable to make ... failed
+    # final rename from ..." wording; krikri re-raised the raw rename
+    # errno instead. Preparing a foreign-uid dest needs podman's --user
+    # mapping without root (the technique copy_atomic_move_test.cr
+    # shares); the corpus cannot carry this case - its foreign dest must
+    # live in root-owned sticky /tmp, outside any scratch tree.
+    skip "root owns every sticky dir, so root never sees this EPERM" if PluginSpecHelper.running_as_root?
+
+    podman = Process.run("podman", ["--version"], output: Process::Redirect::Close, error: Process::Redirect::Close)
+    skip "needs podman to prepare a foreign-owned dest in root-owned sticky /tmp" unless podman.success?
+
+    name = "krikri-spec-am-foreign-#{Process.pid}-#{Random::Secure.hex(4)}"
+    dest = File.join("/tmp", name)
+    prepared = Process.run("podman",
+      ["run", "--rm", "--user", "1000:1000", "-v", "/tmp:/hosttmp", "docker.io/library/alpine",
+       "sh", "-c", "echo stale > /hosttmp/#{name} && chmod 644 /hosttmp/#{name}"],
+      output: Process::Redirect::Close, error: Process::Redirect::Close)
+    skip "podman could not prepare the foreign dest" unless prepared.success? && File.exists?(dest)
+
+    src = File.join("/tmp", "krikri-spec-am-src-#{Random::Secure.hex(8)}")
+    File.write(src, "payload\n")
+    begin
+      # Whatever the two dirs' device layout, the ladder's FINAL rename
+      # onto the foreign dest fails EPERM (same device: the optimistic
+      # rename already did) and must die on real's wording.
+      error : Exception? = nil
+      begin
+        probe.move(src, dest)
+      rescue ex
+        error = ex
+      end
+      msg = error.try(&.message.to_s) || ""
+      msg.starts_with?("Unable to make '#{src}' into to '#{dest}', failed final rename from '/tmp/.ansible_tmp").must_equal(true)
+      msg.ends_with?("#{name}'.").must_equal(true)
+      # The failed ladder leaves dest untouched and its stage cleaned
+      # up (real's finally-cleanup) rather than leaked.
+      File.read(dest).must_equal("stale\n")
+      Dir.glob("/tmp/.ansible_tmp*#{name}").must_be_empty
+    ensure
+      File.delete(src) if File.exists?(src)
+      # Neither the runner nor /tmp owns the dest, so the sticky bit
+      # blocks our own unlink - the foreign uid cleans up after itself.
+      Process.run("podman",
+        ["run", "--rm", "--user", "1000:1000", "-v", "/tmp:/hosttmp", "docker.io/library/alpine",
+         "rm", "-f", "/hosttmp/#{name}"],
+        output: Process::Redirect::Close, error: Process::Redirect::Close)
+    end
+  end
 end
 
 describe "openssh_keypair: cross-device temp-to-dest move" do
@@ -148,6 +202,60 @@ describe "openssh_keypair: cross-device temp-to-dest move" do
       end
       fingerprint.must_include("ED25519")
       File.info(key_path, follow_symlinks: false).permissions.value.must_equal(0o600)
+    end
+  end
+end
+
+# The issue #3793 scenario end to end: force-regenerating a keypair over a
+# dest owned by another user inside root-owned sticky /tmp, where rename(2)
+# refuses with EPERM. The plugin's generic crash wrapper must carry
+# basic.py's "Unable to make ... failed final rename from ..." ladder
+# wording through (the module-level "unexpected error occurred: " prefix
+# community.crypto's OpensshModule.execute adds on any exception is a
+# separate gap, not this fix's).
+describe "openssh_keypair: foreign-uid dest in a sticky dir" do
+  it "fails the regeneration with basic.py's failed-final-rename wording" do
+    skip "root owns every sticky dir, so root never sees this EPERM" if PluginSpecHelper.running_as_root?
+
+    podman = Process.run("podman", ["--version"], output: Process::Redirect::Close, error: Process::Redirect::Close)
+    skip "needs podman to prepare a foreign-owned dest in root-owned sticky /tmp" unless podman.success?
+
+    name = "krikri-spec-oks-foreign-#{Process.pid}-#{Random::Secure.hex(4)}"
+    dest = File.join("/tmp", name)
+    prepared = Process.run("podman",
+      ["run", "--rm", "--user", "1000:1000", "-v", "/tmp:/hosttmp", "docker.io/library/alpine",
+       "sh", "-c", "echo stale > /hosttmp/#{name} && chmod 644 /hosttmp/#{name}"],
+      output: Process::Redirect::Close, error: Process::Redirect::Close)
+    skip "podman could not prepare the foreign dest" unless prepared.success? && File.exists?(dest)
+
+    # HOME pinned to the scratch dir: the plugin's module.tmpdir
+    # (~/.ansible/tmp/ansible-tmp-...) is removed only when its staged
+    # temps moved out, and the failed ladder leaves them behind - keep
+    # that leak out of the developer's real home.
+    with_temp_dir do |home|
+      begin
+        result = PluginSpecHelper.run("openssh_keypair", {
+          "path"  => dest,
+          "type"  => "ed25519",
+          "state" => "present",
+          "force" => "true",
+        }, env: {"HOME" => home})
+
+        result["failed"].as_bool.must_equal(true)
+        msg = result["msg"].as_s
+        msg.starts_with?("Plugin execution failed: Unable to make '").must_equal(true)
+        msg.includes?("into to '#{dest}', failed final rename from '/tmp/.ansible_tmp").must_equal(true)
+        msg.ends_with?("#{name}'.").must_equal(true)
+        # The failed ladder leaves the foreign dest untouched.
+        File.read(dest).must_equal("stale\n")
+      ensure
+        # Neither the runner nor /tmp owns the dest, so the sticky bit
+        # blocks our own unlink - the foreign uid cleans up after itself.
+        Process.run("podman",
+          ["run", "--rm", "--user", "1000:1000", "-v", "/tmp:/hosttmp", "docker.io/library/alpine",
+           "rm", "-f", "/hosttmp/#{name}"],
+          output: Process::Redirect::Close, error: Process::Redirect::Close)
+      end
     end
   end
 end
