@@ -161,4 +161,47 @@ describe "include_vars search list from a meta dependency declares the declaring
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
+
+  it "does not search synthetic vars/ roots when the include_vars path starts with vars/" do
+    # Ansible's path_dwim_relative_stack skips the vars/ dirname join when
+    # the source already starts with vars/ (source_root == dirname), so
+    # include_vars: vars/present.yml must fail even when role/vars/vars/
+    # present.yml exists, and the Searched in: list must have no vars/vars/
+    # entries (issue #3778).
+    src_dir = PluginSpecHelper.tmp_path("include-vars-vars-prefixed")
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "tasks"))
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "vars", "vars"))
+    File.write(File.join(src_dir, "roles", "myrole", "vars", "vars", "present.yml"), "x: 1\n")
+    File.write(File.join(src_dir, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+      - name: iv
+        ansible.builtin.include_vars: "vars/present.yml"
+      - name: show
+        debug:
+          msg: "{{ x | default('UNSET') }}"
+      YAML
+    File.write(File.join(src_dir, "pb.yml"), <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        roles:
+          - myrole
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, File.join(src_dir, "pb.yml")], output: output, error: output, input: IO::Memory.new, chdir: src_dir)
+    status.success?.must_equal(false)
+    message = failed_include_vars_message(output.to_s)
+    message.must_match(/\ACould not find or access 'vars\/present\.yml'/)
+
+    role = File.expand_path(File.join(src_dir, "roles", "myrole"))
+    searched = message.split("\nSearched in:\n")[1].split(" on the Ansible")[0].split("\n\t").map(&.strip)
+    searched.must_equal([
+      "#{role}/vars/present.yml",
+      "#{role}/tasks/vars/present.yml",
+      "#{src_dir}/vars/present.yml",
+    ])
+    output.to_s.wont_include("vars/vars/present.yml")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
 end

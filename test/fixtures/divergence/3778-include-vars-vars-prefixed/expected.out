@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [r : inc] *****************************************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/roles/r/tasks/main.yml:1:3
+
+1 - name: inc
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "Could not find or access 'vars/missing.yml'\nSearched in:\n\t<WORK>/roles/r/vars/missing.yml\n\t<WORK>/roles/r/tasks/vars/missing.yml\n\t<WORK>/vars/missing.yml on the Ansible Controller.", "msg": "Task failed: Action failed: Unknown error."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
