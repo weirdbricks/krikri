@@ -1,0 +1,11 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg:
+          - "{{ 'http://x' is uri([]) }}"
+          - "{{ 'http://x' is uri({}) }}"
+          - "{{ 'http://x' is uri('') }}"
+          - "{{ 'http://x' is uri(false) }}"
+          - "{{ 'http://x' is uri(0) }}"
+          - "{{ 'https://x' is uri([]) }}"

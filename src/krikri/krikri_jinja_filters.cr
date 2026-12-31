@@ -667,7 +667,9 @@ module Krikri
     # semantics. *name* is the test name asked: "uri" accepts any
     # parseable string, "urn" additionally filters the lowercased `urn`
     # scheme, and "url" requires a non-empty netloc or a `file` scheme.
-    # *schemes* is the optional first argument (Python's `in` check).
+    # *schemes* is the optional first argument (Python's `in` check); a
+    # FALSY argument (empty list/dict/string, false, 0) is `not schemes`
+    # in Python, so it skips the membership check entirely.
     def self.uri_test(name : String, value : JSON::Any, schemes : JSON::Any?) : Bool
       # urlparse's _decode_args coerces any falsy non-string operand (0, 0.0,
       # false, empty list/dict) to '', so ansible-core accepts all of them
@@ -682,7 +684,7 @@ module Krikri
       parsed = uri_test_parse(text)
       return false unless parsed
       scheme, netloc = parsed
-      if schemes
+      if schemes && py_truthy(schemes)
         member = case wanted = schemes.raw
                  when String then wanted.includes?(scheme) # Python `in` on a string is substring
                  when Array  then wanted.any? { |entry| entry.raw.as?(String) == scheme }
@@ -2523,7 +2525,8 @@ module Krikri
       # scheme (`//host/x` and `'http://x:abc/'` are URLs - a bogus port
       # is only noticed lazily by urlparse's `.port` - while
       # `mailto:a@b` is not). A `schemes` argument filters membership the
-      # Python way (`x.scheme in schemes`).
+      # Python way (`not schemes or x.scheme in schemes`), so a falsy
+      # argument skips the check.
       {"uri", "urn", "url"}.each do |name|
         KrikriJinjaFilters.register_json_test(name) do |value, args, kwargs|
           KrikriJinjaFilters.uri_test(name, value, args[0]? || kwargs["schemes"]?)

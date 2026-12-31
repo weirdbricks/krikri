@@ -130,10 +130,26 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
       jinja_render(%({{ 'http://x' is uri({'https': 1}) }})).must_equal("False")
       jinja_render(%({{ 'ftp://x' is uri({'http': 1, 'ftp': 0}) }})).must_equal("True")
       jinja_render(%({{ 'HTTP://x' is uri({'http': 1}) }})).must_equal("True")
-      jinja_render(%({{ 'http://x' is uri({}) }})).must_equal("False")
       # A marked (non-string) key stands for a non-string value, which never
       # equals the scheme - same as Python's `in` on a dict with int keys.
       jinja_render(%({{ '1' is uri({1: 'a'}) }})).must_equal("False")
+    end
+
+    it "treats a falsy schemes argument as absent (issue #3841)" do
+      # uri.py's is_uri is `not schemes or x.scheme in schemes`, so any
+      # falsy argument (empty list/dict/string, false, 0) skips the
+      # membership check and every parseable URI passes. Live-verified vs
+      # ansible-core 2.21.6. An EMPTY mapping is falsy, so it belongs
+      # here, not in the #3842 key-membership test above.
+      jinja_render(%({{ 'http://x' is uri([]) }})).must_equal("True")
+      jinja_render(%({{ 'http://x' is uri({}) }})).must_equal("True")
+      jinja_render(%({{ 'http://x' is uri('') }})).must_equal("True")
+      jinja_render(%({{ 'http://x' is uri(false) }})).must_equal("True")
+      jinja_render(%({{ 'http://x' is uri(0) }})).must_equal("True")
+      jinja_render(%({{ 'https://x' is uri([]) }})).must_equal("True")
+      # A truthy schemes argument still filters.
+      jinja_render(%({{ 'http://x' is uri(['ftp']) }})).must_equal("False")
+      jinja_render(%({{ 'urn:x' is urn }})).must_equal("True")
     end
 
     it "strips leading C0-control and space characters before parsing (issue #3838)" do
