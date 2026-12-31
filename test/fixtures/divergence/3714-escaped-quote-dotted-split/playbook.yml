@@ -1,0 +1,22 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d:
+      'a\"b':
+        c: OK
+  tasks:
+    - name: escaped quote in dotted path key
+      ansible.builtin.debug:
+        msg: '{{ d["a\"b"].c }}'
+
+    - name: escaped quote literal method is string in when
+      ansible.builtin.debug:
+        msg: ok
+      when: '"A\".B".lower() is string'
+
+    - name: escaped quote literal split is sequence in when
+      ansible.builtin.debug:
+        msg: ok
+      when: '"a\".b".split(".") is sequence'

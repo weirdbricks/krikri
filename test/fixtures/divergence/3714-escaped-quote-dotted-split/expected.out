@@ -1,0 +1,21 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [escaped quote in dotted path key] ****************************************
+ok: [localhost] => {
+    "msg": "OK"
+}
+
+TASK [escaped quote literal method is string in when] **************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [escaped quote literal split is sequence in when] *************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

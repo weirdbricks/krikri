@@ -1080,7 +1080,7 @@ module Krikri
             # already ran a side-effecting lookup/query must not be probed:
             # real templates it once (issue #3679).
             if !Krikri.probe_has_side_effecting_call?(expr) &&
-               (failure = Krikri.strict_undefined_probe_failure(expr, @vars)) &&
+               (failure = Krikri.strict_undefined_probe_failure(expr, @vars, decode: @decode)) &&
                !failure.message.ends_with?("sequence was empty.")
               raise UndefinedVariableError.new(failure.message, failure.blamed_name)
             end
@@ -1932,7 +1932,7 @@ module Krikri
         # expression, so a side-effecting lookup/query must decline it:
         # real templates the expression once (issue #3679).
         if e.kind == KrikriJinja::ErrorKind::Undefined && !Krikri.probe_has_side_effecting_call?(expr)
-          if failure = Krikri.strict_undefined_probe_failure(expr, @vars)
+          if failure = Krikri.strict_undefined_probe_failure(expr, @vars, decode: @decode)
             raise UndefinedVariableError.new(failure.message, failure.blamed_name)
           end
         end
@@ -2439,7 +2439,7 @@ module Krikri
         # pass strict: true; `~` and mult/div keep the lenient default
         # (b6a5a157's deliberate scope boundary).
         if strict && (undefined_name = Krikri.undefined_filter_chain_source(expr, @vars))
-          strict_failure = Krikri.strict_undefined_failure(undefined_name, @vars)
+          strict_failure = Krikri.strict_undefined_failure(undefined_name, @vars, decode: @decode)
           raise PlusMinusOperandError.new(strict_failure.message, strict_failure.blamed_name)
         end
         value = resolve_plus_operand_literal(expr)
@@ -2503,7 +2503,7 @@ module Krikri
         end
 
         if resolved.nil? && strict && REGEX_BARE_VAR_REF.matches?(expr)
-          strict_failure = Krikri.strict_undefined_failure(expr, @vars)
+          strict_failure = Krikri.strict_undefined_failure(expr, @vars, decode: @decode)
           raise PlusMinusOperandError.new(strict_failure.message, strict_failure.blamed_name)
         end
 
@@ -2520,7 +2520,7 @@ module Krikri
           if @vars.has_key?(head)
             return JSON::Any.new(UNDEFINED_MARKER_SENTINEL)
           end
-          strict_failure = Krikri.strict_undefined_failure(head, @vars)
+          strict_failure = Krikri.strict_undefined_failure(head, @vars, decode: @decode)
           raise PlusMinusOperandError.new(strict_failure.message, strict_failure.blamed_name)
         end
 
@@ -3421,7 +3421,7 @@ module Krikri
       # turn an evaluator gap into a spurious task failure.
       private def bracket_index_failure(expr : String) : String?
         begin
-          Krikri.bracket_index_failure_message(expr, @vars)
+          Krikri.bracket_index_failure_message(expr, @vars, decode: @decode)
         rescue e
           Rerender.re_raise_recursion(e)
           nil
@@ -3684,7 +3684,7 @@ module Krikri
         # failure re-raises, so a filter's own empty-sequence/aggregate hint
         # ("No first item, ...") keeps the fallback's filter-plugin failure.
         if ex.kind == KrikriJinja::ErrorKind::Undefined && !Krikri.probe_has_side_effecting_call?(expr)
-          if failure = Krikri.strict_undefined_probe_failure(expr, @vars)
+          if failure = Krikri.strict_undefined_probe_failure(expr, @vars, decode: @decode)
             if failure.message.includes?("has no attribute") || failure.message.includes?("has no element") ||
                failure.message.matches?(/\A'[^']+' is undefined\z/)
               raise UndefinedVariableError.new(failure.message, failure.blamed_name)

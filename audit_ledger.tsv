@@ -2367,6 +2367,7 @@ test/fixtures/divergence/3705-ternary-number-grammar/	divergence-case	corpus:370
 test/fixtures/divergence/3711-read-paths-parse-fallback/	divergence-case	corpus:3711-read-paths-parse-fallback	pending	-	-	-	-	-
 test/fixtures/divergence/3712-read-paths-call-in-whole-value/	divergence-case	corpus:3712-read-paths-call-in-whole-value	pending	-	-	-	-	-
 test/fixtures/divergence/3713-bare-name-whole-value-read/	divergence-case	corpus:3713-bare-name-whole-value-read	pending	-	-	-	-	-
+test/fixtures/divergence/3714-escaped-quote-dotted-split/	divergence-case	corpus:3714-escaped-quote-dotted-split	pending	-	-	-	-	-
 test/fixtures/divergence/3715-computed-index-error-propagation/	divergence-case	corpus:3715-computed-index-error-propagation	pending	-	-	-	-	-
 test/fixtures/divergence/3718-comparison-bare-rescue-filter-error/	divergence-case	corpus:3718-comparison-bare-rescue-filter-error	pending	-	-	-	-	-
 test/fixtures/divergence/3721-unreachable-register-msg-prefix/	divergence-case	corpus:3721-unreachable-register-msg-prefix	pending	-	-	-	-	-
@@ -4378,6 +4379,7 @@ test/integration/divergence_cases/3705-ternary-number-grammar.cr	divergence-case
 test/integration/divergence_cases/3711-read-paths-parse-fallback.cr	divergence-case	corpus:3711-read-paths-parse-fallback	pending	-	-	-	-	-
 test/integration/divergence_cases/3712-read-paths-call-in-whole-value.cr	divergence-case	corpus:3712-read-paths-call-in-whole-value	pending	-	-	-	-	-
 test/integration/divergence_cases/3713-bare-name-whole-value-read.cr	divergence-case	corpus:3713-bare-name-whole-value-read	pending	-	-	-	-	-
+test/integration/divergence_cases/3714-escaped-quote-dotted-split.cr	divergence-case	corpus:3714-escaped-quote-dotted-split	pending	-	-	-	-	-
 test/integration/divergence_cases/3715-computed-index-error-propagation.cr	divergence-case	corpus:3715-computed-index-error-propagation	pending	-	-	-	-	-
 test/integration/divergence_cases/3718-comparison-bare-rescue-filter-error.cr	divergence-case	corpus:3718-comparison-bare-rescue-filter-error	pending	-	-	-	-	-
 test/integration/divergence_cases/3721-unreachable-register-msg-prefix.cr	divergence-case	corpus:3721-unreachable-register-msg-prefix	pending	-	-	-	-	-
