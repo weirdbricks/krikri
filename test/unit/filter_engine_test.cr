@@ -1493,6 +1493,15 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     end
   end
 
+  it "rekey_on_member raises Python's missing key argument error instead of searching for ''" do
+    input = JSON.parse(%([{"id": 1}]))
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.rekey_on_member' failed: " \
+      "rekey_on_member() missing 1 required positional argument: 'key'") do
+      engine.apply(input, "rekey_on_member")
+    end
+  end
+
   it "extract indexes into a container using the piped value" do
     vars_engine = engine_with("container", JSON.parse(%(["zero", "one", "two"])))
     vars_engine.apply(JSON::Any.new(1_i64), "extract(container)").as_s.must_equal("one")

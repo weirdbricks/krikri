@@ -1176,6 +1176,15 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     end
   end
 
+  it "rekey_on_member raises Python's missing key argument error instead of searching for ''" do
+    renderer = empty_renderer
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.rekey_on_member' failed: " \
+      "rekey_on_member() missing 1 required positional argument: 'key'") do
+      renderer.render!(%({{ [{"id": 1}] | rekey_on_member }}))
+    end
+  end
+
   it "extract indexes into a container using the piped value" do
     v = Hash(String, JSON::Any).new
     v["container"] = JSON.parse(%(["zero", "one", "two"]))
