@@ -17,6 +17,8 @@ require "./unknown_filter"
 require "./engine_plugin_argument_error"
 require "./plugin_helpers/python_codecs"
 require "./plugin_helpers/text_file_io"
+require "./plugin_helpers/template_directives"
+require "./plugin_helpers/template_metadata"
 
 module Krikri
   # Template Action Plugin
@@ -188,7 +190,7 @@ module Krikri
 
     # Set when the template's own leading `#jinja2:` directive line
     # failed Ansible's literal_eval/type validation (see
-    # #extract_jinja2_directive): the crash's Origin is the TEMPLATE
+    # PluginHelpers::TemplateDirectives.parse): the crash's Origin is the TEMPLATE
     # file, not the task's YAML, so it travels separately from
     # @render_error (crash_failure's #error_origin).
     @directive_error : String? = nil
@@ -205,15 +207,6 @@ module Krikri
     # boolean(strict=False) predicate instead of its demoted string text.
     @trim_blocks_param : String? = nil
     @lstrip_blocks_param : String? = nil
-
-    # Raised for an invalid `#jinja2:` directive value - Ansible's
-    # TemplateOverrides dataclass post-init validation (or ast.
-    # literal_eval) dying inside the template ACTION plugin. The message
-    # is the BARE "Syntax error in template: ..." text; ActionResult.
-    # crash_failure adds the "Task failed: " prefix the fatal dump
-    # carries while the [ERROR] block stays bare.
-    class Jinja2DirectiveError < Exception
-    end
 
     def execute : ActionResult
       if failure = ensure_type_string_failure
@@ -287,6 +280,8 @@ module Krikri
       if native = Krikri.non_string_scalar(src)
         src = Krikri.python_str_scalar(native)
       end
+      metadata_src = src
+      metadata_dest = template_metadata_dest
 
       # Ansible's own _find_needle/copy action wording for a missing
       # source: a RELATIVE src reports the full searched-paths list (the
@@ -383,12 +378,12 @@ module Krikri
       # normalized LF copy read `changed` (issue #2353). Verbatim content is
       # also what makes a non-UTF-8 source land byte-identical.
       would_render = template_engine_would_render?(template_content)
-      effective_newline_sequence = directive_newline_sequence_peek(template_content) || newline_sequence
+      effective_newline_sequence = PluginHelpers::TemplateDirectives.peek_newline_sequence(template_content) || newline_sequence
       protect_newlines = would_render && effective_newline_sequence != "\n"
       rendered_content = if would_render
                            source = template_content
                            source = escape_newline_mark(source) if protect_newlines
-                           render_template(source, src, protect_newlines)
+                           render_template(source, src, protect_newlines, metadata_src, metadata_dest)
                          else
                            template_content
                          end
@@ -598,45 +593,28 @@ module Krikri
     # halves are one templating operation, so the values prepared here must
     # still be attributable there.
     private def render_template(template_content : String, template_path : String,
-                                protect_newlines : Bool) : String?
+                                protect_newlines : Bool, metadata_src : String,
+                                metadata_dest : String?) : String?
       VarSubstitutor.with_prepared_value_scope do
-        render_template_body(template_content, template_path, protect_newlines)
+        render_template_body(template_content, template_path, protect_newlines, metadata_src, metadata_dest)
       end
     end
 
     private def render_template_body(template_content : String, template_path : String,
-                                     protect_newlines : Bool) : String?
-      directive, content = extract_jinja2_directive(template_content)
-      block_start = directive.block_start_string || delimiter_param("block_start_string", "{%")
-      block_end = directive.block_end_string || delimiter_param("block_end_string", "%}")
-      var_start = directive.variable_start_string || delimiter_param("variable_start_string", "{{")
-      var_end = directive.variable_end_string || delimiter_param("variable_end_string", "}}")
-      comment_start = directive.comment_start_string || delimiter_param("comment_start_string", "{#")
-      comment_end = directive.comment_end_string || delimiter_param("comment_end_string", "#}")
-      trim_blocks = case value = directive.trim_blocks
-                    when nil then jinja_bool_param(@trim_blocks_param, default: true)
-                    else          value
-                    end
-      lstrip_blocks = case value = directive.lstrip_blocks
-                      when nil then jinja_bool_param(@lstrip_blocks_param, default: false)
-                      else          value
-                      end
-      if directive.present?
-        unless [block_start, var_start, comment_start].uniq.size == 3
-          raise Jinja2DirectiveError.new(TemplateSyntaxErrorText.wrap("Block, variable and comment start strings must be different."))
-        end
-      end
-      options = KrikriJinja::LexerOptions.new(
-        block_start: block_start,
-        block_end: block_end,
-        var_start: var_start,
-        var_end: var_end,
-        comment_start: comment_start,
-        comment_end: comment_end,
-        trim_blocks: trim_blocks,
-        lstrip_blocks: lstrip_blocks,
-        keep_trailing_newline: directive.keep_trailing_newline || false
-      )
+                                     protect_newlines : Bool, metadata_src : String,
+                                     metadata_dest : String?) : String?
+      directive, content = PluginHelpers::TemplateDirectives.parse(template_content)
+      option_texts = {
+        "block_start_string"    => delimiter_param("block_start_string", "{%"),
+        "block_end_string"      => delimiter_param("block_end_string", "%}"),
+        "variable_start_string" => delimiter_param("variable_start_string", "{{"),
+        "variable_end_string"   => delimiter_param("variable_end_string", "}}"),
+        "comment_start_string"  => delimiter_param("comment_start_string", "{#"),
+        "comment_end_string"    => delimiter_param("comment_end_string", "#}"),
+        "trim_blocks"           => jinja_bool_param(@trim_blocks_param, default: true).to_s,
+        "lstrip_blocks"         => jinja_bool_param(@lstrip_blocks_param, default: false).to_s,
+      }
+      options = PluginHelpers::TemplateDirectives.lexer_options(option_texts, directive)
       content = rewrite_jinja_compat(content) unless custom_delimiters?(options)
       @render_lexer_options = options
 
@@ -668,7 +646,7 @@ module Krikri
       end
 
       search_stack = extend_ansible_search_path(template_path)
-      template_scope = prepare_template_vars_json(template_path, parsed_template)
+      template_scope = prepare_template_vars_json(template_path, parsed_template, metadata_src, metadata_dest)
       template_vars = template_scope.vars
 
       # The read deprecations this file's AST names trip are emitted once
@@ -749,13 +727,13 @@ module Krikri
       # every frame whose code ran is covered by the full AST walk.
       emit_template_deprecation_probes(parsed_template, template_vars, template_path, failed: false)
       rendered
-    rescue ex : Jinja2DirectiveError
+    rescue ex : PluginHelpers::TemplateDirectives::Error
       # The template's own `#jinja2:` directive line failed validation
-      # (see #extract_jinja2_directive) - carried separately from
-      # @render_error so execute can give it the crash shape (fatal
+      # (see PluginHelpers::TemplateDirectives.parse) - carried separately
+      # from @render_error so execute can give it the crash shape (fatal
       # "Task failed: ..." wrapper, template-file Origin) instead of the
       # generic "Failed to render template: ..." wording.
-      @directive_error = ex.message
+      @directive_error = TemplateSyntaxErrorText.wrap(ex.message || "")
       nil
     rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
       # The VAR pre-render (prepare_template_vars_json) raises this unwrapped
@@ -2555,7 +2533,9 @@ module Krikri
     # names BY NAME, and those resolve lazily instead of widening the eager
     # preparation back to the whole scope (issue #2945).
     private def prepare_template_vars_json(template_path : String,
-                                           template : KrikriJinja::Nodes::TemplateNode? = nil) : TemplateRenderScope
+                                           template : KrikriJinja::Nodes::TemplateNode? = nil,
+                                           metadata_src : String = template_path,
+                                           metadata_dest : String? = nil) : TemplateRenderScope
       prepared_names = prepared_var_names(template)
       substitutor = VarSubstitutor.new(vars: @vars)
       # Strict-undefined COLLECTION for this render's walk (defer_unresolved
@@ -2610,6 +2590,10 @@ module Krikri
         engine_vars[key] = prepared_values unless lazy
       end
 
+      metadata = PluginHelpers::TemplateMetadata.generate(metadata_src, template_path,
+        include_ansible_managed: !@vars.has_key?("ansible_managed"),
+        dest_path: metadata_dest)
+
       # Real ansible's observed behaviour (issue #727): delegate_to
       # re-points @host (and ansible_host/template_host) at the
       # delegated-to machine, but inventory_hostname stays the play's
@@ -2617,20 +2601,26 @@ module Krikri
       # still sees the remote host's inventory name.
       vars["inventory_hostname"] = JSON::Any.new(host_name)
       vars["ansible_host"] = JSON::Any.new(@host.name)
-      vars["ansible_managed"] = JSON::Any.new("Ansible managed")
-      vars["template_host"] = JSON::Any.new(@host.name)
-      vars["template_path"] = JSON::Any.new(template_path)
-      vars["template_fullpath"] = JSON::Any.new(File.expand_path(template_path))
-      vars["template_run_date"] = JSON::Any.new(Time.utc.to_s("%Y-%m-%d %H:%M:%S UTC"))
+      vars["template_host"] = JSON::Any.new(metadata.host)
+      vars["template_path"] = JSON::Any.new(metadata.path)
+      vars["template_fullpath"] = JSON::Any.new(metadata.fullpath)
+      vars["template_uid"] = metadata.uid
+      vars["template_destpath"] = metadata.destpath
+      vars["template_run_date"] = template_metadata_datetime(metadata.run_date)
+      if mtime = metadata.mtime
+        vars["template_mtime"] = template_metadata_datetime(mtime)
+      end
+      if managed = metadata.ansible_managed
+        vars["ansible_managed"] = JSON::Any.new(managed)
+      end
       # Real's template action never injects the controller os.environ as
       # `environment`; @vars already carries the task's environment keyword
       # magic value (issue #3733).
-      vars["template_destpath"] = JSON::Any.new(@params["dest"]) if @params["dest"]?
       vars["vars"] = JSON::Any.new(vars.dup)
       return TemplateRenderScope.new(vars, vars) if unread_names.empty?
       {"inventory_hostname", "ansible_host", "ansible_managed", "template_host",
-       "template_path", "template_fullpath", "template_run_date",
-       "template_destpath"}.each do |key|
+       "template_path", "template_fullpath", "template_uid", "template_mtime",
+       "template_run_date", "template_destpath"}.each do |key|
         if value = vars[key]?
           engine_vars[key] = value
         end
@@ -2660,6 +2650,35 @@ module Krikri
         whole
       }
       TemplateRenderScope.new(vars, engine_vars, resolver, whole_scope)
+    end
+
+    # Python str() of the task's dest argument after Ansible's
+    # ensure_type('dest', 'string'): a non-string YAML scalar (dest: true)
+    # becomes "True", and an explicit null is no dest at all.
+    private def template_metadata_dest : String?
+      raw = @params["dest"]?
+      return nil if raw.nil? || raw == Krikri::NONE_SENTINEL
+      if native = Krikri.non_string_scalar(raw)
+        Krikri.python_str_scalar(native)
+      else
+        raw
+      end
+    end
+
+    # Real's generate_ansible_template_vars hands the template a naive local
+    # datetime; the engine scope decodes this temporal wire marker back into
+    # a JinjaDateTime::DateTime host object (Python str(datetime) text and
+    # .year/.strftime methods), not a plain string.
+    private def template_metadata_datetime(time : Time) : JSON::Any
+      text = PluginHelpers::TemplateMetadata.format_datetime(time)
+      iso = time.to_s("%Y-%m-%dT%H:%M:%S")
+      microsecond = time.nanosecond // 1000
+      iso += ".#{microsecond.to_s.rjust(6, '0')}" if microsecond != 0
+      fields = [time.year, time.month, time.day, time.hour, time.minute] of Int32
+      fields << time.second if time.second != 0 || microsecond != 0
+      fields << microsecond if microsecond != 0
+      repr = "datetime.datetime(#{fields.join(", ")})"
+      JSON::Any.new(Krikri.datetime_wire_marker(iso, text, repr))
     end
 
     # Prepares one stored value for the engine scope: the hostvars magic per
@@ -2815,7 +2834,7 @@ module Krikri
     # Jinja2 defaults, because Ansible merges them into the same override
     # set the gate consults.
     private def template_engine_would_render?(content : String) : Bool
-      return true if content.starts_with?(JINJA2_DIRECTIVE_PREFIX)
+      return true if content.starts_with?(PluginHelpers::TemplateDirectives::PREFIX)
       [delimiter_param("variable_start_string", "{{"),
        delimiter_param("block_start_string", "{%"),
        delimiter_param("comment_start_string", "{#")].any? { |marker| content.includes?(marker) }
@@ -2889,249 +2908,6 @@ module Krikri
       options.block_start != "{%" || options.block_end != "%}" ||
         options.var_start != "{{" || options.var_end != "}}" ||
         options.comment_start != "{#" || options.comment_end != "#}"
-    end
-
-    # Parses a leading `#jinja2: key:value, key2:value2` directive line
-    # (only recognized at the template's literal start, matching
-    # Ansible) into the full TemplateOverrides field set, and returns the
-    # template content with that line removed. Every failure Ansible's
-    # TemplateOverrides._extract_template_overrides raises - missing
-    # newline, empty pair, missing separator, unknown key, ast.literal_eval
-    # failure, or dataclass type validation - becomes a
-    # Jinja2DirectiveError carrying the bare "Syntax error in template: ..."
-    # text, so the executor emits the template-file Origin crash shape. No
-    # directive line at all returns an absent directive and the template
-    # unchanged.
-    #
-    # The VALUE goes through Ansible's own pipeline: ast.literal_eval on
-    # the raw text (each pair as it is read), then TemplateOverrides'
-    # dataclass post-init type validation in field declaration order - so
-    # a quoted string where a bool is required dies with "Syntax error in
-    # template: TemplateOverrides.trim_blocks must be <class 'bool'>
-    # instead of <class 'str'>" (the quoted-`"true"` header
-    # apolloclark.packetbeat's packetbeat-6.6.yml carries, round 1500121).
-    # A value literal_eval cannot parse at all (bare lowercase `true`, an
-    # identifier, ...) is real's "malformed node or string" ValueError -
-    # whose message embeds a per-process <ast.Name object at 0x...> address
-    # real itself can never reproduce across runs, so the address here is a
-    # stable placeholder and only the wording/class is matched.
-    JINJA2_DIRECTIVE_PREFIX = "#jinja2:"
-
-    # TemplateOverrides' dataclass field declaration order. Its post-init
-    # validator walks the fields in this order, so a header with several
-    # wrong-typed values reports the first field in this list no matter
-    # which order the header listed the pairs in (issue #2467:
-    # billyrayvalentine.squid's lstrip_blocks/trim_blocks header names
-    # trim_blocks because that field comes first).
-    JINJA2_DIRECTIVE_FIELDS = {
-      "block_start_string", "block_end_string",
-      "variable_start_string", "variable_end_string",
-      "comment_start_string", "comment_end_string",
-      "line_statement_prefix", "line_comment_prefix",
-      "trim_blocks", "lstrip_blocks",
-      "newline_sequence", "keep_trailing_newline",
-    }
-
-    private struct Jinja2Directive
-      getter? present : Bool
-      getter block_start_string : String?
-      getter block_end_string : String?
-      getter variable_start_string : String?
-      getter variable_end_string : String?
-      getter comment_start_string : String?
-      getter comment_end_string : String?
-      getter line_statement_prefix : String?
-      getter line_comment_prefix : String?
-      getter trim_blocks : Bool?
-      getter lstrip_blocks : Bool?
-      getter newline_sequence : String?
-      getter keep_trailing_newline : Bool?
-
-      def initialize(@present : Bool = false,
-                     @block_start_string : String? = nil,
-                     @block_end_string : String? = nil,
-                     @variable_start_string : String? = nil,
-                     @variable_end_string : String? = nil,
-                     @comment_start_string : String? = nil,
-                     @comment_end_string : String? = nil,
-                     @line_statement_prefix : String? = nil,
-                     @line_comment_prefix : String? = nil,
-                     @trim_blocks : Bool? = nil,
-                     @lstrip_blocks : Bool? = nil,
-                     @newline_sequence : String? = nil,
-                     @keep_trailing_newline : Bool? = nil)
-      end
-    end
-
-    # Reads only a valid `newline_sequence` out of the header without
-    # validating the rest of it, so the render can decide whether to protect
-    # variable-value newlines before the directive parser runs (and raises)
-    # inside the render. Any malformed header renders nil here and is
-    # reported by #extract_jinja2_directive.
-    private def directive_newline_sequence_peek(template : String) : String?
-      return nil unless template.starts_with?(JINJA2_DIRECTIVE_PREFIX)
-      eol = template.index('\n')
-      return nil unless eol
-      line = template[JINJA2_DIRECTIVE_PREFIX.size...eol].chomp('\r')
-      result : String? = nil
-      line.split(',').each do |pair|
-        key, sep, value = pair.partition(':')
-        next if sep.empty? || key.strip != "newline_sequence"
-        raw = value.strip
-        next unless python_literal_kind(raw) == "str"
-        seq = LookupPlugins.parse_template_directive_value(raw)
-        result = seq if ["\n", "\r\n", "\r"].includes?(seq)
-      end
-      result
-    end
-
-    private def extract_jinja2_directive(template : String) : {Jinja2Directive, String}
-      unless template.starts_with?(JINJA2_DIRECTIVE_PREFIX)
-        return {Jinja2Directive.new, template}
-      end
-
-      eol = template.index('\n')
-      unless eol
-        raise directive_error("Missing newline after '#{JINJA2_DIRECTIVE_PREFIX}' override.")
-      end
-
-      line = template[JINJA2_DIRECTIVE_PREFIX.size...eol].chomp('\r')
-      rest = template[(eol + 1)..]
-      literals = Hash(String, String).new
-      pairs = line.empty? ? [""] : line.split(',')
-      pairs.each do |pair|
-        if pair.strip.empty?
-          raise directive_error("Empty '#{JINJA2_DIRECTIVE_PREFIX}' override pair not allowed.")
-        end
-        unless pair.includes?(':')
-          raise directive_error("Missing key-value separator `:` in '#{JINJA2_DIRECTIVE_PREFIX}' override pair #{python_repr_string(pair)}.")
-        end
-        key, _, value = pair.partition(':')
-        key = key.strip
-        unless JINJA2_DIRECTIVE_FIELDS.includes?(key)
-          raise directive_error("Invalid '#{JINJA2_DIRECTIVE_PREFIX}' override key #{python_repr_string(key)}.")
-        end
-        literals[key] = directive_literal!(value.strip)
-      end
-
-      directive = Jinja2Directive.new(
-        present: true,
-        block_start_string: directive_string_field("block_start_string", literals),
-        block_end_string: directive_string_field("block_end_string", literals),
-        variable_start_string: directive_string_field("variable_start_string", literals),
-        variable_end_string: directive_string_field("variable_end_string", literals),
-        comment_start_string: directive_string_field("comment_start_string", literals),
-        comment_end_string: directive_string_field("comment_end_string", literals),
-        line_statement_prefix: directive_string_field("line_statement_prefix", literals, allow_none: true),
-        line_comment_prefix: directive_string_field("line_comment_prefix", literals, allow_none: true),
-        trim_blocks: directive_bool_field("trim_blocks", literals),
-        lstrip_blocks: directive_bool_field("lstrip_blocks", literals),
-        newline_sequence: directive_newline_sequence_field(literals),
-        keep_trailing_newline: directive_bool_field("keep_trailing_newline", literals)
-      )
-      {directive, rest}
-    end
-
-    private def directive_error(detail : String) : Jinja2DirectiveError
-      Jinja2DirectiveError.new(TemplateSyntaxErrorText.wrap(detail))
-    end
-
-    # ast.literal_eval's own failure, raised while the header is still being
-    # read - see #extract_jinja2_directive for why that pass comes before
-    # the dataclass validation.
-    private def directive_literal!(raw : String) : String
-      return raw if python_literal_kind(raw)
-      raise directive_error(DIRECTIVE_MALFORMED_LITERAL)
-    end
-
-    private def directive_string_field(key : String, literals : Hash(String, String), allow_none : Bool = false) : String?
-      raw = literals[key]?
-      return nil unless raw
-      kind = python_literal_kind(raw)
-      return LookupPlugins.parse_template_directive_value(raw) if kind == "str"
-      return nil if allow_none && kind == "NoneType"
-      expected = allow_none ? "<class 'str'> or <class 'NoneType'>" : "<class 'str'>"
-      raise directive_error("TemplateOverrides.#{key} must be #{expected} instead of <class '#{kind}'>")
-    end
-
-    private def directive_bool_field(key : String, literals : Hash(String, String)) : Bool?
-      raw = literals[key]?
-      raw ? directive_bool!(key, raw) : nil
-    end
-
-    # The dataclass type check for one already-parsed bool-typed field:
-    # returns the bool for True/False, raises Jinja2DirectiveError (real's
-    # message verbatim) for a parsed-but-wrong-typed value.
-    private def directive_bool!(key : String, raw : String) : Bool
-      case kind = python_literal_kind(raw)
-      when "bool"
-        raw == "True"
-      when nil
-        raise directive_error(DIRECTIVE_MALFORMED_LITERAL)
-      else
-        raise directive_error("TemplateOverrides.#{key} must be <class 'bool'> instead of <class '#{kind}'>")
-      end
-    end
-
-    private def directive_newline_sequence_field(literals : Hash(String, String)) : String?
-      raw = literals["newline_sequence"]?
-      return nil unless raw
-      kind = python_literal_kind(raw)
-      if kind == "str"
-        value = LookupPlugins.parse_template_directive_value(raw)
-        return value if ["\n", "\r\n", "\r"].includes?(value)
-      end
-      repr = kind == "str" ? python_repr_string(LookupPlugins.parse_template_directive_value(raw)) : raw
-      raise directive_error("TemplateOverrides.newline_sequence must be one of ('\\n', '\\r\\n', '\\r') instead of #{repr}")
-    end
-
-    # Python's repr() of a string, for the header error messages that embed
-    # {pair!r} / {key!r}.
-    private def python_repr_string(value : String) : String
-      quote = value.includes?('\'') && !value.includes?('"') ? '"' : '\''
-      String.build do |io|
-        io << quote
-        value.each_char do |char|
-          case char
-          when '\\'  then io << "\\\\"
-          when '\n'  then io << "\\n"
-          when '\r'  then io << "\\r"
-          when '\t'  then io << "\\t"
-          when quote then io << '\\' << quote
-          else            io << char
-          end
-        end
-        io << quote
-      end
-    end
-
-    # The literal_eval ValueError's text with the unmatchable address
-    # placeholder (see this method group's comment above).
-    DIRECTIVE_MALFORMED_LITERAL = "malformed node or string on line 1: <ast.Name object at 0x000000000000>"
-
-    # ast.literal_eval's accepted scalar shapes, by the Python TYPE NAME
-    # the dataclass validator would report (dict/list/tuple included for
-    # completeness - a container value fails the bool check the same way).
-    private def python_literal_kind(raw : String) : String?
-      case raw
-      when "True", "False" then "bool"
-      when "None"          then "NoneType"
-      else
-        if (raw.starts_with?('"') && raw.ends_with?('"') && raw.size >= 2) ||
-           (raw.starts_with?('\'') && raw.ends_with?('\'') && raw.size >= 2)
-          "str"
-        elsif raw.starts_with?('{') && raw.ends_with?('}')
-          "dict"
-        elsif raw.starts_with?('[') && raw.ends_with?(']')
-          "list"
-        elsif raw.starts_with?('(') && raw.ends_with?(')')
-          "tuple"
-        elsif raw.matches?(/\A[+-]?\d+\z/)
-          "int"
-        elsif raw.matches?(/\A[+-]?(\d+\.\d*|\.\d+)([eE][+-]?\d+)?\z/) || raw.matches?(/\A[+-]?\d+[eE][+-]?\d+\z/)
-          "float"
-        end
-      end
     end
 
     # Text-level Jinja compat rewrites applied before parsing: `.join(` /

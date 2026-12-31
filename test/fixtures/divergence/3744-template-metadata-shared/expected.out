@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template metadata vars] **************************************************
+changed: [localhost]
+
+TASK [cat rendered metadata] ***************************************************
+changed: [localhost]
+
+TASK [show rendered metadata] **************************************************
+ok: [localhost] => {
+    "rendered.stdout": "UID_DEF=True\nUID_TYPE=str\nMTIME_DEF=True\nMTIME_TYPE=datetime\nRUN_DEF=True\nRUN_TYPE=datetime\nPATH=templates/meta.j2\nDEST=<WORK>/out-meta.txt\nMANAGED=MYMANAGED"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
