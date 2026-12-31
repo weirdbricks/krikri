@@ -4222,13 +4222,16 @@ module Krikri
         end
         field_spec = args[0]? || kwargs["subelements"]? ||
                      subelements_failure("subelements() missing 1 required positional argument: 'subelements'")
-        fields = subelements_fields(field_spec)
-        skip_missing = py_truthy(args[1]? || kwargs["skip_missing"]? || JSON::Any.new(false))
+        # Real's filter body checks the obj type before the field spec, so an
+        # invalid obj wins even when the field is also invalid (issue #3807:
+        # `'x' | subelements(5)` reports the obj refusal, not the field one).
         element_list = case raw = value.raw
                        when Hash  then raw.values
                        when Array then raw
                        else            subelements_failure("obj must be a list of dicts or a nested dict")
                        end
+        fields = subelements_fields(field_spec)
+        skip_missing = py_truthy(args[1]? || kwargs["skip_missing"]? || JSON::Any.new(false))
         results = [] of JSON::Any
         element_list.each do |element|
           values = element

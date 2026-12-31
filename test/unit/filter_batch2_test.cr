@@ -192,6 +192,18 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
       filter_batch2_jinja_render("{{ [{'a': [1]}] | subelements(subelements='a', skip_missing=true) }}")
         .must_equal("[[{'a': [1]}, 1]]")
     end
+
+    # Real's filter body validates the obj type before the field spec, so an
+    # invalid obj is reported even when the field is invalid too (issue #3807).
+    it "reports the obj refusal before the field refusal when both are invalid" do
+      result = filter_batch2_jinja_render("{{ 'x' | subelements(5) }}")
+      result.must_include("obj must be a list of dicts or a nested dict")
+    end
+
+    it "still reports the field refusal when only the field is invalid" do
+      result = filter_batch2_jinja_render("{{ [{'a': [1]}] | subelements(5) }}")
+      result.must_include("subelements must be a list or a string")
+    end
   end
 
   describe "trivial aliases (P2.13)" do
