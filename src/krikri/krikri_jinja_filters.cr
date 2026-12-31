@@ -3903,15 +3903,39 @@ module Krikri
                   # shuffle (only list/str/dict operands are permuted).
                   next value
                 end
-        if seed && !seed.raw.nil?
-          # Python's bool subclasses int, so Random(True) seeds with 1
-          # rather than the string "True" (which hashes differently).
-          rng = case raw_seed = seed.raw
-                when Int64                    then PyRandom.new(raw_seed)
-                when Bool                     then PyRandom.new(raw_seed ? 1_i64 : 0_i64)
-                when KrikriJinja::BigIntValue then PyRandom.new(BigInt.new(raw_seed.value))
-                else                               PyRandom.new(py_str(seed))
-                end
+        # Python's `if seed:` (mathstuff.py's randomize_list) is truthiness,
+        # not nil-check: 0, False, "" and the empty containers are falsy and
+        # fall back to unseeded random.shuffle, so two shuffle(0) calls differ
+        # run to run (issue #3668). JSON::Any(0)/false/"" are truthy objects
+        # in Crystal, so the raw value's Python truthiness decides.
+        rng : PyRandom? = nil
+        if (s = seed)
+          case raw_seed = s.raw
+          when Nil
+            # shuffle(none): no seed, like shuffle() without one.
+          when Bool
+            # Python's bool subclasses int, so Random(True) seeds with 1
+            # rather than the string "True" (which hashes differently);
+            # False is falsy, so it never seeds.
+            rng = raw_seed ? PyRandom.new(1_i64) : nil
+          when Int64
+            rng = PyRandom.new(raw_seed) unless raw_seed == 0
+          when KrikriJinja::BigIntValue
+            rng = PyRandom.new(BigInt.new(raw_seed.value)) unless raw_seed.zero?
+          when Float64
+            # A truthy float seeds through the string form, as before.
+            rng = PyRandom.new(py_str(s)) unless raw_seed == 0.0
+          when String
+            rng = PyRandom.new(py_str(s)) unless raw_seed.empty?
+          when Array
+            rng = PyRandom.new(py_str(s)) unless raw_seed.empty?
+          when Hash
+            rng = PyRandom.new(py_str(s)) unless raw_seed.empty?
+          else
+            rng = PyRandom.new(py_str(s))
+          end
+        end
+        if rng
           (items.size - 1).downto(1) do |i|
             j = rng.randbelow(i + 1)
             items[i], items[j] = items[j], items[i]
