@@ -1,0 +1,17 @@
+
+PLAY [web1] ********************************************************************
+
+TASK [render] ******************************************************************
+changed: [web1]
+
+TASK [ansible.builtin.command] *************************************************
+changed: [web1]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [web1] => {
+    "rendered.stdout": "ansible_host=127.0.0.1"
+}
+
+PLAY RECAP *********************************************************************
+web1                       : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,11 @@
+# Issue #3782: template action keeps the inventory ansible_host.
+- hosts: web1
+  gather_facts: false
+  tasks:
+    - name: render
+      ansible.builtin.template:
+        src: t.j2
+        dest: "{{ playbook_dir }}/out.txt"
+    - ansible.builtin.command: "cat {{ playbook_dir }}/out.txt"
+      register: rendered
+    - ansible.builtin.debug: var=rendered.stdout
