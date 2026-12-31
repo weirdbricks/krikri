@@ -1,0 +1,11 @@
+---
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d:
+      "\0i:42": present
+  tasks:
+    - name: condition literal NUL lookup
+      debug:
+        msg: "MATCHED"
+      when: 'd[''\x00i:42''] is defined'

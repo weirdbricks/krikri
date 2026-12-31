@@ -1379,8 +1379,13 @@ describe Krikri::ConditionalEvaluator do
           "The test plugin 'ansible.builtin.contains' failed: " \
           "'in <string>' requires string as left operand, not #{type_name}")
       end
-      # An unresolvable bare name keeps the resolver's lenient verdict.
-      Krikri::ConditionalEvaluator.evaluate("str_abc is contains(undef_var)", v).must_equal(true)
+      # An unresolvable bare name fails the condition the way real ansible
+      # does (live-verified vs 2.21.6: the task fails with "Error while
+      # evaluating conditional: 'undef_var' is undefined") - the shared
+      # resolver raises UndefinedVariableError for it.
+      assert_raises(Krikri::ConditionalEvaluator::UndefinedVariableError) do
+        Krikri::ConditionalEvaluator.evaluate("str_abc is contains(undef_var)", v)
+      end
     end
 
     it "evaluates 'is exists' / 'is file' / 'is directory' / 'is link' / 'is link_exists' against the CONTROLLER's filesystem" do
