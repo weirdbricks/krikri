@@ -1701,16 +1701,19 @@ module Krikri
           end
           delegate_to_jinja_filter("permutations", value, kwargs, positional)
         when "rekey_on_member"
-          # rekey_on_member(member, duplicates='error') - Ansible
+          # rekey_on_member(data, key, duplicates='error') - Ansible
           # filter: converts a list of dicts into a dict keyed by each
-          # element's own `member` field value.
+          # element's own `key` field value.
           #
           # Delegates to the ONE native krikri-jinja `rekey_on_member`
           # registration via #delegate_to_jinja_filter. The shared
           # FilterCore core implements ansible's semantics: dict input
-          # iterates its values, missing member keys and non-dict items
+          # iterates its values, missing key fields and non-dict items
           # fail, and `duplicates=` accepts only 'error'/'overwrite'.
-          positional, kwargs = split_positional_and_kwargs(filter_args, ["member", "duplicates"])
+          # any_kwarg so an unknown keyword (e.g. `member=`, #3808)
+          # reaches the registration, which reads `key=` and refuses any
+          # other keyword the way CPython does.
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
           delegate_to_jinja_filter("rekey_on_member", value, kwargs, positional)
         when "extract"
           # extract(container, morekeys=None) - Ansible filter:

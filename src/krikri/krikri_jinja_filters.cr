@@ -4285,7 +4285,11 @@ module Krikri
       end
 
       KrikriJinjaFilters.register_json_filter("rekey_on_member") do |value, args, kwargs|
-        member = py_str(args[0]? || kwargs["member"]? || JSON::Any.new(""))
+        if unknown = kwargs.keys.find { |k| !{"key", "duplicates"}.includes?(k) }
+          raise_plugin_failure("filter", "ansible.builtin.rekey_on_member",
+            "rekey_on_member() got an unexpected keyword argument '#{unknown}'")
+        end
+        member = py_str(args[0]? || kwargs["key"]? || JSON::Any.new(""))
         duplicates = py_str(args[1]? || kwargs["duplicates"]? || JSON::Any.new("error"))
         begin
           VariableSubstitutor::FilterCore.rekey_on_member(value, member, duplicates)

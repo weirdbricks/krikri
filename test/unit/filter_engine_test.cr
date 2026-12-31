@@ -1470,6 +1470,21 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     result["a"].as_h["v"].as_i.must_equal(2)
   end
 
+  it "rekey_on_member reads the key= keyword" do
+    input = JSON.parse(%([{"name": "a", "v": 1}]))
+    result = engine.apply(input, "rekey_on_member(key='name')").as_h
+    result["a"].as_h["v"].as_i.must_equal(1)
+  end
+
+  it "rekey_on_member refuses an unknown keyword like member=" do
+    input = JSON.parse(%([{"name": "a", "v": 1}]))
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.rekey_on_member' failed: " \
+      "rekey_on_member() got an unexpected keyword argument 'member'") do
+      engine.apply(input, "rekey_on_member(member='name')")
+    end
+  end
+
   it "extract indexes into a container using the piped value" do
     vars_engine = engine_with("container", JSON.parse(%(["zero", "one", "two"])))
     vars_engine.apply(JSON::Any.new(1_i64), "extract(container)").as_s.must_equal("one")
