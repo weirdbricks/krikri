@@ -2411,6 +2411,7 @@ test/fixtures/divergence/3754-remote-tmp-makedirs-mode/	divergence-case	corpus:3
 test/fixtures/divergence/3755-file-attributes-lsattr-sbin/	divergence-case	corpus:3755-file-attributes-lsattr-sbin	pending	-	-	-	-	-
 test/fixtures/divergence/3756-copy-preserve-special-mode-bits/	divergence-case	corpus:3756-copy-preserve-special-mode-bits	pending	-	-	-	-	-
 test/fixtures/divergence/3759-quoted-string-param-marker/	divergence-case	corpus:3759-quoted-string-param-marker	pending	-	-	-	-	-
+test/fixtures/divergence/3760-quoted-alias-json-string/	divergence-case	corpus:3760-quoted-alias-json-string	pending	-	-	-	-	-
 test/fixtures/divergence/3761-fetch-nonregular-src-over-ssh/	divergence-case	corpus:3761-fetch-nonregular-src-over-ssh	pending	-	-	-	-	-
 test/fixtures/divergence/3762-python-shim-nested-options/	divergence-case	corpus:3762-python-shim-nested-options	pending	-	-	-	-	-
 test/fixtures/divergence/3763-lazy-copy-method-owner/	divergence-case	corpus:3763-lazy-copy-method-owner	pending	-	-	-	-	-
@@ -4434,6 +4435,7 @@ test/integration/divergence_cases/3754-remote-tmp-makedirs-mode.cr	divergence-ca
 test/integration/divergence_cases/3755-file-attributes-lsattr-sbin.cr	divergence-case	corpus:3755-file-attributes-lsattr-sbin	pending	-	-	-	-	-
 test/integration/divergence_cases/3756-copy-preserve-special-mode-bits.cr	divergence-case	corpus:3756-copy-preserve-special-mode-bits	pending	-	-	-	-	-
 test/integration/divergence_cases/3759-quoted-string-param-marker.cr	divergence-case	corpus:3759-quoted-string-param-marker	pending	-	-	-	-	-
+test/integration/divergence_cases/3760-quoted-alias-json-string.cr	divergence-case	corpus:3760-quoted-alias-json-string	pending	-	-	-	-	-
 test/integration/divergence_cases/3761-fetch-nonregular-src-over-ssh.cr	divergence-case	corpus:3761-fetch-nonregular-src-over-ssh	pending	-	-	-	-	-
 test/integration/divergence_cases/3762-python-shim-nested-options.cr	divergence-case	corpus:3762-python-shim-nested-options	pending	-	-	-	-	-
 test/integration/divergence_cases/3763-lazy-copy-method-owner.cr	divergence-case	corpus:3763-lazy-copy-method-owner	pending	-	-	-	-	-
@@ -5433,6 +5435,7 @@ test/unit/filter_engine_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/filter_name_sync_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/filter_to_uuid_namespace_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/find_age_size_parse_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/find_bracketed_literal_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/find_mode_filter_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/find_python_helpers_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/firewalld_command_test.cr	test-unit	-	pending	-	-	-	-	-

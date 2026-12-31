@@ -2,6 +2,10 @@ require "../minitest_helper"
 require "file_utils"
 require "digest"
 
+private PROJECT_ROOT_3760 = File.expand_path("../..", __DIR__)
+private BINARY_3760       = File.join(PROJECT_ROOT_3760, "bin", "krikri-playbook")
+private INVENTORY_3760    = File.join(PROJECT_ROOT_3760, "test", "fixtures", "inventory-explicit-localhost.ini")
+
 # The classic suite built the fixture tree once in before_suite under a
 # shared spec/tmp/find; minitest runs tests concurrently, so a private
 # def hands every test its own tmp_path subtree (built fresh).
@@ -557,20 +561,48 @@ describe "find plugin" do
     end
   end
 
-  it "accepts a paths: that rendered as a bracketed list-of-one string, not just a comma-separated string" do
-    # Real bug found benchmarking robertdebock.unowned_files (round
-    # 111): `paths: "{{ unowned_files_directories }}"` where the
-    # variable is a real single-element list - this codebase's plugin
-    # params are always plain strings, so a `{{ }}`-templated list
-    # variable renders to its own bracketed text form
-    # (`["/some/dir"]`) rather than the bare path. Naively splitting
-    # that on "," treated the WHOLE bracketed text as one literal path
-    # ("not a directory"), so the loop over matched files never
-    # iterated at all. Same bug class as apt.cr/package.cr/dnf.cr's own
-    # `parse_package_names`.
-    result = PluginSpecHelper.run("find", {"paths" => %(["#{tmp_dir}"]), "patterns" => "*.txt"})
+  it "treats a bracketed JSON-looking paths string as one literal member, never a decoded array" do
+    # The robertdebock.unowned_files round-111 bug (`paths:
+    # "{{ unowned_files_directories }}"` rendering to bracketed text) is
+    # covered by the executor typing a whole-value template's resolved
+    # list natively - see the playbook-level test below. Issue #3760
+    # removed the plugin-side bracketed-JSON decode entirely: real
+    # ansible-core's check_type_list only comma-splits a STRING, so a
+    # caller handing find the literal '["<dir>"]' gets one path member
+    # that is not a directory, never the decoded directory.
+    literal = %(["#{tmp_dir}"])
+    result = PluginSpecHelper.run("find", {"paths" => literal, "patterns" => "*.txt"})
 
-    paths_of(result).must_equal([File.join(tmp_dir, "a.txt")])
+    result["matched"].as_i64.must_equal(0)
+    result["skipped_paths"].as_h.has_key?(literal).must_equal(true)
+  end
+
+  it "matches a paths: whole-value template resolving to a real list (robertdebock.unowned_files shape)" do
+    dir = tmp_dir
+    playbook = File.tempname("find-list-template", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          find_dirs: ["#{dir}"]
+        tasks:
+          - name: find through a templated list
+            ansible.builtin.find:
+              paths: "{{ find_dirs }}"
+              patterns: "*.txt"
+            register: found
+          - name: report
+            ansible.builtin.debug:
+              msg: "matched={{ found.matched }}"
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY_3760, ["-i", INVENTORY_3760, playbook], output: output, error: output)
+    text = output.to_s
+    File.delete(playbook) if File.exists?(playbook)
+
+    status.success?.must_equal(true, text)
+    text.includes?("matched=1").must_equal(true, text)
   end
 
   describe "follow:" do

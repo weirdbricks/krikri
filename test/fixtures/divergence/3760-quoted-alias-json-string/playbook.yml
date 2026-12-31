@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: find free-form alias with bracketed string
+      find: path='["/tmp/krikri-issue-3760-no-such-dir"]'
+      register: found
+      ignore_errors: true
+    - debug:
+        msg: "matched={{ found.matched | default('ERR') }} msg={{ found.msg | default('') }}"

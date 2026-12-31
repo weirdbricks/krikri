@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [find free-form alias with bracketed string] ******************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "matched=0 msg=Not all paths examined, check warnings for details"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Skipped '["/tmp/krikri-issue-3760-no-such-dir"]' path due to this access issue: '["/tmp/krikri-issue-3760-no-such-dir"]' is not a directory
