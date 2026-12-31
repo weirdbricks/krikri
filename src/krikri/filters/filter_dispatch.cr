@@ -2028,7 +2028,11 @@ module Krikri
           # spellings of the options (query/amount/index/offset/test/
           # delimiter, issue #3798) resolve through the same helpers.
           positional, kwargs = split_filter_args_with_kwargs(filter_args)
-          case filter_name.rpartition('.').last
+          short_name = filter_name.rpartition('.').last
+          if detail = IpAddrCore.unsupported_kwargs_message(short_name, kwargs.keys)
+            raise Krikri::FilterPluginError.new(PluginFailure.message("filter", filter_name, detail), detail)
+          end
+          case short_name
           when "ipaddr"
             IpAddrCore.ipaddr(value, resolved_family_option_text(kwargs, "query", positional[0]?))
           when "ipv4"

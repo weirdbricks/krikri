@@ -370,6 +370,36 @@ describe Krikri::IpAddrCore do
     engine.apply(j("192.168.1.1"), "ansible.utils.ipmath(1, amount=5)").must_equal(j("192.168.1.6"))
   end
 
+  it "rejects unknown keyword arguments like ansible.utils' argspec validator (issue #3799)" do
+    engine = Krikri::VariableSubstitutor::FilterEngine.new
+    {
+      {"ipaddr", "192.168.1.1", "bogus=1", "['bogus. Supported parameters include: alias, query, value, version.']"},
+      {"ipmath", "192.168.1.1", "5, bogus=1", "['bogus. Supported parameters include: amount, value.']"},
+      {"ip4_hex", "192.168.1.5", "bogus='x'", "['bogus. Supported parameters include: arg, delimiter.']"},
+      {"ipv4", "192.168.1.1", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+      {"ipv6", "2001:db8::1", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+      {"ipsubnet", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: index, query, value.']"},
+      {"next_nth_usable", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: offset, value.']"},
+      {"previous_nth_usable", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: offset, value.']"},
+      {"network_in_network", "192.168.0.0/16", "bogus=1", "['bogus. Supported parameters include: test, value.']"},
+      {"network_in_usable", "192.168.0.0/16", "bogus=1", "['bogus. Supported parameters include: test, value.']"},
+      {"nthhost", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+      {"ipwrap", "2001:db8::1", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+    }.each do |(name, value, call, detail)|
+      ex = assert_raises(Krikri::FilterPluginError) do
+        engine.apply(j(value), "ansible.utils.#{name}(#{call})")
+      end
+      ex.message.must_equal("The filter plugin 'ansible.utils.#{name}' failed: #{detail}")
+    end
+  end
+
+  it "keeps every documented keyword option accepted (issue #3799)" do
+    engine = Krikri::VariableSubstitutor::FilterEngine.new
+    engine.apply(j("192.168.1.1"), "ansible.utils.ipaddr(query='address')").must_equal(j("192.168.1.1"))
+    engine.apply(j("192.168.1.1/24"), "ansible.utils.ipaddr(version=4)").must_equal(j("192.168.1.1/24"))
+    engine.apply(j("192.168.1.1/24"), "ansible.utils.ipaddr(alias='ipaddr')").must_equal(j("192.168.1.1/24"))
+  end
+
   it "normalizes an address input to its network before branching (issue #3798)" do
     # The real plugin re-parses through netaddr.IPNetwork(v).cidr and
     # recomputes vtype from the NORMALIZED value: '192.168.1.1/24'

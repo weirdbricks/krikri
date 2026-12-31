@@ -1,0 +1,15 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: ipaddr unknown kwarg
+      debug:
+        msg: "{{ '192.168.1.1' | ansible.utils.ipaddr(bogus=1) }}"
+      ignore_errors: true
+    - name: ipmath unknown kwarg
+      debug:
+        msg: "{{ '192.168.1.1' | ansible.utils.ipmath(5, bogus=1) }}"
+      ignore_errors: true
+    - name: ip4_hex unknown kwarg
+      debug:
+        msg: "{{ '192.168.1.5' | ansible.utils.ip4_hex(bogus='x') }}"
+      ignore_errors: true
