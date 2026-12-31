@@ -1,4 +1,5 @@
 require "./executor"
+require "../loop_item_keys"
 require "../lookup_replay"
 require "../filetree_lookup"
 require "../lookups/subelements_lookup"
@@ -2214,7 +2215,7 @@ module Krikri
       tagged_item_paths : Array(Array(Array(String))),
       source_tether : Bool = false,
       emit_when_error : Bool = true,
-    ) : Array(JSON::Any)?
+    ) : NamedTuple(items: Array(JSON::Any)?, payload_items: Array(JSON::Any))
       host_name = host.name
       source_tagged_values = VarSubstitutor.take_pending_loop_source_tagged_values
       begin
@@ -2256,12 +2257,17 @@ module Krikri
         # can point at that element instead of the loop keyword's first one
         # (issue #2001).
         failing_item_index : Int32? = nil
-        rendered_items = VarSubstitutor.with_loop_item_render_op(pass_op) do
+        rendered = VarSubstitutor.with_loop_item_render_op(pass_op) do
           VarSubstitutor.with_preparing_loop_source_containers(nested_containers, vars_context, host_name) do
             VarSubstitutor.with_preparing_loop_source_container(task.loop_kw.template, vars_context, host_name) do
               if unsafe_items
                 loop_items.each { tagged_item_paths << (source_tether ? [WHOLE_ITEM_PATH] : [] of Array(String)) }
-                loop_items
+                # Unsafe-derived items are already the payload form (their
+                # whole source was one direct reference - no mapping key
+                # was lifted into a key field, and a marked field would be
+                # replaced by its own text, a no-op), so both representations
+                # are the same array.
+                {items: loop_items, payload_items: loop_items}
               else
                 # Real's templar drops an Omit value out of the container
                 # holding it during template finalization, so a loop-source
@@ -2272,22 +2278,28 @@ module Krikri
                 # run iterates only the two that are not the configured one
                 # (issue #2470).
                 collected_items = [] of JSON::Any
+                collected_payloads = [] of JSON::Any
                 loop_items.each_with_index do |item, index|
                   failing_item_index = index
-                  rendered, tagged_paths = VarSubstitutor.with_fact_read_probe { deep_render_item(item, vars_context, host_name) }
-                  next if rendered.as_s? == OMIT_SENTINEL
+                  rendered_item, tagged_paths = VarSubstitutor.with_fact_read_probe { deep_render_item(item, vars_context, host_name) }
+                  next if rendered_item.as_s? == OMIT_SENTINEL
                   tagged_item_paths << (source_tether ? tagged_paths + [WHOLE_ITEM_PATH] : tagged_paths)
-                  collected_items << rendered
+                  collected_items << rendered_item
+                  # The result-payload twin of the rendered item (issue
+                  # #3786): a mapping-key-derived key field keeps its raw
+                  # text there, everything else stays rendered.
+                  collected_payloads << loop_item_payload_form(item, rendered_item)
                 end
-                collected_items
+                {items: collected_items, payload_items: collected_payloads}
               end
             end
           end
         end
+        rendered_items = rendered[:items]
         mark_unsafe_loop_items(rendered_items) if unsafe_items
         seed_source_tagged_item_paths(rendered_items, tagged_item_paths, source_tagged_values)
         seed_stored_tagged_item_paths(task, vars_context, host_name, rendered_items, tagged_item_paths)
-        rendered_items
+        {items: rendered_items, payload_items: rendered[:payload_items]}
       rescue ex : UndefinedVariableError
         # Same A/B/C scoping as resolve_loop_items_or_raise above
         # (redhat_sap.sap_hana_hsr): this is the rescue the
@@ -2318,7 +2330,7 @@ module Krikri
             # Anything else is a programming error and propagates.
             false
           end
-          return nil if skippable
+          return {items: nil, payload_items: [] of JSON::Any} if skippable
         end
         err = when_error_for(ex)
         err.failing_item_index = failing_item_index
@@ -2550,7 +2562,7 @@ module Krikri
       tagged_item_paths : Array(Array(Array(String))),
       take_tether : Bool = true,
       emit_when_error : Bool = true,
-    ) : Array(JSON::Any)?
+    ) : NamedTuple(items: Array(JSON::Any)?, payload_items: Array(JSON::Any))
       source_tether = take_tether ? VarSubstitutor.take_loop_source_fact_tether : false
       with_loop_source_site(task) do
         render_loop_items_strict_or_raise(task, loop_items, vars_context, host, tagged_item_paths, source_tether, emit_when_error: emit_when_error)
@@ -2570,6 +2582,7 @@ module Krikri
 
     private record PreparedLoopItems,
       items : Array(JSON::Any)? = nil,
+      payload_items : Array(JSON::Any) = [] of JSON::Any,
       tagged_item_paths : Array(Array(Array(String))) = [] of Array(Array(String)),
       error : WhenEvaluationError? = nil,
       loop_error_chain_emitted : Bool = false,
@@ -2594,32 +2607,45 @@ module Krikri
       enclosing_conditional_false : Bool = false,
       emit_when_error : Bool = true,
     ) : PreparedLoopItems
-      tagged_item_paths = [] of Array(Array(String))
-      loop_items = begin
-        resolve_task_loop_items(task, host, vars_context, enclosing_conditional_false: enclosing_conditional_false)
-      rescue ex : LoopTypeError | LoopLookupError
-        emit_loop_source_error_block(task, ex)
-        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: ex)
-      rescue ex : WhenEvaluationError
-        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: ex)
+      # One loop pipeline's mapping-key provenance window (issue #3786):
+      # the source resolution's with_dict/dict2items marks and the item
+      # render's payload-form pass (render_loop_items_strict_or_raise)
+      # consult within it, and the window closes with the pipeline - a
+      # mark never leaks into another task's literal loop items.
+      Krikri::LoopItemKeys.with_item_key_marks do
+        tagged_item_paths = [] of Array(Array(String))
+        loop_items = begin
+          resolve_task_loop_items(task, host, vars_context, enclosing_conditional_false: enclosing_conditional_false)
+        rescue ex : LoopTypeError | LoopLookupError
+          emit_loop_source_error_block(task, ex)
+          return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: ex)
+        rescue ex : WhenEvaluationError
+          return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: ex)
+        end
+        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths) unless loop_items
+        rendered = begin
+          render_task_loop_items(task, host, vars_context, loop_items, tagged_item_paths, emit_when_error: emit_when_error)
+        rescue ex : LoopLookupError
+          emit_loop_source_error_block(task, ex)
+          return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: ex)
+        rescue ex : WhenEvaluationError
+          err = loop_render_failure_error(task, host, ex)
+          return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: err, loop_error_chain_emitted: true)
+        end
+        rendered_items = rendered[:items]
+        if rendered_items.nil?
+          return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, item_render_skipped: true)
+        end
+        payload_items = rendered[:payload_items]
+        if task.loop_kw.items_needs_flatten?
+          rendered_items, tagged_item_paths = flatten_with_aligned_item_tags(rendered_items, tagged_item_paths)
+          # The payload twins flatten the same way: a flatten only ever
+          # splits LIST items, and a payload twin never changes an item's
+          # top-level shape, so the two arrays stay index-aligned.
+          payload_items = flatten_with_items_one_level(payload_items)
+        end
+        PreparedLoopItems.new(items: rendered_items, payload_items: payload_items, tagged_item_paths: tagged_item_paths)
       end
-      return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths) unless loop_items
-      rendered_items = begin
-        render_task_loop_items(task, host, vars_context, loop_items, tagged_item_paths, emit_when_error: emit_when_error)
-      rescue ex : LoopLookupError
-        emit_loop_source_error_block(task, ex)
-        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: ex)
-      rescue ex : WhenEvaluationError
-        err = loop_render_failure_error(task, host, ex)
-        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: err, loop_error_chain_emitted: true)
-      end
-      if rendered_items.nil?
-        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, item_render_skipped: true)
-      end
-      if task.loop_kw.items_needs_flatten?
-        rendered_items, tagged_item_paths = flatten_with_aligned_item_tags(rendered_items, tagged_item_paths)
-      end
-      PreparedLoopItems.new(items: rendered_items, tagged_item_paths: tagged_item_paths)
     end
 
     private def loop_item_render_failure(task : Task, ex : Exception) : WhenEvaluationError
@@ -2733,6 +2759,7 @@ module Krikri
       loop_items : Array(JSON::Any),
       exec_host : Host = host,
       tagged_item_paths : Array(Array(Array(String))) = [] of Array(Array(String)),
+      payload_items : Array(JSON::Any) = [] of JSON::Any,
     )
       # An empty loop means the task skips cleanly - Ansible resolves
       # a looped task's module per-item inside _execute_internal, so with
@@ -3039,7 +3066,7 @@ module Krikri
               end
             end
             item_results[idx] = result
-            complete_sequential_loop_item(state, task, host, rendered_items, item, idx, result, nil, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, item_deprecations, label_base_context)
+            complete_sequential_loop_item(state, task, host, rendered_items, item, idx, result, nil, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, item_deprecations, label_base_context, payload_items[idx]?)
           end
         end
       rescue ex : Exception
@@ -3058,7 +3085,7 @@ module Krikri
       if batched
         attach_looped_item_result_deprecations(item_results, item_deprecation_ranges, item_deprecations)
       end
-      finish_looped_task(task, host, rendered_items, item_results, fact_hosts, base_vars_context, delegate_hosts, skipped_items, tagged_item_paths, item_deprecations, item_deprecation_ranges, state, !batched, label_base_context)
+      finish_looped_task(task, host, rendered_items, item_results, fact_hosts, base_vars_context, delegate_hosts, skipped_items, tagged_item_paths, item_deprecations, item_deprecation_ranges, state, !batched, label_base_context, payload_items)
     end
 
     # Files each iteration's own controller-side deprecation entries on that
@@ -3100,13 +3127,14 @@ module Krikri
                                               fact_hosts : Array(Host), base_vars_context : Hash(String, JSON::Any),
                                               delegate_hosts : Array(Host), tagged_item_paths : Array(Array(Array(String))),
                                               item_deprecations : Array(ResultDisplay::PendingDeprecation),
-                                              label_base_context : Hash(String, JSON::Any)?) : Nil
+                                              label_base_context : Hash(String, JSON::Any)?,
+                                              payload_item : JSON::Any? = nil) : Nil
       pending = ResultDisplay.take_task_deprecation_capture
       item_deprecations.concat(pending)
       if result
         ResultDisplay.attach_result_deprecations(result, ResultDisplay.result_deprecations_in_range(pending, 0, pending.size))
       end
-      process_looped_item(state, task, host, loop_items, item, idx, result, skipped, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, pending, label_base_context)
+      process_looped_item(state, task, host, loop_items, item, idx, result, skipped, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, pending, label_base_context, payload_item)
     end
 
     # Whether execute_looped_task can send every surviving item through
@@ -3602,7 +3630,15 @@ module Krikri
     # item's result line lands before the next item's own output (ansible's
     # _run_loop sends each item callback as it finishes); the batched path
     # calls it once the shared round trip has finished.
-    private def process_looped_item(state : LoopFinishState, task : Task, host : Host, loop_items : Array(JSON::Any), item : JSON::Any, idx : Int32, result : JSON::Any?, skipped : SkippedLoopItem?, fact_hosts : Array(Host)?, base_vars_context : Hash(String, JSON::Any)?, delegate_hosts : Array(Host)?, tagged_item_paths : Array(Array(Array(String)))?, held : Array(ResultDisplay::PendingDeprecation), label_base_context : Hash(String, JSON::Any)?) : Nil
+    private def process_looped_item(state : LoopFinishState, task : Task, host : Host, loop_items : Array(JSON::Any), item : JSON::Any, idx : Int32, result : JSON::Any?, skipped : SkippedLoopItem?, fact_hosts : Array(Host)?, base_vars_context : Hash(String, JSON::Any)?, delegate_hosts : Array(Host)?, tagged_item_paths : Array(Array(Array(String)))?, held : Array(ResultDisplay::PendingDeprecation), label_base_context : Hash(String, JSON::Any)?, payload_item : JSON::Any? = nil) : Nil
+      # The result-payload twin of *item* (issue #3786): every field of
+      # the payload's item binding - the registered per-item result, the
+      # display dumps and the skip entries - carries this, whose
+      # mapping-key-derived key field keeps the raw text the way ansible's
+      # untemplated result export does. *item* itself (the rendered one)
+      # stays the source of the label, the no_log verdicts and the error
+      # chains, matching real's templar-mediated reads.
+      payload = payload_item || item
       unless held.empty?
         ResultDisplay.defer_captured_deprecations_for_display(held)
       end
@@ -3641,7 +3677,7 @@ module Krikri
         # prints nothing when exporting the item result raises (the
         # `displayed` verdict above, issue #2378).
         unless Krikri::Oneline.enabled? || !item_displayed
-          puts "skipping: [#{connection_host}] => (item=#{shown}) #{skipped_loop_item_suffix_for(task, skipped.false_condition || task.when_condition, item, idx, no_log: item_no_log, host_name: host.name)}".colorize(:cyan)
+          puts "skipping: [#{connection_host}] => (item=#{shown}) #{skipped_loop_item_suffix_for(task, skipped.false_condition || task.when_condition, payload, idx, no_log: item_no_log, host_name: host.name)}".colorize(:cyan)
         end
         # Real records EVERY iterated item in the registered `results`,
         # the when:-false ones included - dropping them left a later
@@ -3649,7 +3685,7 @@ module Krikri
         # printing a single bare `skipping:` where Ansible prints one line
         # per skipped item (konstruktoid.hardening's audit loop over an
         # earlier all-skipped loop's results).
-        state.results << JSON::Any.new(loop_item_skip_result(task, item, idx, skipped.false_condition, skipped.deprecations, host.name))
+        state.results << JSON::Any.new(loop_item_skip_result(task, payload, idx, skipped.false_condition, skipped.deprecations, host.name))
         return
       end
 
@@ -3704,7 +3740,7 @@ module Krikri
         item_no_log = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
         item_shown = item_no_log ? "(censored due to no_log)" : item_label
         unless Krikri::Oneline.enabled?
-          puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, loop_var_for(task, host.name), module_name: task.module_name, no_log: item_no_log)}".colorize(:cyan)
+          puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, payload, loop_var_for(task, host.name), module_name: task.module_name, no_log: item_no_log)}".colorize(:cyan)
         end
       else
         state.executed_count += 1
@@ -3781,7 +3817,7 @@ module Krikri
             "msg"              => JSON::Any.new(unreachable_msg),
             "unreachable"      => JSON::Any.new(true),
           })
-          append_loop_item_bindings(task, dump.as_h, item, idx, host.name)
+          append_loop_item_bindings(task, dump.as_h, payload, idx, host.name)
           # Real's per-item dump strips the exception the block above
           # already displayed (only the aggregate fatal's own results
           # array keeps it).
@@ -3838,7 +3874,7 @@ module Krikri
         # stash_finalization_error_block) - print it in iteration order,
         # just before this item's failed line, where Ansible puts it.
         TaskExecutor.flush_deferred_finalization_error_block(result)
-        ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, base_vars_context), item_label: item_label, ignore_errors: resolve_failure_ignore_errors(task, result, base_vars_context), no_log: resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host), module_name: task.module_name, delegate_target: delegate_target, source_task: task, loop_item: item, loop_var_name: loop_var_for(task, host.name), loop_index_var: index_var_for(task, host.name), loop_index: idx)
+        ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, base_vars_context), item_label: item_label, ignore_errors: resolve_failure_ignore_errors(task, result, base_vars_context), no_log: resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host), module_name: task.module_name, delegate_target: delegate_target, source_task: task, loop_item: payload, loop_var_name: loop_var_for(task, host.name), loop_index_var: index_var_for(task, host.name), loop_index: idx)
       end
 
       result_hash = result.as_h.dup
@@ -3856,7 +3892,7 @@ module Krikri
       # normalize!'s loop-item restack to move ansible_loop_var/item
       # ahead of the payload and the derived lines last (issue #2657).
       result_hash = with_command_lines_augmented(JSON::Any.new(result_hash)).as_h
-      append_loop_item_bindings(task, result_hash, item, idx, host.name)
+      append_loop_item_bindings(task, result_hash, payload, idx, host.name)
       state.results << JSON::Any.new(result_hash)
     end
 
@@ -3864,7 +3900,7 @@ module Krikri
     # both the batched and one-at-a-time paths) so register:/notify:/
     # stats/halt bookkeeping stays byte-identical regardless of which
     # transport produced the results.
-    private def finish_looped_task(task : Task, host : Host, loop_items : Array(JSON::Any), item_results : Array(JSON::Any?), fact_hosts : Array(Host)? = nil, base_vars_context : Hash(String, JSON::Any)? = nil, delegate_hosts : Array(Host)? = nil, skipped_items : Hash(Int32, SkippedLoopItem) = Hash(Int32, SkippedLoopItem).new, tagged_item_paths : Array(Array(Array(String)))? = nil, item_deprecations : Array(ResultDisplay::PendingDeprecation) = [] of ResultDisplay::PendingDeprecation, item_deprecation_ranges : Array(Tuple(Int32, Int32)?) = [] of Tuple(Int32, Int32)?, state : LoopFinishState = LoopFinishState.new, items_already_processed : Bool = false, label_base_context : Hash(String, JSON::Any)? = nil) : Nil
+    private def finish_looped_task(task : Task, host : Host, loop_items : Array(JSON::Any), item_results : Array(JSON::Any?), fact_hosts : Array(Host)? = nil, base_vars_context : Hash(String, JSON::Any)? = nil, delegate_hosts : Array(Host)? = nil, skipped_items : Hash(Int32, SkippedLoopItem) = Hash(Int32, SkippedLoopItem).new, tagged_item_paths : Array(Array(Array(String)))? = nil, item_deprecations : Array(ResultDisplay::PendingDeprecation) = [] of ResultDisplay::PendingDeprecation, item_deprecation_ranges : Array(Tuple(Int32, Int32)?) = [] of Tuple(Int32, Int32)?, state : LoopFinishState = LoopFinishState.new, items_already_processed : Bool = false, label_base_context : Hash(String, JSON::Any)? = nil, payload_items : Array(JSON::Any) = [] of JSON::Any) : Nil
       label_base_context ||= task.loop_kw.label ? (base_vars_context || build_vars_context(task, host)) : nil
       # The blocks each iteration raised (see execute_looped_task's capture
       # window) display with THAT item's own result, after its module
@@ -3878,7 +3914,7 @@ module Krikri
       unless items_already_processed
         loop_items.each_with_index do |item, idx|
           held = loop_item_held_deprecations(all_item_deprecations, item_deprecation_ranges, idx) || [] of ResultDisplay::PendingDeprecation
-          process_looped_item(state, task, host, loop_items, item, idx, item_results[idx], skipped_items[idx]?, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, held, label_base_context)
+          process_looped_item(state, task, host, loop_items, item, idx, item_results[idx], skipped_items[idx]?, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, held, label_base_context, payload_items[idx]?)
         end
       end
       results = state.results
@@ -4275,6 +4311,28 @@ module Krikri
       entry["false_condition"] = false_condition
       append_loop_item_bindings(task, entry, item, idx, host_name)
       entry
+    end
+
+    # The result-payload form of one loop item (issue #3786): real's result
+    # export carries the BOUND lookup object in the payload's `item` field,
+    # which for with_dict/dict2items holds the raw mapping key (the export
+    # serializes it without templating), while every other field - and the
+    # bound item the label and module args read - carries the rendered
+    # form. Returns *rendered* unchanged unless one of its top-level fields
+    # holds a mapping-key-marked raw string (see LoopItemKeys), in which
+    # case that one field keeps the raw text in the payload copy.
+    private def loop_item_payload_form(raw_item : JSON::Any, rendered_item : JSON::Any) : JSON::Any
+      raw_hash = raw_item.as_h?
+      rendered_hash = rendered_item.as_h?
+      return rendered_item unless raw_hash && rendered_hash
+      converted : Hash(String, JSON::Any)? = nil
+      raw_hash.each do |field, raw_value|
+        next unless (key_text = raw_value.as_s?) && Krikri::LoopItemKeys.item_key_marked?(field, key_text)
+        next unless rendered_hash.has_key?(field)
+        converted ||= rendered_hash.dup
+        converted[field] = raw_value
+      end
+      converted ? JSON::Any.new(converted) : rendered_item
     end
 
     # The loop bindings real appends to EVERY registered per-item result -

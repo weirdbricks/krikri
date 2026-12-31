@@ -1,0 +1,17 @@
+
+PLAY [local] *******************************************************************
+
+TASK [show loop item key] ******************************************************
+[ERROR]: Task failed: Action failed: boom
+Origin: <WORK>/playbook.yml:21:7
+
+19         enabled: true
+20   tasks:
+21     - name: show loop item key
+         ^ column 7
+
+failed: [localhost] (item={'key': 'pgdg94', 'value': {'file': 'pgdg-94-centos', 'enabled': True}}) => {"ansible_loop_var": "item", "changed": false, "item": {"key": "pgdg{{ pgdg_version|replace(old='.', new='') }}", "value": {"enabled": true, "file": "pgdg-94-centos"}}, "msg": "boom"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

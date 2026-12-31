@@ -15,6 +15,15 @@ describe Krikri::LoopResolver do
       items.map(&.["key"].as_s).must_equal(["a", "b"])
       items.map(&.["value"].as_s).must_equal(["1", "2"])
     end
+
+    it "registers each key as mapping-key provenance (issue #3786)" do
+      # Distinctive texts: the mark set is process-global and minitest
+      # randomizes order, so no test may rely on another's marks.
+      Krikri::LoopResolver.with_dict({"{{ krikri-test-3786-key }}" => s("1")})
+
+      Krikri::LoopItemKeys.item_key_marked?("key", "{{ krikri-test-3786-key }}").must_equal(true)
+      Krikri::LoopItemKeys.item_key_marked?("value", "{{ krikri-test-3786-key }}").must_equal(false)
+    end
   end
 
   describe ".with_nested" do
@@ -241,5 +250,32 @@ describe Krikri::LoopResolver do
       Krikri::LoopResolver.sequence_term_type_name(
         JSON::Any.new({"a" => JSON::Any.new(1_i64)}), plain_number: true).must_equal("_AnsibleLazyTemplateDict")
     end
+  end
+end
+
+# Top-level (not nested in the LoopResolver describe): minitest's nested
+# describe would inherit a spec class name this file's structure does not
+# define. Distinctive mark texts keep the order-randomized suite clean.
+describe Krikri::LoopItemKeys do
+  it "keeps the key field's name part of the mark" do
+    key = "{{ krikri-test-3786-field }}"
+    Krikri::LoopItemKeys.mark_item_key("k", key)
+
+    Krikri::LoopItemKeys.item_key_marked?("key", key).must_equal(false)
+    Krikri::LoopItemKeys.item_key_marked?("k", key).must_equal(true)
+  end
+
+  it "scopes marks to one loop pipeline window" do
+    key = "{{ krikri-test-3786-scoped }}"
+
+    Krikri::LoopItemKeys.with_item_key_marks do
+      Krikri::LoopItemKeys.item_key_marked?("key", key).must_equal(false)
+      Krikri::LoopResolver.with_dict({key => s("1")})
+      Krikri::LoopItemKeys.item_key_marked?("key", key).must_equal(true)
+    end
+
+    # The window closed with the pipeline: the mark placed inside it is
+    # gone, so a later task's literal loop items can never inherit it.
+    Krikri::LoopItemKeys.item_key_marked?("key", key).must_equal(false)
   end
 end

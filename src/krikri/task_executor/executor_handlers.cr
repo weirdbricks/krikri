@@ -646,6 +646,10 @@ module Krikri
       # flow through HandlerRunner's halt/display, not finish_single_task.
       prepared = prepare_loop_items(handler, host, loop_source_vars_context(handler, host, vars_context), emit_when_error: false)
       loop_items = prepared.items
+      # The result-payload twins of the items (issue #3786) - carried to
+      # the per-item result bindings the same way the regular-task path
+      # carries them.
+      payload_items = prepared.payload_items
       # Items are rendered before binding, like the regular-task loop
       # path, so a static templated list binds (and displays) the
       # rendered value, never the raw `{{ }}` source (issue #2276).
@@ -691,7 +695,7 @@ module Krikri
                  if handler.include_tasks?
                    execute_handler_include_loop(handler, host, vars_context, items)
                  else
-                   execute_handler_loop(handler, host, vars_context, items)
+                   execute_handler_loop(handler, host, vars_context, items, payload_items)
                  end
                else
                  execute_handler_plugin_once(handler, host, vars_context)
@@ -773,6 +777,7 @@ module Krikri
       host : Host,
       base_vars_context : Hash(String, JSON::Any),
       loop_items : Array(JSON::Any),
+      payload_items : Array(JSON::Any) = [] of JSON::Any,
     ) : JSON::Any
       # *loop_items* arrive already strictly rendered and with_items:-
       # flattened from prepare_loop_items in #execute_handler_internal.
@@ -813,6 +818,11 @@ module Krikri
         sleep_before_loop_item(handler, host, idx)
         vars_context = base_vars_context.dup
         bind_loop_item(vars_context, handler, host, item, idx)
+        # The result-payload twin of *item* (issue #3786): the registered
+        # per-item entries carry it - a mapping-key-derived key field keeps
+        # the raw text, like ansible's untemplated result export. The label
+        # and the no_log/ignore verdicts keep reading the rendered *item*.
+        payload = payload_items[idx]? || item
 
         result = execute_handler_plugin_once(handler, host, vars_context)
         merge_ansible_facts(host, result, handler.module_name.ends_with?("set_fact"), handler)
@@ -837,7 +847,7 @@ module Krikri
               "msg"              => JSON::Any.new(unreachable_msg),
               "unreachable"      => JSON::Any.new(true),
             })
-            append_loop_item_bindings(handler, dump.as_h, item, idx, host.name)
+            append_loop_item_bindings(handler, dump.as_h, payload, idx, host.name)
             puts "failed: [#{host.name}] (item=#{include_item_display_label(handler, item, vars_context, host)}) => #{ResultDisplay.python_json_dump(dump)}".colorize(:red)
             unreachable_entries << unreachable_loop_entry(dump)
           end
@@ -850,7 +860,7 @@ module Krikri
         if Krikri::Oneline.enabled?
           entry = result.as_h.dup
           strip_private_result_keys(entry)
-          entry[loop_var || "item"] = item unless item.raw.nil?
+          entry[loop_var || "item"] = payload unless payload.raw.nil?
           entry["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
           if index_var
             entry[index_var] = JSON::Any.new(idx.to_i64)
@@ -864,7 +874,7 @@ module Krikri
         any_changed ||= Krikri.result_changed_flag(result)
         any_failed ||= Krikri.result_failed_flag(result)
         TaskExecutor.flush_deferred_finalization_error_block(result)
-        ResultDisplay.display_result(host, result, resolve_task_diff_mode(handler, base_vars_context), item_label: include_item_display_label(handler, item, vars_context, host), ignore_errors: resolve_task_ignore_errors(handler, base_vars_context), no_log: resolve_task_no_log(handler, base_vars_context), module_name: handler.module_name, delegate_target: delegate_display_target(handler, host, base_vars_context), source_task: handler, loop_item: item, loop_var_name: loop_var, loop_index_var: index_var, loop_index: idx)
+        ResultDisplay.display_result(host, result, resolve_task_diff_mode(handler, base_vars_context), item_label: include_item_display_label(handler, item, vars_context, host), ignore_errors: resolve_task_ignore_errors(handler, base_vars_context), no_log: resolve_task_no_log(handler, base_vars_context), module_name: handler.module_name, delegate_target: delegate_display_target(handler, host, base_vars_context), source_task: handler, loop_item: payload, loop_var_name: loop_var, loop_index_var: index_var, loop_index: idx)
       end
 
       # A loop with any transport-level item is the handler's UNREACHABLE

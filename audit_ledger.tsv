@@ -295,6 +295,7 @@ src/krikri/lookups/lookup_terms.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/lookups/merge_variables_lookup.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/lookups/subelements_lookup.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/lookups/text_decoding.cr	lookup	engine:lookups	pending	-	-	-	-	-
+src/krikri/loop_item_keys.cr	engine	-	pending	-	-	-	-	-
 src/krikri/loop_resolver.cr	engine	-	pending	-	-	-	-	-
 src/krikri/module_registry.cr	engine	-	stale	0.9.4293	5dc8f387c6	ed8afbb59646f7cb52b2a973caeabcfe4dc291fece97633248eea48aafc2ff6a	#3638,#3639,#3640	parity: dotted redirect deprecations lost (#3638), bare collection names resolve vs real refusal (#3639); quality: tombstone count drift (#3640); rest clean vs 2.21.6
 src/krikri/module_utils_deprecations.cr	engine	-	pending	-	-	-	-	-
@@ -2433,6 +2434,7 @@ test/fixtures/divergence/3780-post-call-bracket-index/	divergence-case	corpus:37
 test/fixtures/divergence/3781-paren-filter-bool-none/	divergence-case	corpus:3781-paren-filter-bool-none	pending	-	-	-	-	-
 test/fixtures/divergence/3782-template-ansible-host/	divergence-case	corpus:3782-template-ansible-host	pending	-	-	-	-	-
 test/fixtures/divergence/3783-inline-conditional-soft-frame/	divergence-case	corpus:3783-inline-conditional-soft-frame	pending	-	-	-	-	-
+test/fixtures/divergence/3786-with-dict-raw-key-payload/	divergence-case	corpus:3786-with-dict-raw-key-payload	pending	-	-	-	-	-
 test/fixtures/divergence/3788-subelements-integer-field-index/	divergence-case	corpus:3788-subelements-integer-field-index	pending	-	-	-	-	-
 test/fixtures/divergence/3791-atomic-move-exdev-symlink/	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
 test/fixtures/divergence/3795-staging-failure-not-ssh/	divergence-case	corpus:3795-staging-failure-not-ssh	pending	-	-	-	-	-
@@ -4471,6 +4473,7 @@ test/integration/divergence_cases/3780-post-call-bracket-index.cr	divergence-cas
 test/integration/divergence_cases/3781-paren-filter-bool-none.cr	divergence-case	corpus:3781-paren-filter-bool-none	pending	-	-	-	-	-
 test/integration/divergence_cases/3782-template-ansible-host.cr	divergence-case	corpus:3782-template-ansible-host	pending	-	-	-	-	-
 test/integration/divergence_cases/3783-inline-conditional-soft-frame.cr	divergence-case	corpus:3783-inline-conditional-soft-frame	pending	-	-	-	-	-
+test/integration/divergence_cases/3786-with-dict-raw-key-payload.cr	divergence-case	corpus:3786-with-dict-raw-key-payload	pending	-	-	-	-	-
 test/integration/divergence_cases/3788-subelements-integer-field-index.cr	divergence-case	corpus:3788-subelements-integer-field-index	pending	-	-	-	-	-
 test/integration/divergence_cases/3791-atomic-move-exdev-symlink.cr	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
 test/integration/divergence_cases/3795-staging-failure-not-ssh.cr	divergence-case	corpus:3795-staging-failure-not-ssh	pending	-	-	-	-	-

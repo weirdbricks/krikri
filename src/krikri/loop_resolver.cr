@@ -1,4 +1,5 @@
 require "json"
+require "./loop_item_keys"
 require "./lookup_plugins"
 require "./throttle_value"
 
@@ -12,8 +13,12 @@ module Krikri
   # of by the parser.
   module LoopResolver
     # with_dict: {a: 1, b: 2} -> [{"key" => "a", "value" => 1}, {"key" => "b", "value" => 2}]
-    # Access in a task via item.key / item.value.
+    # Access in a task via item.key / item.value. Each key is registered
+    # as mapping-key provenance (see LoopItemKeys / issue #3786) so the
+    # loop-item renderer can keep the RAW key text in the result payload's
+    # `item` field the way ansible's untemplated result export does.
     def self.with_dict(hash : Hash(String, JSON::Any)) : Array(JSON::Any)
+      hash.each_key { |key| LoopItemKeys.mark_item_key("key", key) }
       hash.map do |key, value|
         JSON::Any.new({"key" => JSON::Any.new(key), "value" => value})
       end
