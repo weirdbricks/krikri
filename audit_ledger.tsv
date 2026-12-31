@@ -2564,6 +2564,7 @@ test/fixtures/divergence/live/cases.txt#3512	divergence-case	corpus:live:3512	pe
 test/fixtures/divergence/live/cases.txt#3617	divergence-case	corpus:live:3617	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#3630	divergence-case	corpus:live:3630	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#3720	divergence-case	corpus:live:3720	pending	-	-	-	-	-
+test/fixtures/divergence/live/cases.txt#3758	divergence-case	corpus:live:3758	pending	-	-	-	-	-
 test/integration/action_failure_console_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/action_failure_key_order_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/action_mapping_deprecation_test.cr	test-integration	-	pending	-	-	-	-	-
@@ -5181,6 +5182,7 @@ test/unit/base_plugin_atomic_move_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/base_plugin_bytes_repr_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/base_plugin_checksum_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/base_plugin_environment_bool_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/base_plugin_remote_exec_chdir_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/batch_resend_after_missing_binary_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/batch_script_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/batch_step_daemon_routing_test.cr	test-unit	-	pending	-	-	-	-	-
