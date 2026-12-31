@@ -498,6 +498,23 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     result[1].raw.nil?.must_equal(true)
   end
 
+  # Issue #3820: Jinja's prepare_map refuses any kwarg beyond
+  # attribute=/default= - the hand-rolled engine's map branch used to
+  # ignore them, so a `when:`-style evaluation silently extracted.
+  it "refuses map's unknown keyword arguments" do
+    value = JSON.parse(%([{"a": "x"}]))
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.map' failed: Unexpected keyword argument 'bogus'") do
+      engine.apply(value, %(map(attribute='a', bogus=1)))
+    end
+    # default= is accepted and the clean attribute form still extracts.
+    engine.apply(value, %(map(attribute='a', default='d'))).as_a.map(&.as_s)
+      .must_equal(["x"])
+    # A falsy operand never reaches the check (Jinja's `if value:`).
+    engine.apply(JSON::Any.new([] of JSON::Any), %(map(attribute='a', bogus=1)))
+      .as_a.size.must_equal(0)
+  end
+
   it "chains map(attribute=...) into sort into join - the exact shape find:'s output needs" do
     value = JSON.parse(%([{"path": "/z"}, {"path": "/a"}, {"path": "/m"}]))
     result = engine.apply_chain(value, %(map(attribute='path') | sort | join(',')))

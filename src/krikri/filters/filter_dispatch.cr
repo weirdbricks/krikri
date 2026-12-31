@@ -613,6 +613,20 @@ module Krikri
           # empty string at every position instead of the real
           # checksum/filename pairs.
           if attr = parse_kwarg(filter_args, "attribute")
+            # Jinja's prepare_map pops attribute= and default= and refuses
+            # any remaining kwarg ("Unexpected keyword argument '<name>'")
+            # - but only once `if value:` has passed, so a falsy operand
+            # never reaches the check, and only for the pure attribute
+            # form: a positional filter argument sends the kwargs to the
+            # inner filter instead (issue #3819's precedence). The bare
+            # raise gets #apply's plugin-failure wrapper naming map
+            # (issue #3820).
+            positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+            if positional.empty? && truthy?(value)
+              if unknown = kwargs.keys.find { |key| !{"attribute", "default"}.includes?(key) }
+                raise "Unexpected keyword argument '#{unknown}'"
+              end
+            end
             # A deferred leaf (see #strict_render_deferred_leaves) extracted
             # by map(attribute=...) is genuinely ACCESSED here -
             # Ansible renders it (and fails on an undefined-bottoming

@@ -108,6 +108,37 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ ['x'] | map('upper') | list }}").must_equal("['X']")
   end
 
+  # Issue #3820: Jinja's prepare_map pops attribute= and default= and
+  # refuses any remaining kwarg ("Unexpected keyword argument '<name>'")
+  # - but only after `if value:` has passed, so a falsy operand never
+  # reaches the check, and before iterating, so the check outranks a
+  # non-iterable operand's TypeError.
+  it "refuses map's unknown keyword arguments" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "Unexpected keyword argument 'bogus'") do
+      render("{{ [{'a':'x'}] | map(attribute='a', bogus=1) | list }}")
+    end
+    # The first stray kwarg in source order is the one named.
+    assert_raises_message(KrikriJinja::TemplateError,
+      "Unexpected keyword argument 'zzz'") do
+      render("{{ [{'a':'x'}] | map(attribute='a', zzz=2, bogus=1) | list }}")
+    end
+    # default= is an accepted kwarg; the clean attribute form extracts.
+    render("{{ [{'b':1}] | map(attribute='a', default='d') | list }}").must_equal("['d']")
+    render("{{ [{'a':'x'}] | map(attribute='a') | list }}").must_equal("['x']")
+    # A falsy operand never reaches the check (Jinja's `if value:`).
+    render("{{ [] | map(attribute='a', bogus=1) | list }}").must_equal("[]")
+    render("{{ none | map(attribute='a', bogus=1) | list }}").must_equal("[]")
+    # The check outranks the non-iterable operand's TypeError.
+    assert_raises_message(KrikriJinja::TemplateError,
+      "Unexpected keyword argument 'bogus'") do
+      render("{{ 5 | map(attribute='a', bogus=1) | list }}")
+    end
+    # The positional filter form is untouched: its kwargs go to the
+    # inner filter (issue #3819's precedence).
+    render("{{ ['x'] | map('upper') | list }}").must_equal("['X']")
+  end
+
   it "registers comment with the plain style default" do
     render("{{ 'managed' | comment }}").must_equal("#\n# managed\n#")
     render("{{ 'managed' | comment('c') }}").must_equal("//\n// managed\n//")

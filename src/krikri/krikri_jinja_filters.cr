@@ -2647,6 +2647,27 @@ module Krikri
       end
     end
 
+    # Python's full truthiness for map's `if value:` gate: jinja2's
+    # sync_do_map skips prepare_map (and its keyword check) entirely for a
+    # falsy operand, so `[] | map(attribute='a', bogus=1)` answers [] where
+    # a truthy operand refuses the stray kwarg (issue #3820). Only concrete
+    # values qualify - an Undefined keeps flowing so a strict marker still
+    # fails.
+    private def self.python_falsy_operand?(value : KrikriJinja::AnyValue) : Bool
+      case raw = value.raw
+      when Nil                      then true
+      when Bool                     then !raw
+      when Int64                    then raw == 0
+      when Float64                  then raw == 0.0
+      when KrikriJinja::BigIntValue then raw.value == "0"
+      when String                   then raw.empty?
+      when Array                    then raw.empty?
+      when Hash                     then raw.empty?
+      when KrikriJinja::TupleValue  then raw.items.empty?
+      else                               false
+      end
+    end
+
     private def self.empty_generator : KrikriJinja::AnyValue
       KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new([] of KrikriJinja::AnyValue))
     end
@@ -2921,7 +2942,18 @@ module Krikri
       original_map = KrikriJinja::BUILTIN_FILTERS["map"]
       KrikriJinja.default_engine.register_filter("map") do |value, args, kwargs, context|
         attr = kwargs["attribute"]?
-        if shortcut = non_iterable_generator_result("map", value)
+        # Jinja's sync_do_map gates everything behind `if value:` - a
+        # falsy operand yields nothing and never reaches prepare_map -
+        # and prepare_map pops attribute=/default= and refuses any
+        # remaining kwarg BEFORE iterating, so the kwarg check
+        # outranks a non-iterable operand's TypeError (issue #3820).
+        if python_falsy_operand?(value)
+          empty_generator
+        elsif attr && args.empty? &&
+              (extra = kwargs.keys.find { |key| key != "attribute" && key != "default" })
+          raise_plugin_failure("filter", "ansible.builtin.map",
+            "Unexpected keyword argument '#{extra}'")
+        elsif shortcut = non_iterable_generator_result("map", value)
           shortcut
         elsif attr && args.empty?
           attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
