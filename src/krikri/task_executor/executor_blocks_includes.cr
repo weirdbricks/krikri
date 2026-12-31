@@ -3309,7 +3309,7 @@ module Krikri
         # False without `item` bound still skips the whole task: real only
         # raises the loop error it deferred in _get_loop_items once the
         # conditional did not skip.
-        rendered_items = begin
+        rendered = begin
           render_task_loop_items(task, host, loop_vars_context, loop_items, tagged_item_paths, take_tether: false)
         rescue ex : WhenEvaluationError
           prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
@@ -3317,6 +3317,9 @@ module Krikri
           finish_single_task(task, host, loop_error_result(WhenEvaluationError.new(prefixed), task), vars_context: base_vars_context)
           return
         end
+        # The payload-form twins (issue #3786) are not carried on this
+        # include path's bindings; only the rendered items are consumed.
+        rendered_items = rendered[:items]
         if rendered_items.nil?
           puts Krikri::Oneline.skip_line(host.name,
             Krikri::ResultDisplay.skip_line_suffix_empty_loop(

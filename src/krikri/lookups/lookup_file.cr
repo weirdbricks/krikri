@@ -1,4 +1,5 @@
 require "json"
+require "../loop_item_keys"
 require "../python_repr"
 require "../plugin_helpers/ansible_splitlines"
 require "../plugin_helpers/template_directives"
@@ -467,7 +468,13 @@ module Krikri
               "The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got '#{lookup_python_str(term)}' of type #{lookup_python_type(term)})"
             )
           end
-          dict.each { |key, value| rows << JSON::Any.new({"key" => JSON::Any.new(key), "value" => value}) }
+          dict.each do |key, value|
+            # Provenance for the payload-form loop item (issue #3786):
+            # same shape as the dict2items filter / with_dict, so the key
+            # text is registered the same way.
+            Krikri::LoopItemKeys.mark_item_key("key", key)
+            rows << JSON::Any.new({"key" => JSON::Any.new(key), "value" => value})
+          end
         end
         lookup_single_element_result(rows, kwargs, query_mode)
       end

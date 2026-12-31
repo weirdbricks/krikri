@@ -15,6 +15,7 @@ require "./ansible_value_tags"
 require "./python_lookup_runner"
 require "./python_test_runner"
 require "./jinja_host_context"
+require "./loop_item_keys"
 require "./variable_substitutor/filter_engine"
 require "./py_random"
 require "./py_dump"
@@ -4199,6 +4200,10 @@ module Krikri
         # whose YAML mapping key was not a string, issue #2801), and
         # ansible reports the Python key here - so decode it back.
         items = hash.map do |key, item|
+          # Provenance for the payload-form loop item (issue #3786): the
+          # key text came from a mapping key, so ansible's result payload
+          # keeps it raw while the rendered item (label/args) renders it.
+          Krikri::LoopItemKeys.mark_item_key(key_name, key)
           key_any = Krikri.key_marker_value(key) || JSON::Any.new(key)
           JSON::Any.new({key_name => key_any, value_name => item})
         end

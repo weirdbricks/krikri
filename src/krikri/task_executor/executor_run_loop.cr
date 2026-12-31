@@ -1486,7 +1486,7 @@ module Krikri
 
       if loop_items = prepared.items
         begin
-          execute_looped_task(task, host, vars_context, loop_items, exec_host, prepared.tagged_item_paths)
+          execute_looped_task(task, host, vars_context, loop_items, exec_host, prepared.tagged_item_paths, prepared.payload_items)
         rescue ex : LoopLookupError
           # A lookup/filter/test PLUGIN failing inside a loop ITEM's own
           # template is real's _invoke_lookup failure, not a "Task failed:"

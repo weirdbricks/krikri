@@ -1,0 +1,24 @@
+---
+# adipriyantobpn.repo-pgdg (round round29978333): the role's "configure
+# PostgreSQL PGDG ... yum repository" task loops `with_dict:` over a mapping
+# whose KEY is itself a template. The issue's own minimal repro (verified
+# against ansible-core 2.21.6 in the issue thread), adapted to the corpus's
+# localhost shape: real ansible's per-item result payload keeps the RAW
+# mapping key in the `item` field - its dict lookup yields
+# {'key': <raw key>, 'value': ...} and the result export serializes the
+# bound object without templating it - while the `(item=...)` label and the
+# module args (templar-mediated reads) show the rendered key. krikri rendered
+# the key everywhere and leaked the rendered form into the payload.
+- hosts: local
+  gather_facts: false
+  vars:
+    pgdg_version: "9.4"
+    pgdg_repo:
+      "pgdg{{ pgdg_version|replace(old='.', new='') }}":
+        file: "pgdg-{{ pgdg_version|replace(old='.', new='') }}-centos"
+        enabled: true
+  tasks:
+    - name: show loop item key
+      ansible.builtin.fail:
+        msg: "boom"
+      with_dict: "{{ pgdg_repo }}"

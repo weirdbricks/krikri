@@ -3008,7 +3008,7 @@ module Krikri
       # real run printed only the first, at bareos_repository_url's own
       # declaration).
       tagged_item_paths = [] of Array(Array(String))
-      rendered_items = begin
+      rendered = begin
         render_task_loop_items(task, host, loop_vars_context, loop_items, tagged_item_paths, take_tether: false, emit_when_error: false)
       rescue
         # Display-only pass (see the loop-source rescue above): a failed item
@@ -3016,6 +3016,9 @@ module Krikri
         # reports the real error.
         nil
       end
+      # Display-only path: the payload-form twins (issue #3786) are not
+      # carried here, only the rendered items are consumed.
+      rendered_items = rendered.nil? ? nil : rendered[:items]
       if rendered_items.nil?
         on_conditional.try &.call
         puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when, no_log: task_skipped_no_log)).colorize(:cyan)
