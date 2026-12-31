@@ -2461,6 +2461,7 @@ test/fixtures/divergence/3828-subset-string-dict-operands/	divergence-case	corpu
 test/fixtures/divergence/3829-subset-non-iterable-operands/	divergence-case	corpus:3829-subset-non-iterable-operands	pending	-	-	-	-	-
 test/fixtures/divergence/3830-subset-superset-missing-second-arg/	divergence-case	corpus:3830-subset-superset-missing-second-arg	pending	-	-	-	-	-
 test/fixtures/divergence/3831-subset-unhashable/	divergence-case	corpus:3831-subset-unhashable	pending	-	-	-	-	-
+test/fixtures/divergence/3832-any-all-mapping-operands/	divergence-case	corpus:3832-any-all-mapping-operands	pending	-	-	-	-	-
 test/fixtures/divergence/3833-any-all-string-operands/	divergence-case	corpus:3833-any-all-string-operands	pending	-	-	-	-	-
 test/fixtures/divergence/3834-any-all-non-iterable-typeerror/	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
 test/fixtures/divergence/3835-divisibleby-escaped-percent/	divergence-case	corpus:3835-divisibleby-escaped-percent	pending	-	-	-	-	-
@@ -4528,6 +4529,7 @@ test/integration/divergence_cases/3828-subset-string-dict-operands.cr	divergence
 test/integration/divergence_cases/3829-subset-non-iterable-operands.cr	divergence-case	corpus:3829-subset-non-iterable-operands	pending	-	-	-	-	-
 test/integration/divergence_cases/3830-subset-superset-missing-second-arg.cr	divergence-case	corpus:3830-subset-superset-missing-second-arg	pending	-	-	-	-	-
 test/integration/divergence_cases/3831-subset-unhashable.cr	divergence-case	corpus:3831-subset-unhashable	pending	-	-	-	-	-
+test/integration/divergence_cases/3832-any-all-mapping-operands.cr	divergence-case	corpus:3832-any-all-mapping-operands	pending	-	-	-	-	-
 test/integration/divergence_cases/3833-any-all-string-operands.cr	divergence-case	corpus:3833-any-all-string-operands	pending	-	-	-	-	-
 test/integration/divergence_cases/3834-any-all-non-iterable-typeerror.cr	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
 test/integration/divergence_cases/3835-divisibleby-escaped-percent.cr	divergence-case	corpus:3835-divisibleby-escaped-percent	pending	-	-	-	-	-

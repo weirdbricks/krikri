@@ -608,6 +608,9 @@ module Krikri
       if (items = value.as_a?)
         return items
       end
+      if (hash = value.as_h?)
+        return hash.keys.map { |key| JSON::Any.new(key) }
+      end
       if !Krikri.bigint_digits(value).nil?
         raise_plugin_failure("test", "ansible.builtin.#{test_name}",
           "'int' object is not iterable")
