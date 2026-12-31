@@ -673,9 +673,12 @@ module Krikri
 
     # The scheme/netloc urlparse would read out of *text*, or nil where
     # urlparse raises (the two shapes that actually do: an unbracketed
-    # IPv6 netloc and an NFKC-invalid character in one). ASCII tab/CR/LF
-    # are stripped throughout first, like urllib does since its CVE fix.
+    # IPv6 netloc and an NFKC-invalid character in one). Leading C0
+    # control and space characters are stripped first (WHATWG's basic
+    # URL parser strips them), then ASCII tab/CR/LF throughout, like
+    # urllib does since its CVE fix.
     def self.uri_test_parse(text : String) : {String, String}?
+      text = text.lstrip { |char| char.ord <= 0x20 }
       text = text.gsub(/[\t\r\n]/, "")
       scheme = ""
       rest = text

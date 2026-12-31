@@ -29,19 +29,22 @@ end
 describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
   private def vars
     {
-      "yes_str"    => JSON::Any.new("yes"),
-      "flag_true"  => JSON::Any.new(true),
-      "flag_false" => JSON::Any.new(false),
-      "num_zero"   => JSON::Any.new(0_i64),
-      "num_one"    => JSON::Any.new(1_i64),
-      "float_zero" => JSON::Any.new(0.0),
-      "empty_str"  => JSON::Any.new(""),
-      "empty_list" => JSON.parse(%([])),
-      "empty_dict" => JSON.parse(%({})),
-      "url_str"    => JSON::Any.new("https://example.com/a?b=1"),
-      "not_url"    => JSON::Any.new("example.com/a"),
-      "float_nan"  => JSON::Any.new(Float64::NAN),
-      "float_num"  => JSON::Any.new(3.5),
+      "yes_str"        => JSON::Any.new("yes"),
+      "flag_true"      => JSON::Any.new(true),
+      "flag_false"     => JSON::Any.new(false),
+      "num_zero"       => JSON::Any.new(0_i64),
+      "num_one"        => JSON::Any.new(1_i64),
+      "float_zero"     => JSON::Any.new(0.0),
+      "empty_str"      => JSON::Any.new(""),
+      "empty_list"     => JSON.parse(%([])),
+      "empty_dict"     => JSON.parse(%({})),
+      "url_str"        => JSON::Any.new("https://example.com/a?b=1"),
+      "not_url"        => JSON::Any.new("example.com/a"),
+      "float_nan"      => JSON::Any.new(Float64::NAN),
+      "float_num"      => JSON::Any.new(3.5),
+      "lead_space_url" => JSON::Any.new(" http://x"),
+      "lead_space_urn" => JSON::Any.new(" urn:x"),
+      "lead_nul_url"   => JSON::Any.new("\u{0}http://x"),
     }
   end
 
@@ -125,6 +128,23 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
       # A marked (non-string) key stands for a non-string value, which never
       # equals the scheme - same as Python's `in` on a dict with int keys.
       jinja_render(%({{ '1' is uri({1: 'a'}) }})).must_equal("False")
+    end
+
+    it "strips leading C0-control and space characters before parsing (issue #3838)" do
+      # urlsplit lstrips WHATWG C0-control-or-space characters (0x00-0x20)
+      # before parsing, so a leading space does not change the scheme/netloc
+      # verdict. Live-verified vs ansible-core 2.21.6.
+      Krikri::ConditionalEvaluator.evaluate("lead_space_url is url", vars).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("lead_space_url is uri", vars).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("lead_space_urn is urn", vars).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("lead_nul_url is url", vars).must_equal(true)
+      jinja_render(%({{ ' http://x' is url }})).must_equal("True")
+      jinja_render(%({{ ' urn:x' is urn }})).must_equal("True")
+      jinja_render(%({{ '   http://x' is url }})).must_equal("True")
+      jinja_render("{{ lead_nul_url is url }}", vars).must_equal("True")
+      # Stripping must not invent a netloc: a scheme-less leading-space
+      # string is still not a url.
+      jinja_render(%({{ ' x' is url }})).must_equal("False")
     end
   end
 
