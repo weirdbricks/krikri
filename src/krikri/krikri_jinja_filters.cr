@@ -741,21 +741,84 @@ module Krikri
       raise_plugin_failure("filter", "ansible.builtin.subelements", detail, chained: chained)
     end
 
-    # The Python exception text the filter's dynamic `values[subelement]`
-    # raises and which `raise AnsibleTypeError(...) from ex` renders inline
-    # after the filter's message (issue #3614, live-verified vs 2.21.6):
-    # indexing a list/str with a string key names the index type, while a
-    # scalar/None operand is not subscriptable at all.
-    private def self.subelements_subscript_error(value : JSON::Any) : String
-      case raw = value.raw
-      when Array
-        "list indices must be integers or slices, not str"
-      when String
-        return "'int' object is not subscriptable" if Krikri.bigint_digits(raw)
-        "string indices must be integers, not 'str'"
+    # The filter's field spec is either a dotted string or a list whose items
+    # are used verbatim, so an integer item stays an integer (issue #3788).
+    private def self.subelements_fields(field_spec : JSON::Any) : Array(JSON::Any)
+      if text = field_spec.as_s?
+        text.split('.').map { |field| JSON::Any.new(field) }
+      elsif list = field_spec.as_a?
+        list
       else
-        "'#{py_type_name(value)}' object is not subscriptable"
+        subelements_failure("subelements must be a list or a string")
       end
+    end
+
+    # Python's `values[subelement]`: a string field keys a mapping, while a
+    # sequence indexes with an integer (and a missing mapping key is the only
+    # subscript failure skip_missing swallows).
+    private def self.subelements_child(values : JSON::Any, field : JSON::Any,
+                                       skip_missing : Bool) : JSON::Any?
+      if hash = values.raw.as?(Hash(String, JSON::Any))
+        if (key = field.as_s?) && hash.has_key?(key)
+          return hash[key]
+        end
+        return nil if skip_missing
+        subelements_failure(
+          "could not find #{ResultDisplay.python_repr(field)} key in iterated item #{ResultDisplay.python_repr(values)}",
+          chained: true)
+      end
+      subelements_index(values, field)
+    end
+
+    private def self.subelements_index(values : JSON::Any, field : JSON::Any) : JSON::Any
+      case raw = values.raw
+      when Array(JSON::Any)
+        if index = subelements_int_index(field)
+          if resolved = subelements_resolve_index(index, raw.size)
+            return raw[resolved]
+          end
+          subelements_failure("list index out of range")
+        end
+        subelements_subscript_failure(values, field, "list indices must be integers or slices")
+      when String
+        subelements_failure("'int' object is not subscriptable") if Krikri.bigint_digits(raw)
+        if index = subelements_int_index(field)
+          chars = raw.chars
+          if resolved = subelements_resolve_index(index, chars.size)
+            return JSON::Any.new(chars[resolved].to_s)
+          end
+          subelements_failure("string index out of range")
+        end
+        subelements_subscript_failure(values, field, "string indices must be integers", quoted: true)
+      else
+        subelements_failure(
+          "the key #{py_str(field)} should point to a dictionary, got '#{py_str(values)}': " \
+          "'#{py_type_name(values)}' object is not subscriptable")
+      end
+    end
+
+    private def self.subelements_int_index(field : JSON::Any) : Int64?
+      case raw = field.raw
+      when Int64 then raw
+      when Bool  then raw ? 1_i64 : 0_i64
+      end
+    end
+
+    private def self.subelements_resolve_index(index : Int64, size : Int32) : Int32?
+      actual = index < 0 ? index + size : index
+      return nil if actual < 0 || actual >= size
+      actual.to_i32
+    end
+
+    # The TypeError `values[subelement]` raises when a sequence is subscripted
+    # with a non-integer (issue #3614, live-verified vs 2.21.6).
+    private def self.subelements_subscript_failure(values : JSON::Any, field : JSON::Any,
+                                                   prefix : String, quoted : Bool = false) : NoReturn
+      got = values.raw.is_a?(Hash) || values.raw.is_a?(Array) ? ResultDisplay.python_repr(values) : py_str(values)
+      type = py_type_name(field)
+      type = "'#{type}'" if quoted
+      subelements_failure(
+        "the key #{py_str(field)} should point to a dictionary, got '#{got}': #{prefix}, not #{type}")
     end
 
     # Shared-engine twin of #ensure_python_test, for the `{{ }}` expression
@@ -3607,13 +3670,7 @@ module Krikri
       KrikriJinjaFilters.register_json_filter("subelements") do |value, args, kwargs|
         field_spec = args[0]? || kwargs["subelements"]? || kwargs["subfields"]? ||
                      subelements_failure("subelements() missing 1 required positional argument: 'subelements'")
-        fields = if text = field_spec.as_s?
-                   text.split('.')
-                 elsif list = field_spec.as_a?
-                   list.map { |field| field.as_s? || py_str(field) }
-                 else
-                   subelements_failure("subelements must be a list or a string")
-                 end
+        fields = subelements_fields(field_spec)
         skip_missing = py_truthy(args[1]? || kwargs["skip_missing"]? || JSON::Any.new(false))
         element_list = case raw = value.raw
                        when Hash  then raw.values
@@ -3623,30 +3680,21 @@ module Krikri
         results = [] of JSON::Any
         element_list.each do |element|
           values = element
-          subelement = nil
+          subelement : JSON::Any? = nil
           missing_break = false
           fields.each do |field|
             subelement = field
-            hash = values.as_h? ||
-                   subelements_failure(
-                     "the key #{field} should point to a dictionary, got '#{values.raw.is_a?(Hash) || values.raw.is_a?(Array) ? ResultDisplay.python_repr(values) : py_str(values)}': #{subelements_subscript_error(values)}")
-            if hash.has_key?(field)
-              values = hash[field]
-            elsif skip_missing
-              values = JSON::Any.new([] of JSON::Any)
+            if (next_value = subelements_child(values, field, skip_missing)).nil?
               missing_break = true
               break
-            else
-              subelements_failure(
-                "could not find #{ResultDisplay.python_repr(JSON::Any.new(field))} key in iterated item #{ResultDisplay.python_repr(values)}",
-                chained: true)
             end
+            values = next_value
           end
           next if missing_break
           items = values.as_a? || begin
             if field = subelement
               subelements_failure(
-                "the key #{ResultDisplay.python_repr(JSON::Any.new(field))} should point to a list, got #{ResultDisplay.python_repr(values)}")
+                "the key #{ResultDisplay.python_repr(field)} should point to a list, got #{ResultDisplay.python_repr(values)}")
             end
             # Real ansible leaves `subelement` unbound when the field list is
             # empty, so the final list check's %r raises UnboundLocalError.

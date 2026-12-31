@@ -149,6 +149,19 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
       result = filter_batch2_jinja_render("{{ [{'a': [1]}] | subelements([]) }}")
       result.must_include("cannot access local variable 'subelement' where it is not associated with a value")
     end
+
+    it "indexes a list value with an integer field item" do
+      rows = {"rows" => JSON.parse(%([{"a": [[5, 6], [7, 8]]}]))}
+      filter_batch2_jinja_render("{{ rows | subelements(['a', 1]) }}", rows).must_equal(
+        "[[{'a': [[5, 6], [7, 8]]}, 7], [{'a': [[5, 6], [7, 8]]}, 8]]"
+      )
+    end
+
+    it "raises list index out of range for an out-of-range integer field item" do
+      rows = {"rows" => JSON.parse(%([{"a": [[5, 6]]}]))}
+      filter_batch2_jinja_render("{{ rows | subelements(['a', 5]) }}", rows)
+        .must_include("list index out of range")
+    end
   end
 
   describe "trivial aliases (P2.13)" do
