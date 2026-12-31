@@ -697,6 +697,25 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     ex.raw_message.must_equal("The test plugin 'ansible.builtin.any' failed: 'int' object is not iterable")
   end
 
+  it "iterates string characters for any/all (issue #3833)" do
+    # Python iterates a str over its characters, so the issue's minimal
+    # playbook's four verdicts are True True False True; krikri used to
+    # coerce every non-array operand to [] and answer from that.
+    render("{{ 'abc' is all }} {{ 'abc' is any }} {{ '' is any }} {{ '' is all }}")
+      .must_equal("True True False True")
+    # Every character of a str is a non-empty string, hence truthy: even
+    # '0' and whitespace-only strings make any/all true.
+    render("{{ '0' is any }} {{ ' ' is all }}").must_equal("True True")
+    render("{{ value is any }}", {"value" => JSON::Any.new("")}).must_equal("False")
+    render("{{ value is all }}", {"value" => JSON::Any.new("ab")}).must_equal("True")
+    # The bigint sentinel string stays the #3834 int TypeError, not a
+    # character iteration.
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ 123456789012345678901234567890 is any }}")
+    end
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.any' failed: 'int' object is not iterable")
+  end
+
   it "honors regex match_type and rejects invalid values" do
     render("{{ 'abc' is regex('b', match_type='fullmatch') }}").must_equal("False")
     render("{{ 'abc' is regex('abc', match_type='fullmatch') }}").must_equal("True")

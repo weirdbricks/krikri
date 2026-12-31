@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: string operand iterates characters
+      debug:
+        msg: "{{ 'abc' is all }} {{ 'abc' is any }} {{ '' is any }} {{ '' is all }}"
