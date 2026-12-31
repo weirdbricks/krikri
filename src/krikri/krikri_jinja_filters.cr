@@ -44,10 +44,13 @@ module Krikri
   # Real's lazy containers define some methods in Python (`items`, `values`,
   # `get`, `pop`, `popitem`, `setdefault`), and inherit `copy` from the tagged
   # base classes. Those are genuine bound methods, printed with their container;
-  # the inherited C ones print an address (issue #2806).
+  # the inherited C ones print an address (issue #2806). The list's
+  # `index`/`remove`/`sort` are Python methods too (`_AnsibleLazyTemplateMixin`,
+  # ansible-core 2.21.6 `_lazy_containers.py:513-522`), so real prints them as
+  # `_AnsibleLazyTemplateList` bound methods (issue #3642).
   module LazyMethods
     DICT_METHODS = %w[get items pop popitem setdefault values]
-    LIST_METHODS = %w[pop]
+    LIST_METHODS = %w[pop index remove sort]
 
     def self.owner_class(method : KrikriJinja::BoundMethod) : String?
       case method.owner.raw

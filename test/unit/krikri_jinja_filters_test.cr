@@ -943,4 +943,18 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ {'a': 1} | attr('copy') | type_debug }}").must_equal("method")
     render("{{ ['a'] | list | attr('copy') | type_debug }}").must_equal("method")
   end
+
+  # issue #3642: index/remove/sort are Python methods on the lazy list's
+  # mixin, so real prints them as _AnsibleLazyTemplateList bound methods.
+  it "reports index/remove/sort on lazy lists as bound methods" do
+    render("{{ ['a'] | list | attr('index') | string }}")
+      .must_equal("<bound method _AnsibleLazyTemplateList.index of ['a']>")
+    render("{{ ['a'] | list | attr('remove') | string }}")
+      .must_equal("<bound method _AnsibleLazyTemplateList.remove of ['a']>")
+    render("{{ ['a'] | list | attr('sort') | string }}")
+      .must_equal("<bound method _AnsibleLazyTemplateList.sort of ['a']>")
+    render("{{ ['a'] | list | attr('index') | type_debug }}").must_equal("method")
+    render("{{ ['a'] | list | attr('remove') | type_debug }}").must_equal("method")
+    render("{{ ['a'] | list | attr('sort') | type_debug }}").must_equal("method")
+  end
 end
