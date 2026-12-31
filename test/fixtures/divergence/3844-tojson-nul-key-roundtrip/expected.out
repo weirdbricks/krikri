@@ -1,0 +1,11 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [dict key marker roundtrip through serialized output] *********************
+ok: [localhost] => {
+    "msg": "{\"\\u0000i:123\": \"present\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

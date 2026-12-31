@@ -458,6 +458,30 @@ describe Krikri::VariableSubstitutor::FilterCore do
       core.to_json(value).must_equal(%({"a": 1, "b": [1, 2]}))
     end
 
+    # issue #3844: an ingress-escaped NUL dict key must round-trip through
+    # to_json as the original character - json.dumps writes it as the
+    # \u0000 escape - and never leak the \uE000\uE000N token. The restored
+    # bytes (NUL + "i:123") are exactly a KEY_MARKER-marked int key's
+    # spelling, so the marker check must run on the still-escaped original:
+    # a marked key still stringifies, a user key still restores.
+    it "to_json restores user-marker tokens in NUL dict keys" do
+      key = Krikri.escape_user_markers("\u{0}i:123")
+      value = JSON::Any.new({key => JSON::Any.new("present")})
+      core.to_json(value).must_equal("{\"\\u0000i:123\": \"present\"}")
+      core.to_json(value, nil, false, false).must_equal("{\"\\u0000i:123\": \"present\"}")
+    end
+
+    it "to_json sorts a restored NUL key by its original text" do
+      key = Krikri.escape_user_markers("\u{0}i:123")
+      value = JSON::Any.new({key => JSON::Any.new("present"), "plain" => JSON::Any.new("val")})
+      core.to_json(value, nil, true).must_equal("{\"\\u0000i:123\": \"present\", \"plain\": \"val\"}")
+    end
+
+    it "to_json still stringifies KEY_MARKER-marked keys" do
+      value = JSON::Any.new({"#{Krikri::KEY_MARKER}i:123" => JSON::Any.new("intkey")})
+      core.to_json(value).must_equal("{\"123\": \"intkey\"}")
+    end
+
     it "to_nice_json sorts keys by default" do
       value = JSON.parse(%({"b": 1, "a": {"d": 2, "c": 3}}))
       result = core.to_nice_json(value)
