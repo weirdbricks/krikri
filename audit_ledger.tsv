@@ -2457,6 +2457,7 @@ test/fixtures/divergence/3826-contains-string-needle-typeerror/	divergence-case	
 test/fixtures/divergence/3827-contains-non-iterable/	divergence-case	corpus:3827-contains-non-iterable	pending	-	-	-	-	-
 test/fixtures/divergence/3828-subset-string-dict-operands/	divergence-case	corpus:3828-subset-string-dict-operands	pending	-	-	-	-	-
 test/fixtures/divergence/3829-subset-non-iterable-operands/	divergence-case	corpus:3829-subset-non-iterable-operands	pending	-	-	-	-	-
+test/fixtures/divergence/3832-any-all-mapping-operands/	divergence-case	corpus:3832-any-all-mapping-operands	pending	-	-	-	-	-
 test/fixtures/divergence/3834-any-all-non-iterable-typeerror/	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
 test/fixtures/divergence/3835-divisibleby-escaped-percent/	divergence-case	corpus:3835-divisibleby-escaped-percent	pending	-	-	-	-	-
 test/fixtures/divergence/3836-divisibleby-incomplete-format/	divergence-case	corpus:3836-divisibleby-incomplete-format	pending	-	-	-	-	-
@@ -4519,6 +4520,7 @@ test/integration/divergence_cases/3826-contains-string-needle-typeerror.cr	diver
 test/integration/divergence_cases/3827-contains-non-iterable.cr	divergence-case	corpus:3827-contains-non-iterable	pending	-	-	-	-	-
 test/integration/divergence_cases/3828-subset-string-dict-operands.cr	divergence-case	corpus:3828-subset-string-dict-operands	pending	-	-	-	-	-
 test/integration/divergence_cases/3829-subset-non-iterable-operands.cr	divergence-case	corpus:3829-subset-non-iterable-operands	pending	-	-	-	-	-
+test/integration/divergence_cases/3832-any-all-mapping-operands.cr	divergence-case	corpus:3832-any-all-mapping-operands	pending	-	-	-	-	-
 test/integration/divergence_cases/3834-any-all-non-iterable-typeerror.cr	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
 test/integration/divergence_cases/3835-divisibleby-escaped-percent.cr	divergence-case	corpus:3835-divisibleby-escaped-percent	pending	-	-	-	-	-
 test/integration/divergence_cases/3836-divisibleby-incomplete-format.cr	divergence-case	corpus:3836-divisibleby-incomplete-format	pending	-	-	-	-	-

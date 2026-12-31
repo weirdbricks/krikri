@@ -810,6 +810,17 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     ex.raw_message.must_equal("The test plugin 'ansible.builtin.any' failed: 'int' object is not iterable")
   end
 
+  it "iterates mapping operands over their keys for any/all" do
+    render("{{ {'a': false} is any }} {{ {'a': false} is all }}").must_equal("True True")
+    render("{{ {'a': false, 'b': true} is any }} {{ {'a': false, 'b': true} is all }}")
+      .must_equal("True True")
+    render("{{ {'': false} is any }} {{ {'': false} is all }}").must_equal("False False")
+    render("{{ {} is any }} {{ {} is all }}").must_equal("False True")
+    render("{{ value is any }} {{ value is all }}",
+      {"value" => JSON::Any.new({"a" => JSON::Any.new(false)})})
+      .must_equal("True True")
+  end
+
   it "honors regex match_type and rejects invalid values" do
     render("{{ 'abc' is regex('b', match_type='fullmatch') }}").must_equal("False")
     render("{{ 'abc' is regex('abc', match_type='fullmatch') }}").must_equal("True")
