@@ -26,6 +26,17 @@ describe "Krikri::PluginFailure.split_chain" do
     wrapper.must_equal(text)
     cause.must_be_nil
   end
+
+  it "splits the from_json UTF-8 refusal into the wrapper and the help-folded cause" do
+    # Issue #3801: ansible raises the decoder's refusal as an
+    # AnsibleRuntimeError, so Display shortens the wrapper to bare
+    # "failed." and folds the MODULE_STRICT_UTF8_RESPONSE help text onto
+    # the Origin-less cause record (live-verified vs 2.21.6).
+    wrapper, cause = Krikri::PluginFailure.split_chain(
+      "The filter plugin 'ansible.builtin.from_json' failed: Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed")
+    wrapper.must_equal("The filter plugin 'ansible.builtin.from_json' failed.")
+    cause.must_equal("Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed This check can be disabled with the `MODULE_STRICT_UTF8_RESPONSE` setting.")
+  end
 end
 
 describe "Krikri::TemplateRenderFailure" do

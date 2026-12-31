@@ -433,6 +433,42 @@ describe Krikri::VariableSubstitutor::FilterCore do
       end
     end
 
+    it "from_json refuses lone-surrogate escapes the way ansible's decoder does" do
+      # Crystal's JSON parser fails its own "Unterminated UTF-16 sequence"
+      # on a `\ud800` escape, which used to fall into PyJson's scan-clean
+      # "Expecting value" fallback; real ansible's scanner ACCEPTS the
+      # escape and its profile decoder refuses the decoded string with the
+      # UTF-8 wording (issue #3801, live-verified vs 2.21.6). Every case
+      # below was checked against CPython 3.13's json.loads plus the
+      # decoder's encode check, in ansible's stage order: the scanner's
+      # syntax errors first, then the refusal (which beats "Extra data",
+      # checked only after the decoder stage), then trailing data.
+      core = Krikri::VariableSubstitutor::FilterCore
+      prefix = "Refusing to deserialize an invalid UTF8 string value: "
+      {
+        %q("\ud800")          => "#{prefix}'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed",
+        %q({"a": "x\ud800y"}) => "#{prefix}'utf-8' codec can't encode character '\\ud800' in position 1: surrogates not allowed",
+        %q(["\ud800\ud801"])  => "#{prefix}'utf-8' codec can't encode characters in position 0-1: surrogates not allowed",
+        %q({"\ud800": 1})     => "#{prefix}'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed",
+        %q("\udc00")          => "#{prefix}'utf-8' codec can't encode character '\\udc00' in position 0: surrogates not allowed",
+        %q("\ud800\u0041")    => "#{prefix}'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed",
+        # A syntax error inside the first value beats the refusal, and a
+        # surrogate in the trailing data after it never decodes at all.
+        %q({"a": "\ud800", }) => "Illegal trailing comma before end of object: line 1 column 15 (char 14)",
+        %q{123 "\ud800"}      => "Extra data: line 1 column 5 (char 4)",
+      }.each do |text, expected|
+        ex = assert_raises(Exception) { core.from_json(text) }
+        ex.message.must_equal(expected)
+      end
+      # The refusal beats "Extra data" when the surrogate IS in the first
+      # value: ansible's decoder checks encodability inside raw_decode,
+      # before decode() notices the trailing data.
+      ex = assert_raises(Exception) { core.from_json(%q("\ud800" xyz)) }
+      ex.message.must_equal("#{prefix}'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed")
+      # A valid surrogate pair parses to the combined code point.
+      core.from_json(%q("\ud83d\ude00")).as_s.must_equal("\u{1F600}")
+    end
+
     it "from_yaml passes non-string values through unchanged (Ansible behavior)" do
       list_value = JSON.parse("[1,2]")
       core.from_yaml(list_value).must_equal(list_value)
