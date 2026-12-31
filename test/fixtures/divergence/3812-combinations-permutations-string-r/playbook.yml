@@ -1,0 +1,34 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: combinations string r
+      debug: {msg: "{{ [1,2,3] | combinations('2') }}"}
+      ignore_errors: true
+    - name: permutations string r
+      debug: {msg: "{{ [1,2,3] | permutations('2') }}"}
+      ignore_errors: true
+    - name: combinations float r
+      debug: {msg: "{{ [1,2,3] | combinations(2.5) }}"}
+      ignore_errors: true
+    - name: permutations float r
+      debug: {msg: "{{ [1,2,3] | permutations(2.5) }}"}
+      ignore_errors: true
+    - name: combinations negative float r
+      debug: {msg: "{{ [1,2,3] | combinations(-1.5) }}"}
+      ignore_errors: true
+    - name: combinations none r
+      debug: {msg: "{{ [1,2,3] | combinations(None) }}"}
+      ignore_errors: true
+    - name: permutations none r
+      debug: {msg: "{{ [1,2,3] | permutations(None) | list | to_json }}"}
+    - name: combinations bool r
+      debug: {msg: "{{ [1,2,3] | combinations(true) | list | to_json }}"}
+    - name: permutations bool r
+      debug: {msg: "{{ [1,2,3] | permutations(true) | list | to_json }}"}
+    - name: combinations oversized int r
+      debug: {msg: "{{ [1,2,3] | combinations(99999999999999999999) }}"}
+      ignore_errors: true
+    - name: permutations oversized int r
+      debug: {msg: "{{ [1,2,3] | permutations(99999999999999999999) }}"}
+      ignore_errors: true

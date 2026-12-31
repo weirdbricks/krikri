@@ -1136,6 +1136,27 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     renderer.render(%({{ [1, 2] | permutations }})).must_equal("[[1, 2], [2, 1]]")
   end
 
+  it "combinations/permutations apply Python's integer-indexing rules to r" do
+    # The pure-engine route reaches the ONE native registration, so the
+    # issue #3812 wording holds there too: combinations names each
+    # rejecting type, permutations uses one wording but keeps None as its
+    # full-length default, and a bool r converts like the int subclass it
+    # is (live-verified vs ansible-core 2.21.6).
+    renderer = empty_renderer
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.combinations' failed: " \
+      "'str' object cannot be interpreted as an integer") do
+      renderer.render!(%({{ [1, 2, 3] | combinations('2') }}))
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.permutations' failed: Expected int as r") do
+      renderer.render!(%({{ [1, 2, 3] | permutations('2') }}))
+    end
+    renderer.render(%({{ [1, 2, 3] | permutations(None) }})).must_equal(
+      "[[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]")
+    renderer.render(%({{ [1, 2, 3] | combinations(true) }})).must_equal("[[1], [2], [3]]")
+  end
+
   it "rekey_on_member converts a list of dicts into a dict keyed by a field" do
     renderer = empty_renderer
     renderer.render(%({{ ([{"name": "a", "v": 1}] | rekey_on_member("name")).a.v }})).must_equal("1")

@@ -1415,6 +1415,55 @@ module Krikri
       repeat
     end
 
+    # The r operand of itertools' combinatorial filters (combinations/
+    # permutations). Only Python ints pass operator.index() - bool is the
+    # int subclass it is, so True/False convert to 1/0 - and an int wider
+    # than CPython's Py_ssize_t passes the index check but fails the
+    # conversion with OverflowError. Every other type raises TypeError:
+    # combinations names each rejecting type, while permutations uses one
+    # wording for all of them but keeps None as its full-length default
+    # (live-verified vs ansible-core 2.21.6 on CPython 3.13, issue #3812).
+    private def self.itertools_r(value : JSON::Any, filter_name : String,
+                                 nil_default : Int64? = nil) : Int64
+      permutations = filter_name == "permutations"
+      case raw = value.raw
+      when Nil
+        if default = nil_default
+          return default
+        end
+        raise_plugin_failure("filter", "ansible.builtin.#{filter_name}",
+          "'NoneType' object cannot be interpreted as an integer")
+      when Bool
+        raw ? 1_i64 : 0_i64
+      when Int64
+        raw
+      when String
+        if Krikri.bigint_digits(raw)
+          raise_plugin_failure("filter", "ansible.builtin.#{filter_name}",
+            "Python int too large to convert to C ssize_t")
+        elsif permutations
+          raise_plugin_failure("filter", "ansible.builtin.permutations", "Expected int as r")
+        else
+          raise_plugin_failure("filter", "ansible.builtin.combinations",
+            "'str' object cannot be interpreted as an integer")
+        end
+      when Float64
+        if permutations
+          raise_plugin_failure("filter", "ansible.builtin.permutations", "Expected int as r")
+        else
+          raise_plugin_failure("filter", "ansible.builtin.combinations",
+            "'float' object cannot be interpreted as an integer")
+        end
+      else
+        if permutations
+          raise_plugin_failure("filter", "ansible.builtin.permutations", "Expected int as r")
+        else
+          raise_plugin_failure("filter", "ansible.builtin.combinations",
+            "'#{py_raw_type_name(raw)}' object cannot be interpreted as an integer")
+        end
+      end
+    end
+
     # Python's type name for an AnyValue operand in a path error.
     private def self.path_operand_name(value : KrikriJinja::AnyValue) : String
       case raw = value.raw
@@ -3995,7 +4044,7 @@ module Krikri
                 raise_plugin_failure("filter", "ansible.builtin.combinations",
                   "combinations() missing required argument 'r' (pos 2)")
         items = combinable_items(value, "combinations")
-        r = r_arg.as_i64? || r_arg.as_f?.try(&.to_i64) || 0_i64
+        r = itertools_r(r_arg, "combinations")
         JSON::Any.new(VariableSubstitutor::FilterCore.combinations(items, r.to_i32)
           .map { |combo| JSON::Any.new(combo) })
       end
@@ -4007,7 +4056,7 @@ module Krikri
         end
         items = combinable_items(value, "permutations")
         r_arg = args[0]? || kwargs["r"]?
-        r = r_arg ? (r_arg.as_i64? || r_arg.as_f?.try(&.to_i64) || 0_i64) : items.size.to_i64
+        r = r_arg ? itertools_r(r_arg, "permutations", items.size.to_i64) : items.size.to_i64
         JSON::Any.new(VariableSubstitutor::FilterCore.permutations(items, r.to_i32).map { |perm| JSON::Any.new(perm) })
       end
 
