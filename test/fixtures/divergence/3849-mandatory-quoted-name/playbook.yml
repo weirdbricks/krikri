@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d:
+      a: 1
+  tasks:
+    - name: mandatory quoted name
+      debug:
+        msg: "{{ d[\"it's\"] | mandatory }}"

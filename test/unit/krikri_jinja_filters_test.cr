@@ -192,6 +192,22 @@ describe Krikri::KrikriJinjaFilters do
     ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: custom message here")
   end
 
+  # Real's mandatory() spells the name with Python's !r
+  # (f'{to_text(a._undefined_name)!r} '), so a key holding a single quote
+  # gets double quotes, not krikri's old literal '...' wrap (issue #3849,
+  # live-verified vs 2.21.6).
+  it "mandatory spells a name holding a single quote with Python's repr" do
+    engine = KrikriJinja.derive_engine(nil, KrikriJinja::LexerOptions.new,
+      KrikriJinja.ansible_strict_undefined)
+    vars = {"d" => KrikriJinja.from_json_any(JSON::Any.new({"a" => JSON::Any.new(1)}))}
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ d["it's"] | mandatory }}), vars)
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: " \
+                              "Mandatory variable \"it's\" not defined.")
+  end
+
   it "default rejects a non-bool boolean argument with ansible's Type-Error text" do
     # jinja2's default(value, default_value, boolean) is ansible_default, whose
     # FIRST statement validates the type of `boolean`

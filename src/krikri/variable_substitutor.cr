@@ -732,10 +732,11 @@ module Krikri
 
   # mandatory's failure text: Ansible's filter plugin uses its msg argument
   # when given ("custom message here"), else "Mandatory variable 'X' not
-  # defined." quoting the UNDEFINED variable's name (live-verified). The
-  # keyword spelling `mandatory(msg='custom')` is the same argument to
-  # Python, so the `msg=` prefix is not part of the message (issue #2771,
-  # live-verified vs 2.21.6).
+  # defined." spelling the UNDEFINED variable's name with Python's !r
+  # (a name holding a single quote gets double quotes, issue #3849,
+  # live-verified vs 2.21.6). The keyword spelling `mandatory(msg='custom')`
+  # is the same argument to Python, so the `msg=` prefix is not part of the
+  # message (issue #2771, live-verified vs 2.21.6).
   private def self.mandatory_message(chain : String, undefined_name : String) : String
     if (m = chain.match(/mandatory\((.*)\)\s*\z/m)) && !m[1].strip.empty?
       arg = m[1].strip
@@ -747,7 +748,7 @@ module Krikri
       end
       return arg
     end
-    "Mandatory variable '#{undefined_name}' not defined."
+    "Mandatory variable #{PythonRepr.string(undefined_name)} not defined."
   end
 
   # The ONE constructor for a `| mandatory` filter-plugin failure, for every
