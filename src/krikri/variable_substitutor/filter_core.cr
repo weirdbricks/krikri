@@ -1877,6 +1877,21 @@ module Krikri
         hash.keys.map { |key| Krikri.key_marker_value(key) || JSON::Any.new(key) }
       end
 
+      # Operand iteration for the subset/superset tests: the same
+      # array-elements / string-characters / mapping-keys items Python's
+      # set() iterates that the set filters use (iterable_set_items), but a
+      # non-iterable operand (int/bool/none/float/bigint) yields an empty
+      # list instead of raising. ansible-core's issubset/issuperset are
+      # `set(a) <= set(b)` / `set(a) >= set(b)` (issue #3828), so a string
+      # operand compares characters and a mapping operand its keys; raising
+      # the non-iterable TypeError is sibling issues #3829/#3830/#3831's
+      # fix, so those keep the historical empty-collection verdict here.
+      # Shared by the krikri-jinja engine registrations and the hand-rolled
+      # ConditionalEvaluator so the two cannot drift.
+      def self.test_operand_items(value : JSON::Any) : Array(JSON::Any)
+        iterable_set_items(value) || [] of JSON::Any
+      end
+
       # Set operations over JSON arrays - Ansible's own filters
       # (`list(set(a) OP set(b))`). CPython's set order is reproduced exactly
       # (see PySet) for lists of plain integers, and for lists of strings when

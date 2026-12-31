@@ -1182,6 +1182,30 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate(%(items is not contains("q")), v).must_equal(true)
     end
 
+    it "iterates string characters and mapping keys for subset/superset (issue #3828)" do
+      # Same fix as the engine registrations: a string operand iterates its
+      # characters, a mapping operand its keys (ansible-core's
+      # `set(a) <= set(b)` / `set(a) >= set(b)`). Variable operands so the
+      # hand-rolled resolver is exercised the way a bare when: reaches it.
+      v = Hash(String, JSON::Any).new
+      v["str_abc"] = JSON::Any.new("abc")
+      v["str_ab"] = JSON::Any.new("ab")
+      v["dict_a"] = JSON.parse(%({"a": 1}))
+      v["list_b"] = JSON.parse(%(["b"]))
+      v["dict_ab"] = JSON.parse(%({"a": 1, "b": 2}))
+      v["list_abc"] = JSON.parse(%(["a", "b", "c"]))
+
+      Krikri::ConditionalEvaluator.evaluate("str_abc is subset(str_ab)", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("str_ab is superset(str_abc)", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("dict_a is subset(list_b)", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("list_b is superset(dict_a)", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("str_ab is subset(str_abc)", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("dict_ab is subset(list_abc)", v).must_equal(true)
+      # The issubset/issuperset spellings normalize to the same behavior.
+      Krikri::ConditionalEvaluator.evaluate("str_abc is issubset(str_ab)", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("str_ab is issuperset(str_abc)", v).must_equal(false)
+    end
+
     it "evaluates 'is exists' / 'is file' / 'is directory' / 'is link' / 'is link_exists' against the CONTROLLER's filesystem" do
       file_path = PluginSpecHelper.tmp_path("conditional_path_test.txt")
       dir_path = PluginSpecHelper.tmp_path("conditional_path_test_dir")

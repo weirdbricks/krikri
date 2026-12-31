@@ -1,0 +1,12 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: subset/superset should iterate non-array iterables
+      debug:
+        msg:
+          - "str_subset={{ 'abc' is subset('ab') }}"
+          - "str_superset={{ 'ab' is superset('abc') }}"
+          - "dict_subset={{ {'a': 1} is subset(['b']) }}"
+          - "dict_superset={{ ['b'] is superset({'a': 1}) }}"

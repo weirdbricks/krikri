@@ -638,6 +638,28 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ d is contains('1') }}", vars).must_equal("False")
   end
 
+  it "iterates string characters and mapping keys for subset/superset (issue #3828)" do
+    # ansible-core's issubset/issuperset are literally `set(a) <= set(b)` /
+    # `set(a) >= set(b)` (plugins/test/mathstuff.py), so a string operand
+    # iterates its characters and a mapping operand its keys. The four cases
+    # below are issue #3828's minimal playbook, live-verified against
+    # ansible-core 2.21.6 (all False); krikri used to coerce every non-array
+    # operand to [] and answer True from the empty-set comparison.
+    render("{{ 'abc' is subset('ab') }}").must_equal("False")
+    render("{{ 'ab' is superset('abc') }}").must_equal("False")
+    render("{{ {'a': 1} is subset(['b']) }}").must_equal("False")
+    render("{{ ['b'] is superset({'a': 1}) }}").must_equal("False")
+    # Membership/dedup confirmations that must hold under set semantics.
+    render("{{ 'aab' is subset('ab') }}").must_equal("True")
+    render("{{ 'a' is subset(['a']) }}").must_equal("True")
+    render("{{ ['a'] is subset('a') }}").must_equal("True")
+    render("{{ {'a': 1, 'b': 2} is subset(['a', 'b', 'c']) }}").must_equal("True")
+    render("{{ '' is subset([]) }}").must_equal("True")
+    # The issubset/issuperset spellings behave identically.
+    render("{{ 'abc' is issubset('ab') }}").must_equal("False")
+    render("{{ 'ab' is issuperset('abc') }}").must_equal("False")
+  end
+
   it "raises the any/all test plugin failure for non-iterable operands" do
     render("{{ [1, 2] is any }} {{ [false, 0, ''] is any }} {{ [] is any }} {{ [] is all }} {{ [1, ''] is all }}")
       .must_equal("True False False True False")

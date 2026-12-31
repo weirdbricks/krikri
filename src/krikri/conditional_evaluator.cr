@@ -1622,13 +1622,13 @@ module Krikri
 
         result = case test_name
                  when "subset"
-                   left_arr = left.try(&.as_a?) || [] of JSON::Any
-                   right_arr = right.try(&.as_a?) || [] of JSON::Any
-                   left_arr.all? { |item| right_arr.includes?(item) }
+                   left_items = left ? VariableSubstitutor::FilterCore.test_operand_items(left) : [] of JSON::Any
+                   right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right) : [] of JSON::Any
+                   left_items.all? { |item| right_items.includes?(item) }
                  when "superset"
-                   left_arr = left.try(&.as_a?) || [] of JSON::Any
-                   right_arr = right.try(&.as_a?) || [] of JSON::Any
-                   right_arr.all? { |item| left_arr.includes?(item) }
+                   left_items = left ? VariableSubstitutor::FilterCore.test_operand_items(left) : [] of JSON::Any
+                   right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right) : [] of JSON::Any
+                   right_items.all? { |item| left_items.includes?(item) }
                  else # "contains" - Python's `b in a` for whichever container shape *a* (left) actually is
                    case left.try(&.raw)
                    when Array
