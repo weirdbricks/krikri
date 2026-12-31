@@ -71,6 +71,15 @@ describe Krikri::KrikriJinjaFilters do
       .must_equal("['a', 'B']")
   end
 
+  # issue #3823: jinja's _prepare_attribute_parts turns an all-digit attribute
+  # segment into an integer index, so sort(attribute='0') indexes each list
+  # (and each string) instead of failing on a literal lookup miss.
+  it "sorts by integer-indexed numeric attribute segments" do
+    render("{{ [[2],[1]] | sort(attribute='0') | list }}").must_equal("[[1], [2]]")
+    render("{{ ['cab','abc'] | sort(attribute='0') | list }}").must_equal("['abc', 'cab']")
+    render("{{ [[2,3],[1,4]] | sort(attribute='1,0') | list }}").must_equal("[[2, 3], [1, 4]]")
+  end
+
   it "registers comment with the plain style default" do
     render("{{ 'managed' | comment }}").must_equal("#\n# managed\n#")
     render("{{ 'managed' | comment('c') }}").must_equal("//\n// managed\n//")
