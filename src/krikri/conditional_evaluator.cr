@@ -1147,6 +1147,13 @@ module Krikri
       if e.kind == KrikriJinja::ErrorKind::Undefined && e.raw_message.matches?(/\A'[^']+' is undefined\z/)
         raise UndefinedVariableError.new(e.raw_message, Krikri.undefined_message_blamed_name(e.raw_message))
       end
+      # A name inside a conditional expression's SOFT frame is resolved only
+      # when that frame runs; real ansible words the failure as a runtime
+      # expression-render error with the "found." suffix (live-verified vs
+      # 2.21.6 for a reached arm in a when: clause).
+      if e.raw_message.ends_with?(" found.")
+        raise RenderExpressionError.new(e.raw_message)
+      end
       raise e
     end
 
@@ -1193,21 +1200,18 @@ module Krikri
         end
       end
 
-      # Jinja resolves every filter name at COMPILE time, before
-      # short-circuiting; this evaluator discovers filters lazily, so validate
-      # names up front (quote-aware; map/select inner names are runtime-only
-      # and deliberately skipped). Checked against both engines that can
-      # resolve one, raising the same UnknownFilterError a reached clause
-      # raises - only names that would fail anyway change.
+      # Jinja resolves filter/test names while compiling, before
+      # short-circuiting, EXCEPT inside an inline conditional expression
+      # (`X if C else Y`), whose whole subtree Jinja's compiler visits in a
+      # soft frame (compiler.py visit_CondExpr) and resolves only when that
+      # frame runs (live-verified vs 2.21.6: an unselected arm's unknown
+      # name passes). This evaluator discovers names lazily, so validate the
+      # compile-time ones up front; AST-based when the engine parses the
+      # condition (falling back to the text scanners for shapes it refuses).
       if chained_is_test?(condition)
         raise VariableSubstitutor::UnknownTestError.new("You cannot chain multiple tests with is")
       end
       validate_filter_names(condition, vars)
-
-      # Test-name twin of the filter validation above: Jinja resolves every
-      # `is` test at compile time. Quote-aware scan against the engine's test
-      # library plus controller-loaded `test_plugins/*.py` tests, raising the
-      # same UnknownTestError a reached clause raises.
       validate_test_names(condition, vars)
 
       # Handle the Python/Jinja2 conditional (ternary) expression `X if
@@ -3159,11 +3163,28 @@ module Krikri
       end
     end
 
+    # The engine AST for *condition* when it can contain an inline
+    # conditional expression, nil otherwise (no `if` token, or the engine
+    # parser refuses the text and the legacy text scanner must keep deciding).
+    private def self.conditional_expression_ast(condition : String) : KrikriJinja::Nodes::ExprNode?
+      return nil unless condition.matches?(/\bif\b/)
+      KrikriJinja.parse_expression(condition, KrikriJinja::LexerOptions.new(verbatim_expression_strings: true))
+    rescue KrikriJinja::TemplateError
+      nil
+    end
+
     # Quote-aware compile-time scan for `| filtername` (see #evaluate_measured).
     # Runs over BYTES: every key byte is ASCII and UTF-8 continuation bytes are
-    # >= 0x80, so no char/byte-index juggling is needed.
+    # >= 0x80, so no char/byte-index juggling is needed. Conditions carrying
+    # an inline conditional take the AST path instead, so soft-frame names
+    # stay deferred.
     private def self.validate_filter_names(condition : String, vars : Hash(String, JSON::Any)) : Nil
       return unless condition.includes?("|")
+
+      if ast = conditional_expression_ast(condition)
+        validate_filter_names_from_ast(ast, vars)
+        return
+      end
 
       bytes = condition.to_slice
       in_quote : UInt8? = nil
@@ -3241,30 +3262,57 @@ module Krikri
       normalize_filter_fqcn(String.new(bytes[i, name_end - i]), j)
     end
 
+    # AST twin of the filter name validation: emits every collection import
+    # deprecation (Jinja compiles the whole expression) but checks only the
+    # names outside a soft frame.
+    private def self.validate_filter_names_from_ast(expr : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any)) : Nil
+      PythonFilterRunner.collect_expression_filter_calls(expr).each do |(raw_name, _line)|
+        PythonFilterRunner.emit_collection_filter_import_deprecations([normalize_filter_name(raw_name)])
+      end
+      PythonFilterRunner.collect_compile_time_expression_filter_calls(expr).each do |(raw_name, _line)|
+        name = normalize_filter_name(raw_name)
+        unless VariableSubstitutor::FilterEngine.known_filter_name?(name) ||
+               VariableSubstitutor::JinjaRenderer.known_filter?(name) ||
+               UnknownFilter.ensure_shared_python_filter(name, vars)
+          UnknownFilter.raise_error(name)
+        end
+      end
+    end
+
     # Mirrors FilterEngine#apply's FQCN-prefix rules: bare name when the
     # dotted spelling dispatches under it, full dotted name otherwise (errors
     # name the complete FQCN). No ansible.utils entry (issue #335): bare
     # `ipaddr` etc. are not core filters. ansible.netcommon spellings stay
     # unknown whole for the pinned release (issues #2064, #2499).
     private def self.normalize_filter_fqcn(name : String, after : Int32) : {String, Int32}?
-      return {name, after} unless name.includes?(".")
+      {normalize_filter_name(name), after}
+    end
+
+    private def self.normalize_filter_name(name : String) : String
+      return name unless name.includes?(".")
 
       if bare = name.lchop?("ansible.builtin.")
-        return {bare, after}
+        return bare
       end
       if bare = name.lchop?("community.general.")
-        return {bare, after} if VariableSubstitutor::FilterEngine::KNOWN_FILTER_NAMES.includes?(bare)
+        return bare if VariableSubstitutor::FilterEngine::KNOWN_FILTER_NAMES.includes?(bare)
       end
-      {name, after}
+      name
     end
 
     # Quote-aware walk for every `is [not] <name>` use - the test-side twin
     # of validate_filter_names. Each name (dotted FQCN allowed, `ansible.
     # builtin.` stripped) is checked against the engine's test library, plus
     # controller-loaded test_plugins/*.py tests; unknown raises UnknownTestError
-    # at COMPILE time, before short-circuiting can hide it. A bare `is` with no
-    # following identifier is left to the runtime paths.
+    # at COMPILE time, before short-circuiting can hide it. Conditions with
+    # an inline conditional take the soft-frame-aware AST path instead. A
+    # bare `is` with no following identifier is left to the runtime paths.
     private def self.validate_test_names(condition : String, vars : Hash(String, JSON::Any)) : Nil
+      if ast = conditional_expression_ast(condition)
+        validate_test_names_from_ast(ast, vars)
+        return
+      end
+
       bytes = condition.to_slice
       in_quote : UInt8? = nil
       i = 0
@@ -3287,6 +3335,18 @@ module Krikri
           i = after
         end
         i += 1
+      end
+    end
+
+    # AST twin of the test name validation: only tests outside a soft frame
+    # (an inline conditional's subtree is runtime-resolved).
+    private def self.validate_test_names_from_ast(expr : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any)) : Nil
+      PythonFilterRunner.collect_compile_time_expression_test_calls(expr).each do |raw_name|
+        name = raw_name.lchop?("ansible.builtin.") || raw_name
+        unless VariableSubstitutor::JinjaRenderer.known_test?(name) ||
+               KrikriJinjaFilters.ensure_shared_python_test(name, vars)
+          raise VariableSubstitutor::UnknownTestError.new("No test named '#{name}'.", name)
+        end
       end
     end
 

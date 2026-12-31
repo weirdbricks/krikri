@@ -2234,6 +2234,36 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate("'a' if false else 'b' if false else 'c'").must_equal("c")
   end
 
+  describe "inline conditional soft-frame names (issue #3783)" do
+    it "ignores an unknown name in the unselected arm" do
+      v = Hash(String, JSON::Any).new
+      v["x"] = JSON.parse("[1, 2]")
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      evaluator.evaluate("'yes' if true else (x is nosuchtest)").must_equal("yes")
+      evaluator.evaluate("'yes' if true else x | nosuchfilter").must_equal("yes")
+    end
+
+    it "words a reached test as a render-time failure" do
+      v = Hash(String, JSON::Any).new
+      v["x"] = JSON.parse("[1, 2]")
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      err = assert_raises(Krikri::VariableSubstitutor::UnknownTestError) do
+        evaluator.evaluate("'yes' if x is nosuchtest else 'no'")
+      end
+      err.message.must_equal("Error rendering template: No test named 'nosuchtest' found.")
+    end
+
+    it "words a reached filter as a render-time failure" do
+      v = Hash(String, JSON::Any).new
+      v["x"] = JSON.parse("[1, 2]")
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      err = assert_raises(Krikri::VariableSubstitutor::TemplateRenderError) do
+        evaluator.evaluate("'yes' if false else x | nosuchfilter")
+      end
+      err.message.must_equal("Error rendering template: No filter named 'nosuchfilter' found.")
+    end
+  end
+
   it "reports a string minus int as an operand error instead of answering from the fallback" do
     # Issue #3460: a real template error must surface, not degrade to a
     # hand-rolled answer. Verified vs ansible-core 2.21.6: `{{ 'a' - 1 }}`

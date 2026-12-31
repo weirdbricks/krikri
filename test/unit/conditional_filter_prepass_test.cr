@@ -94,6 +94,43 @@ describe "ConditionalEvaluator compile-time filter-name validation" do
   end
 end
 
+describe "ConditionalEvaluator inline conditional soft-frame names (issue #3783)" do
+  # Jinja's compiler pushes a soft frame for a CondExpr's condition and both
+  # arms, so unknown names there resolve only when the selected frame runs.
+  it "ignores an unknown test in an unselected inline conditional arm" do
+    v = vars({"x" => [JSON::Any.new(1_i64)]})
+    Krikri::ConditionalEvaluator.evaluate("true if true else (x is nosuchtest)", v).must_equal(true)
+  end
+
+  it "ignores an unknown filter in an unselected inline conditional arm" do
+    v = vars({"x" => [JSON::Any.new(1_i64)]})
+    Krikri::ConditionalEvaluator.evaluate("true if true else (x | nosuchfilter)", v).must_equal(true)
+  end
+
+  it "still rejects an unknown name outside the inline conditional in the same clause" do
+    v = vars({"x" => [JSON::Any.new(1_i64)]})
+    assert_raises_message(Krikri::VariableSubstitutor::UnknownTestError, "No test named 'nosuchtest'.") do
+      Krikri::ConditionalEvaluator.evaluate("(x is nosuchtest) and (true if true else false)", v)
+    end
+  end
+
+  it "words a reached inline-conditional test as a runtime expression-render failure" do
+    v = vars({"x" => [JSON::Any.new(1_i64)]})
+    err = assert_raises(Krikri::RenderExpressionError) do
+      Krikri::ConditionalEvaluator.evaluate("(x is nosuchtest) if true else true", v)
+    end
+    err.message.must_equal("No test named 'nosuchtest' found.")
+  end
+
+  it "words a reached inline-conditional filter as a runtime expression-render failure" do
+    v = vars({"x" => [JSON::Any.new(1_i64)]})
+    err = assert_raises(Krikri::RenderExpressionError) do
+      Krikri::ConditionalEvaluator.evaluate("(x | nosuchfilter) if true else true", v)
+    end
+    err.message.must_equal("No filter named 'nosuchfilter' found.")
+  end
+end
+
 describe "FilterEngine::KNOWN_FILTER_NAMES registry" do
   it "contains no name the apply() dispatch no longer knows" do
     engine = Krikri::VariableSubstitutor::FilterEngine.new

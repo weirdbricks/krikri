@@ -2405,6 +2405,7 @@ test/fixtures/divergence/3778-include-vars-vars-prefixed/	divergence-case	corpus
 test/fixtures/divergence/3779-from-json-float-overflow/	divergence-case	corpus:3779-from-json-float-overflow	pending	-	-	-	-	-
 test/fixtures/divergence/3780-post-call-bracket-index/	divergence-case	corpus:3780-post-call-bracket-index	pending	-	-	-	-	-
 test/fixtures/divergence/3781-paren-filter-bool-none/	divergence-case	corpus:3781-paren-filter-bool-none	pending	-	-	-	-	-
+test/fixtures/divergence/3783-inline-conditional-soft-frame/	divergence-case	corpus:3783-inline-conditional-soft-frame	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4404,6 +4405,7 @@ test/integration/divergence_cases/3778-include-vars-vars-prefixed.cr	divergence-
 test/integration/divergence_cases/3779-from-json-float-overflow.cr	divergence-case	corpus:3779-from-json-float-overflow	pending	-	-	-	-	-
 test/integration/divergence_cases/3780-post-call-bracket-index.cr	divergence-case	corpus:3780-post-call-bracket-index	pending	-	-	-	-	-
 test/integration/divergence_cases/3781-paren-filter-bool-none.cr	divergence-case	corpus:3781-paren-filter-bool-none	pending	-	-	-	-	-
+test/integration/divergence_cases/3783-inline-conditional-soft-frame.cr	divergence-case	corpus:3783-inline-conditional-soft-frame	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-
