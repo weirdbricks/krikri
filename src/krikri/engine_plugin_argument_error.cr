@@ -94,15 +94,22 @@ module Krikri
       if raw.starts_with?("random ")
         return Failure.new("filter", fqcn("random"), raw) if filters.any? { |name| short_name(name) == "random" }
       end
-      if raw == "not all arguments converted during string formatting" ||
-         raw == "incomplete format" ||
-         raw == "integer modulo by zero" || raw == "float modulo by zero" ||
-         raw.starts_with?("unsupported operand type(s) for %:")
-        if test_calls(source).any? { |name| short_name(name) == "divisibleby" }
-          return Failure.new("test", fqcn("divisibleby"), raw)
-        end
+      if divisibleby_string_format_failure?(raw) &&
+         test_calls(source).any? { |name| short_name(name) == "divisibleby" }
+        return Failure.new("test", fqcn("divisibleby"), raw)
       end
       nil
+    end
+
+    # The divisibleby test's own failure wordings: Python's %-formatting
+    # and modulo raise these for a string operand (issues #3835/#3836/
+    # #3837), and the raw message is the test plugin's failure detail.
+    private def self.divisibleby_string_format_failure?(raw : String) : Bool
+      raw == "not all arguments converted during string formatting" ||
+        raw == "incomplete format" ||
+        raw.starts_with?("unsupported format character") ||
+        raw == "integer modulo by zero" || raw == "float modulo by zero" ||
+        raw.starts_with?("unsupported operand type(s) for %:")
     end
 
     # The engine names `default`'s function `do_default`; ansible's own
