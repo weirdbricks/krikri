@@ -627,7 +627,10 @@ module Krikri
         member = case wanted = schemes.raw
                  when String then wanted.includes?(scheme) # Python `in` on a string is substring
                  when Array  then wanted.any? { |entry| entry.raw.as?(String) == scheme }
-                 else             return false
+                   # Python `in` on a mapping tests the keys; a marked key
+                   # stands for a non-string, so it never equals the scheme.
+                 when Hash then wanted.keys.any? { |key| key == scheme }
+                 else           return false
                  end
         return false unless member
       end

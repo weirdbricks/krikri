@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg:
+          - "{{ 'http://x' is uri({'http': 1}) }}"
+          - "{{ 'http://x' is uri({'https': 1}) }}"
+          - "{{ 'ftp://x' is uri({'http': 1, 'ftp': 0}) }}"
+          - "{{ 'HTTP://x' is uri({'http': 1}) }}"
