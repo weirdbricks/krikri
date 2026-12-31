@@ -630,6 +630,20 @@ module Krikri
       end
     end
 
+    # The subset/superset tests' operand iteration. FilterCore decides
+    # which operands Python's set() iterates (array elements / string
+    # characters / mapping keys) and raises the non-iterable TypeError
+    # wording (issues #3828/#3829); real's test plugin wrapper reports it
+    # under the test name the template asked for - `is issubset` reports
+    # ansible.builtin.issubset - so the failure is wrapped here with the
+    # registration's own name.
+    private def self.set_test_items(test_name : String, value : JSON::Any) : Array(JSON::Any)
+      VariableSubstitutor::FilterCore.test_operand_items(value)
+    rescue ex : VariableSubstitutor::FilterCore::SetOperandError
+      raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+        ex.message || "test failed")
+    end
+
     def self.any_list(items : Array(String)) : Array(JSON::Any)
       items.map { |item| JSON::Any.new(item) }
     end
@@ -2172,16 +2186,20 @@ module Krikri
 
       {"subset", "issubset"}.each do |test_name|
         KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
+          # Python evaluates set(a) before set(b) in `set(a) <= set(b)`,
+          # so the tested value is iterated first: when both operands are
+          # non-iterable, real reports the value's own TypeError.
+          left_items = set_test_items(test_name, value)
           first = args[0]?
-          other = first ? VariableSubstitutor::FilterCore.test_operand_items(first) : [] of JSON::Any
-          VariableSubstitutor::FilterCore.test_operand_items(value).all? { |item| other.includes?(item) }
+          other = first ? set_test_items(test_name, first) : [] of JSON::Any
+          left_items.all? { |item| other.includes?(item) }
         end
       end
       {"superset", "issuperset"}.each do |test_name|
         KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
-          target = VariableSubstitutor::FilterCore.test_operand_items(value)
+          target = set_test_items(test_name, value)
           first = args[0]?
-          arg = first ? VariableSubstitutor::FilterCore.test_operand_items(first) : [] of JSON::Any
+          arg = first ? set_test_items(test_name, first) : [] of JSON::Any
           arg.all? { |item| target.includes?(item) }
         end
       end

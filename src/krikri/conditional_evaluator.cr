@@ -1611,47 +1611,59 @@ module Krikri
       if test_match = condition.match(REGEX_SUBSET_TEST)
         var_expr = test_match[1].strip
         negate = !test_match[2]?.nil?
-        test_name = test_match[3]
+        written_name = test_match[3]
         # `issubset`/`issuperset` - the `is*` spellings (P2.1); identical
-        # semantics to the base names, so normalize before dispatch.
-        test_name = {"issubset" => "subset", "issuperset" => "superset"}.fetch(test_name, test_name)
+        # semantics to the base names, so normalize before dispatch. The
+        # WRITTEN spelling still names the test plugin in a failure: real
+        # reports 'ansible.builtin.issubset' for `is issubset` (issue
+        # #3829).
+        test_name = {"issubset" => "subset", "issuperset" => "superset"}.fetch(written_name, written_name)
         arg_expr = test_match[4].strip
 
         left = resolve_test_operand(var_expr, vars)
         right = resolve_test_operand(arg_expr, vars)
 
-        result = case test_name
-                 when "subset"
-                   left_items = left ? VariableSubstitutor::FilterCore.test_operand_items(left) : [] of JSON::Any
-                   right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right) : [] of JSON::Any
-                   left_items.all? { |item| right_items.includes?(item) }
-                 when "superset"
-                   left_items = left ? VariableSubstitutor::FilterCore.test_operand_items(left) : [] of JSON::Any
-                   right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right) : [] of JSON::Any
-                   right_items.all? { |item| left_items.includes?(item) }
-                 else # "contains" - Python's `b in a` for whichever container shape *a* (left) actually is
-                   case left.try(&.raw)
-                   when Array
-                     if l = left
-                       l.as_a.includes?(right || JSON::Any.new(nil))
+        result = begin
+                   case test_name
+                   when "subset"
+                     left_items = left ? VariableSubstitutor::FilterCore.test_operand_items(left) : [] of JSON::Any
+                     right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right) : [] of JSON::Any
+                     left_items.all? { |item| right_items.includes?(item) }
+                   when "superset"
+                     left_items = left ? VariableSubstitutor::FilterCore.test_operand_items(left) : [] of JSON::Any
+                     right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right) : [] of JSON::Any
+                     right_items.all? { |item| left_items.includes?(item) }
+                   else # "contains" - Python's `b in a` for whichever container shape *a* (left) actually is
+                     case left.try(&.raw)
+                     when Array
+                       if l = left
+                         l.as_a.includes?(right || JSON::Any.new(nil))
+                       else
+                         false
+                       end
+                     when Hash
+                       if h = left
+                         right.try(&.as_s?).try { |key| h.as_h.has_key?(key) } || false
+                       else
+                         false
+                       end
+                     when String
+                       if st = left
+                         st.as_s.includes?(right.try(&.as_s?) || right.to_s)
+                       else
+                         false
+                       end
                      else
                        false
                      end
-                   when Hash
-                     if h = left
-                       right.try(&.as_s?).try { |key| h.as_h.has_key?(key) } || false
-                     else
-                       false
-                     end
-                   when String
-                     if st = left
-                       st.as_s.includes?(right.try(&.as_s?) || right.to_s)
-                     else
-                       false
-                     end
-                   else
-                     false
                    end
+                 rescue ex : VariableSubstitutor::FilterCore::SetOperandError
+                   # Real's test plugin wrapper reports set()'s own TypeError
+                   # as the test plugin's failure (issue #3829), under the
+                   # test name the condition wrote.
+                   raise TestPluginError.new(
+                     PluginFailure.message("test", "ansible.builtin.#{written_name}",
+                       ex.message || "test failed"), nil)
                  end
 
         return negate ? !result : result
