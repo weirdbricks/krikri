@@ -1,0 +1,16 @@
+# Issue #3815: real's `comment` filter reads prefix_count with CPython
+# int() (numeric strings convert, invalid values raise) and postfix_count
+# through range() (only bool/int pass the index check); krikri fell back
+# to 1 for every non-int operand. The issue's two minimal playbooks,
+# verbatim.
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ 'a' | comment(prefix_count='2') }}"
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ 'a' | comment(prefix_count='abc') }}"

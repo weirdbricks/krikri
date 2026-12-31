@@ -171,6 +171,124 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ 'a' | comment('c') }}").must_equal("//\n// a\n//")
   end
 
+  it "parses comment's prefix_count like Python int() (issue #3815)" do
+    # Real's comment reads prefix_count with CPython int(): numeric
+    # strings convert with Python's own grammar (surrounding whitespace,
+    # sign, inter-digit underscores, Unicode Nd digits), floats truncate
+    # toward zero, bools are the int subclass, and everything else fails
+    # with int()'s wording -- all live-verified vs ansible-core 2.21.6.
+    render("{{ 'a' | comment(prefix_count='2') }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count=' 2 ') }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count='+2') }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count='1_0') }}")
+      .must_equal(("#\n" * 10) + "# a\n#")
+    render("{{ 'a' | comment(prefix_count='\u{662}') }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count=2.7) }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count=2.0) }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count=True) }}").must_equal("#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count=False) }}").must_equal("# a\n#")
+    render("{{ 'a' | comment(prefix_count=-1) }}").must_equal("# a\n#")
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid literal for int() with base 10: 'abc'") do
+      render("{{ 'a' | comment(prefix_count='abc') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid literal for int() with base 10: '2.5'") do
+      render("{{ 'a' | comment(prefix_count='2.5') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'") do
+      render("{{ 'a' | comment(prefix_count=None) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "int() argument must be a string, a bytes-like object or a real number, not '_AnsibleLazyTemplateList'") do
+      render("{{ 'a' | comment(prefix_count=[1]) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "int() argument must be a string, a bytes-like object or a real number, not '_AnsibleLazyTemplateDict'") do
+      render("{{ 'a' | comment(prefix_count={'k': 1}) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "cannot fit 'int' into an index-sized integer") do
+      render("{{ 'a' | comment(prefix_count=10000000000000000000000000000000) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "cannot convert float infinity to integer") do
+      render("{{ 'a' | comment(prefix_count=inf) }}",
+        {"inf" => JSON::Any.new(Float64::INFINITY)})
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "cannot convert float NaN to integer") do
+      render("{{ 'a' | comment(prefix_count=nan) }}",
+        {"nan" => JSON::Any.new(Float64::NAN)})
+    end
+    # Real's `if p['prefix']:` guard: a falsy prefix never reaches int(),
+    # so an invalid count is silently unused there.
+    render("{{ 'a' | comment(prefix='', prefix_count='abc') }}").must_equal("# a\n#")
+    render("{{ 'a' | comment(prefix=0, prefix_count='abc') }}").must_equal("# a\n#")
+  end
+
+  it "parses comment's postfix_count through range()'s index check (issue #3815)" do
+    # Real passes postfix_count to range(), not int(): even a numeric
+    # string fails the index check, and only bool/int pass (negative
+    # counts are empty ranges, not errors).
+    render("{{ 'a' | comment(postfix_count=2) }}").must_equal("#\n# a\n#\n#")
+    render("{{ 'a' | comment(postfix_count=True) }}").must_equal("#\n# a\n#")
+    render("{{ 'a' | comment(postfix_count=False) }}").must_equal("#\n# a")
+    render("{{ 'a' | comment(postfix_count=-1) }}").must_equal("#\n# a")
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'str' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count='2') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'str' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count='abc') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'float' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count=2.0) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'NoneType' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count=None) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'_AnsibleLazyTemplateList' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count=[1]) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'_AnsibleLazyTemplateDict' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count={'k': 1}) }}")
+    end
+    # range() accepts a wide negative int as an empty range; a wide
+    # positive one overflows the index conversion.
+    render("{{ 'a' | comment(postfix_count=-10000000000000000000000000000000) }}")
+      .must_equal("#\n# a")
+    assert_raises_message(KrikriJinja::TemplateError,
+      "cannot fit 'int' into an index-sized integer") do
+      render("{{ 'a' | comment(postfix_count=10000000000000000000000000000000) }}")
+    end
+  end
+
+  it "orders comment's count failures like real's source order (issue #3815)" do
+    # Real evaluates int(prefix_count) before text.replace and
+    # range(postfix_count) after it, so a container operand fails with
+    # the prefix-count error when the prefix count is also invalid, and
+    # with the replace error otherwise.
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid literal for int() with base 10: 'abc'") do
+      render("{{ [1] | comment(prefix_count='abc') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'_AnsibleLazyTemplateList' object has no attribute 'replace'") do
+      render("{{ [1] | comment(postfix_count='x') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid literal for int() with base 10: 'abc'") do
+      render("{{ 'a' | comment(prefix_count='abc', postfix_count='x') }}")
+    end
+  end
+
   it "registers to_nice_json with sorted keys by default" do
     render("{{ value | to_nice_json }}", {"value" => JSON.parse(%({"b": 1, "a": 2}))})
       .must_equal("{\n    \"a\": 2,\n    \"b\": 1\n}")
