@@ -4938,7 +4938,16 @@ module Krikri
           # BigJson, not plain JSON.parse: Python's json.loads accepts bare
           # `NaN`/`Infinity`/`-Infinity` and ints wider than Int64 (issue
           # #3111).
-          Krikri::BigJson.parse(text, escape_user_strings: true)
+          parsed = Krikri::BigJson.parse(text, escape_user_strings: true)
+          # A parse that SUCCEEDS still owes the decoder stage its
+          # refusal: raw invalid-UTF-8 bytes and their surrogateescape
+          # twins scan through any JSON parser (issue #3853).
+          if refusal = Krikri::PyJson.from_json_refusal(text)
+            raise KrikriJinja::TemplateError.new(
+              PluginFailure.message("filter", "ansible.builtin.from_json",
+                refusal), 0)
+          end
+          parsed
         rescue ex : Krikri::BigJson::NestingTooDeepError
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.from_json",

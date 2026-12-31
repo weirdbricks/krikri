@@ -570,6 +570,30 @@ describe Krikri::KrikriJinjaFilters do
       "the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt")
   end
 
+  it "refuses raw invalid-UTF-8 bytes in from_json on the success path (issue #3853)" do
+    # The escape side (#3801) fails Crystal's parse; RAW invalid-UTF-8
+    # bytes - and the surrogateescape twins a DataLoader-style decode
+    # (the file lookup) parks them as - scan through, so the decoder
+    # stage's refusal runs on the parse SUCCESS path (live-verified vs
+    # ansible-core 2.21.6: `lookup('file', ...)` over a `"\xff"` file
+    # fails `| from_json` with exactly this wording).
+    prefix = "The filter plugin 'ansible.builtin.from_json' failed: " \
+             "Refusing to deserialize an invalid UTF8 string value: "
+    # A raw invalid byte inside the string literal.
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ value | from_json }}",
+        {"value" => JSON::Any.new(String.new(Bytes[0x22, 0xFF, 0x22]))})
+    end
+    ex.raw_message.must_equal("#{prefix}'utf-8' codec can't encode character '\\udcff' in position 0: surrogates not allowed")
+    # The twin the engine's decode parks for that byte.
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ value | from_json }}", {"value" => JSON::Any.new("\"\u{F7FF}\"")})
+    end
+    ex.raw_message.must_equal("#{prefix}'utf-8' codec can't encode character '\\udcff' in position 0: surrogates not allowed")
+    # A private-use character outside the twin range parses, like real.
+    render("{{ value | from_json | length }}", {"value" => JSON::Any.new("\"\u{F700}\"")}).must_equal("1")
+  end
+
   it "resolves register-result tests against the host context scope" do
     vars = Hash(String, JSON::Any).new
     vars["copy"] = JSON.parse(%({"failed": true, "changed": false, "msg": "boom"}))

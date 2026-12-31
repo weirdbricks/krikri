@@ -1,0 +1,35 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [from_json raw invalid utf-8 via file lookup] *****************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.from_json' failed: Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode character '\udcff' in position 0: surrogates not allowed
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: from_json raw invalid utf-8 via file lookup
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.from_json' failed.
+Origin: <WORK>/playbook.yml:8:13
+
+6       debug:
+7         msg: ran
+8       when: lookup('file', 'bad.json') | from_json == 'x'
+              ^ column 13
+
+<<< caused by >>>
+
+Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode character '\udcff' in position 0: surrogates not allowed This check can be disabled with the `MODULE_STRICT_UTF8_RESPONSE` setting.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.from_json' failed: Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode character '\\udcff' in position 0: surrogates not allowed"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: File '<WORK>/bad.json' could not be decoded as 'utf-8'. Invalid content has been escaped. This feature will be removed from ansible-core version 2.23. This file must be UTF-8 encoded.
