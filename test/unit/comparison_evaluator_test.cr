@@ -322,5 +322,13 @@ describe Krikri::VariableSubstitutor::ComparisonEvaluator do
       evaluator.evaluate("flag == 1").must_equal("true")
       evaluator.evaluate("flag == 2").must_equal("false")
     end
+
+    it "propagates a filter plugin failure from the structured operand retype probe" do
+      v = Hash(String, JSON::Any).new
+      evaluator = Krikri::VariableSubstitutor::ComparisonEvaluator.new(v)
+      assert_raises_message(Krikri::FilterPluginError, /The filter plugin 'ansible.builtin.length' failed: object of type 'bool' has no len\(\)/) do
+        evaluator.evaluate("((true) | length) == 1")
+      end
+    end
   end
 end

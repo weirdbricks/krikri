@@ -1,6 +1,8 @@
 require "json"
 require "../unsafe_values"
 require "../bigint_json"
+require "../plugin_failure"
+require "../engine_plugin_argument_error"
 require "./jinja_renderer"
 
 module Krikri
@@ -246,12 +248,15 @@ module Krikri
           # producing filter's result a str) - recover the real type from
           # the structured (the Jinja engine) path when it can resolve the same
           # chain and says String, keeping the re-typed value otherwise.
+          # An engine failure here is real ansible's failure (a filter/test
+          # plugin that ran and raised, a lookup failure, a template cycle)
+          # and must propagate: the hand-rolled value that got us here is
+          # only a fallback and may itself have coerced a bad type into a
+          # number (`((true) | length)` answered 4 where real fails on
+          # len(bool), and swallowing this probe's error turned the enclosing
+          # comparison into a silent False).
           if parsed.raw.is_a?(Int64) || parsed.raw.is_a?(Float64)
-            structured = begin
-              ExpressionEvaluator.new(@vars).evaluate_structured(expr)
-            rescue
-              nil
-            end
+            structured = evaluate_structured_operand(expr)
             parsed = structured if structured && structured.raw.is_a?(String)
           end
           return parsed
@@ -264,6 +269,44 @@ module Krikri
 
         # Simple variable lookup
         lookup_simple_variable_typed(expr)
+      end
+
+      private def evaluate_structured_operand(expr : String) : JSON::Any?
+        ExpressionEvaluator.new(@vars).evaluate_structured(expr)
+      rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | Krikri::PythonLookupRunner::LookupError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError
+        raise ex
+      rescue ex : KrikriJinja::TemplateError
+        Rerender.re_raise_recursion(ex)
+        if failure = structured_engine_failure(ex, expr)
+          raise failure
+        end
+        raise ex
+      end
+
+      private def structured_engine_failure(ex : KrikriJinja::TemplateError, expr : String) : Exception?
+        if wrapped = Krikri::EnginePluginArgumentError.from_template_error(ex, expr)
+          return wrapped
+        end
+        if raw = ex.raw_message
+          if raw.includes?("has no len()")
+            cause = ExpressionEvaluator.length_filter_failure_cause(raw, expr)
+            return Krikri::FilterPluginError.new(
+              Krikri::PluginFailure.message("filter", "ansible.builtin.length", cause), cause)
+          end
+          if wrapped = Krikri.filter_plugin_type_error_message(raw)
+            return Krikri::FilterPluginError.new(wrapped, raw)
+          end
+        end
+        if detail = Krikri::PluginFailure.executed_filter_detail(ex.raw_message)
+          return Krikri::PluginFailure.filter_plugin_error(ex, detail)
+        end
+        if detail = Krikri::TestPluginError.executed_detail(ex.raw_message)
+          return Krikri::TestPluginError.new(detail)
+        end
+        if detail = Krikri::LookupPluginError.executed_detail(ex.message)
+          return Krikri::LookupPluginError.from_engine_error(detail)
+        end
+        nil
       end
 
       # Structured form of #lookup_simple_variable: same re-templating
