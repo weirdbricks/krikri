@@ -2873,7 +2873,10 @@ module Krikri
       # #2772 and #2803).
       builtin_sum = KrikriJinja.default_engine.filters["sum"]
       KrikriJinja.register_default_filter("sum") do |value, args, kwargs, context|
-        attr = kwargs["attribute"]?
+        # Jinja's sync_do_sum(environment, iterable, attribute=None, start=0)
+        # binds positionals left-to-right, so `sum('a')` sums the 'a' attribute
+        # and `sum('a', 5)` starts at 5 (issue #3821).
+        attr = kwargs["attribute"]? || args[0]?
         items = if attr
                   attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
                   KrikriJinja.to_iterable(value).map do |item|
@@ -2887,7 +2890,7 @@ module Krikri
                   KrikriJinja.to_iterable(value)
                 end
         reduction_kwargs = attr ? kwargs.reject { |key, _| key == "attribute" } : kwargs
-        start = reduction_kwargs["start"]? || args[0]?
+        start = reduction_kwargs["start"]? || args[1]?
         if start
           case start_raw = start.raw
           when String, KrikriJinja::Markup
@@ -2918,7 +2921,17 @@ module Krikri
             next start
           end
         end
-        builtin_sum.call(KrikriJinja::AnyValue.new(items), args, reduction_kwargs, context)
+        # The positional attribute was already resolved above, so it must not
+        # reach the engine's own sum (it would re-bind args[0] as the attribute
+        # and re-apply it to the mapped items); a positional start moves into
+        # the kwargs instead.
+        delegation_kwargs = reduction_kwargs
+        if start && !reduction_kwargs.has_key?("start")
+          delegation_kwargs = reduction_kwargs.dup
+          delegation_kwargs["start"] = start
+        end
+        builtin_sum.call(KrikriJinja::AnyValue.new(items), [] of KrikriJinja::AnyValue,
+          delegation_kwargs, context)
       end
 
       # Jinja2's do_join is `sep.join(map(str, value))`, so a non-iterable

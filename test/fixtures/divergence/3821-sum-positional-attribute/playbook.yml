@@ -1,0 +1,20 @@
+# issue #3821: Jinja's sync_do_sum(environment, iterable, attribute=None,
+# start=0) binds the FIRST positional argument to attribute, so sum('a')
+# sums the 'a' attribute. krikri read `attribute` from kwargs only and
+# treated args[0] as the start value, so the string-start check raised
+# "sum() can't sum strings".
+- name: sum positional attribute
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: sum positional attribute
+      ansible.builtin.debug:
+        msg: "{{ [{'a':1},{'a':2}] | sum('a') }}"
+
+    - name: positional attribute with positional start
+      ansible.builtin.debug:
+        msg: "{{ [{'a':1},{'a':2}] | sum('a', 10) }}"
+
+    - name: kwarg attribute still works
+      ansible.builtin.debug:
+        msg: "{{ [{'a':1},{'a':2}] | sum(attribute='a') }}"

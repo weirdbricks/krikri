@@ -1,0 +1,21 @@
+
+PLAY [sum positional attribute] ************************************************
+
+TASK [sum positional attribute] ************************************************
+ok: [localhost] => {
+    "msg": 3
+}
+
+TASK [positional attribute with positional start] ******************************
+ok: [localhost] => {
+    "msg": 13
+}
+
+TASK [kwarg attribute still works] *********************************************
+ok: [localhost] => {
+    "msg": 3
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

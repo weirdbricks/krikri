@@ -80,6 +80,17 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ [[2,3],[1,4]] | sort(attribute='1,0') | list }}").must_equal("[[2, 3], [1, 4]]")
   end
 
+  # issue #3821: jinja's sync_do_sum(environment, iterable, attribute=None,
+  # start=0) binds positionals left-to-right, so sum('a') sums the 'a'
+  # attribute and sum('a', 5) starts at 5.
+  it "sums a positional attribute argument" do
+    render("{{ [{'a':1},{'a':2}] | sum('a') }}").must_equal("3")
+    render("{{ [{'a':1},{'a':2}] | sum('a', 10) }}").must_equal("13")
+    render("{{ [{'a':[1,2]},{'a':[3]}] | sum('a', start=[]) }}").must_equal("[1, 2, 3]")
+    render("{{ [{'a':1},{'a':2}] | sum(attribute='a') }}").must_equal("3")
+    render("{{ [1,2,3] | sum }}").must_equal("6")
+  end
+
   it "registers comment with the plain style default" do
     render("{{ 'managed' | comment }}").must_equal("#\n# managed\n#")
     render("{{ 'managed' | comment('c') }}").must_equal("//\n// managed\n//")
