@@ -92,10 +92,121 @@ describe "plugin staging dir refusal (issue #2849)" do
       text.must_include("or a symlink on this host")
       text.must_include("Verify no krikri run is using it")
       text.must_include("`sudo rm -rf #{staging_base}`")
+      text.wont_include("Failed to connect to the host via ssh")
     ensure
       File.delete(staging_base) if File.symlink?(staging_base)
       PluginSpecHelper.force_rm_rf(staging_base)
       PluginSpecHelper.force_rm_rf(planted_target)
+    end
+  end
+
+  it "words the refusal as krikri's own check, not an ssh connection failure (issue #3794)" do
+    skip "bin/krikri-playbook not built (run ./build.sh first)" unless File.exists?(BINARY_2849)
+
+    dir = PluginSpecHelper.tmp_path("staging-refusal-wording-#{Random::Secure.hex(4)}")
+    stubs = File.join(dir, "bin")
+    FileUtils.mkdir_p(stubs)
+    FileUtils.mkdir_p(File.join(dir, "home"))
+    ssh_stub = File.join(stubs, "ssh")
+    File.write(ssh_stub, SSH_STUB_2849)
+    File.chmod(ssh_stub, 0o755)
+
+    remote_user = PluginSpecHelper.unique_remote_user("k3794word")
+    staging_base = PluginSpecHelper.remote_staging_base(remote_user)
+    planted_target = File.join(dir, "planted-tree")
+    FileUtils.mkdir_p(planted_target)
+
+    playbook = File.join(dir, "playbook.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: stubhost
+        gather_facts: false
+        tasks:
+          - name: upload a plugin through the stubbed transport
+            ansible.builtin.command: /bin/true
+      YAML
+    inventory = File.join(dir, "inventory.ini")
+    File.write(inventory, <<-INI)
+      [remote]
+      stubhost ansible_connection=ssh ansible_host=stubhost ansible_user=#{remote_user} ansible_python_interpreter=/usr/bin/python3 ansible_ssh_executable=#{ssh_stub} ansible_pipelining=true
+      INI
+
+    begin
+      File.delete(staging_base) if File.symlink?(staging_base)
+      FileUtils.rm_rf(staging_base)
+      File.symlink(planted_target, staging_base)
+
+      output = IO::Memory.new
+      status = Process.run(BINARY_2849, ["-i", inventory, playbook],
+        output: output, error: output,
+        chdir: dir,
+        env: {"HOME" => File.join(dir, "home"), "PATH" => "#{stubs}:#{ENV["PATH"]?}"})
+      text = output.to_s
+
+      status.exit_code.must_equal(4)
+      text.must_include("Task failed: Refusing to use plugin staging dir #{staging_base} on stubhost")
+      text.wont_include("Failed to connect to the host via ssh")
+      text.wont_include("Data could not be sent to remote host")
+    ensure
+      File.delete(staging_base) if File.symlink?(staging_base)
+      PluginSpecHelper.force_rm_rf(staging_base)
+      PluginSpecHelper.force_rm_rf(planted_target)
+      PluginSpecHelper.force_rm_rf(dir)
+    end
+  end
+
+  it "keeps the lazy-upload refusal wording free of ssh's lead (issue #3794)" do
+    skip "bin/krikri-playbook not built (run ./build.sh first)" unless File.exists?(BINARY_2849)
+
+    dir = PluginSpecHelper.tmp_path("staging-refusal-lazy-#{Random::Secure.hex(4)}")
+    stubs = File.join(dir, "bin")
+    FileUtils.mkdir_p(stubs)
+    FileUtils.mkdir_p(File.join(dir, "home"))
+    ssh_stub = File.join(stubs, "ssh")
+    File.write(ssh_stub, SSH_STUB_2849)
+    File.chmod(ssh_stub, 0o755)
+
+    remote_user = PluginSpecHelper.unique_remote_user("k3794lazy")
+    staging_base = PluginSpecHelper.remote_staging_base(remote_user)
+    planted_target = File.join(dir, "planted-tree")
+    FileUtils.mkdir_p(planted_target)
+
+    playbook = File.join(dir, "playbook.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: stubhost
+        gather_facts: false
+        tasks:
+          - name: lazy upload through the stubbed transport
+            ansible.builtin.command: /bin/true
+            vars:
+              ansible_port: 22
+      YAML
+    inventory = File.join(dir, "inventory.ini")
+    File.write(inventory, <<-INI)
+      [remote]
+      stubhost ansible_connection=ssh ansible_host=stubhost ansible_user=#{remote_user} ansible_python_interpreter=/usr/bin/python3 ansible_ssh_executable=#{ssh_stub} ansible_pipelining=true
+      INI
+
+    begin
+      File.delete(staging_base) if File.symlink?(staging_base)
+      FileUtils.rm_rf(staging_base)
+      File.symlink(planted_target, staging_base)
+
+      output = IO::Memory.new
+      status = Process.run(BINARY_2849, ["-i", inventory, playbook],
+        output: output, error: output,
+        chdir: dir,
+        env: {"HOME" => File.join(dir, "home"), "PATH" => "#{stubs}:#{ENV["PATH"]?}"})
+      text = output.to_s
+
+      status.exit_code.must_equal(4)
+      text.must_include("Task failed: Refusing to use plugin staging dir #{staging_base} on stubhost")
+      text.wont_include("Failed to connect to the host via ssh")
+      text.wont_include("Data could not be sent to remote host")
+    ensure
+      File.delete(staging_base) if File.symlink?(staging_base)
+      PluginSpecHelper.force_rm_rf(staging_base)
+      PluginSpecHelper.force_rm_rf(planted_target)
+      PluginSpecHelper.force_rm_rf(dir)
     end
   end
 end

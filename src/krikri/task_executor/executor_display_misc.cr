@@ -49,13 +49,17 @@ module Krikri
       # no_log redaction applies on the unreachable path too (Ansible honors no_log there): the SSH transport error can echo
       # task context (a command line, a URL with embedded credentials)
       # the task asked to keep out of the output.
-      detail = ssh_error.try { |err| ssh_transport_detail(err) } ||
+      detail = ssh_error.try { |err| PluginStagingRefusalError.refusal_text?(err) ? err.strip : ssh_transport_detail(err) } ||
                @unreachable_ssh_errors[host.name]? || connection_host
       # The lead is pipelining-dependent (SSHUnreachableMsg): ansible's ssh
       # plugin only reaches the "Data could not be sent" wrap when the
       # failing exec carried pipelined module data. Only the host's own var
       # layer is consulted here - this path has no task vars context.
-      inner = SSHUnreachableMsg.unreachable_msg(detail, msg_host.vars, msg_host)
+      inner = if PluginStagingRefusalError.refusal_text?(detail)
+                detail
+              else
+                SSHUnreachableMsg.unreachable_msg(detail, msg_host.vars, msg_host)
+              end
       # Under no_log the transport's text is replaced in the [ERROR] block
       # and the result line carries only the censored payload
       # (live-verified vs 2.21.6, issue #2970).

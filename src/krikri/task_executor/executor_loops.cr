@@ -4188,8 +4188,10 @@ module Krikri
     # plugin, so the detail is just its `ssh: ...` line (the same detail
     # the non-looped report_unreachable path extracts).
     private def unreachable_loop_item_msg(result : JSON::Any, vars_context : Hash(String, JSON::Any)?, host : Host) : String
-      detail = ssh_transport_detail(result["stderr"]?.try(&.as_s?) || result["msg"]?.try(&.as_s?) || "")
-      "Task failed: #{SSHUnreachableMsg.unreachable_msg(detail, vars_context, host)}"
+      raw = result["stderr"]?.try(&.as_s?) || result["msg"]?.try(&.as_s?) || ""
+      detail = PluginStagingRefusalError.refusal_text?(raw) ? raw.strip : ssh_transport_detail(raw)
+      inner = PluginStagingRefusalError.refusal_text?(detail) ? detail : SSHUnreachableMsg.unreachable_msg(detail, vars_context, host)
+      "Task failed: #{inner}"
     end
 
     # A LOOPED task's templated notify: resolves PER ITEM. ansible-core
