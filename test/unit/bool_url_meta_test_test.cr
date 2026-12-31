@@ -29,22 +29,25 @@ end
 describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
   private def vars
     {
-      "yes_str"        => JSON::Any.new("yes"),
-      "flag_true"      => JSON::Any.new(true),
-      "flag_false"     => JSON::Any.new(false),
-      "num_zero"       => JSON::Any.new(0_i64),
-      "num_one"        => JSON::Any.new(1_i64),
-      "float_zero"     => JSON::Any.new(0.0),
-      "empty_str"      => JSON::Any.new(""),
-      "empty_list"     => JSON.parse(%([])),
-      "empty_dict"     => JSON.parse(%({})),
-      "url_str"        => JSON::Any.new("https://example.com/a?b=1"),
-      "not_url"        => JSON::Any.new("example.com/a"),
-      "float_nan"      => JSON::Any.new(Float64::NAN),
-      "float_num"      => JSON::Any.new(3.5),
-      "lead_space_url" => JSON::Any.new(" http://x"),
-      "lead_space_urn" => JSON::Any.new(" urn:x"),
-      "lead_nul_url"   => JSON::Any.new("\u{0}http://x"),
+      "yes_str"         => JSON::Any.new("yes"),
+      "flag_true"       => JSON::Any.new(true),
+      "flag_false"      => JSON::Any.new(false),
+      "num_zero"        => JSON::Any.new(0_i64),
+      "num_one"         => JSON::Any.new(1_i64),
+      "float_zero"      => JSON::Any.new(0.0),
+      "empty_str"       => JSON::Any.new(""),
+      "empty_list"      => JSON.parse(%([])),
+      "empty_dict"      => JSON.parse(%({})),
+      "url_str"         => JSON::Any.new("https://example.com/a?b=1"),
+      "not_url"         => JSON::Any.new("example.com/a"),
+      "float_nan"       => JSON::Any.new(Float64::NAN),
+      "float_num"       => JSON::Any.new(3.5),
+      "lead_space_url"  => JSON::Any.new(" http://x"),
+      "lead_space_urn"  => JSON::Any.new(" urn:x"),
+      "lead_nul_url"    => JSON::Any.new("\u{0}http://x"),
+      "nfkc_url"        => JSON::Any.new("http://ａ.com/"),
+      "nfkc_delim_url"  => JSON::Any.new("http://ａ／b/"),
+      "nfkc_expand_url" => JSON::Any.new("http://x℀y/"),
     }
   end
 
@@ -145,6 +148,25 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
       # Stripping must not invent a netloc: a scheme-less leading-space
       # string is still not a url.
       jinja_render(%({{ ' x' is url }})).must_equal("False")
+    end
+
+    it "accepts NFKC-normalizable netlocs that introduce no delimiter (issue #3840)" do
+      # urlsplit's _checknetloc NFKC-normalizes the netloc (minus the ASCII
+      # @:#? it legitimately carries) and raises only when the normalization
+      # changed it AND the result introduces a /?#@: delimiter. A full-width
+      # letter normalizing to plain ASCII without a delimiter keeps the
+      # string a uri; one that normalizes into a delimiter does not.
+      # Live-verified vs ansible-core 2.21.6.
+      Krikri::ConditionalEvaluator.evaluate("nfkc_url is uri", vars).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("nfkc_url is url", vars).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("nfkc_delim_url is uri", vars).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("nfkc_expand_url is uri", vars).must_equal(false)
+      jinja_render(%({{ 'http://ａ.com/' is uri }})).must_equal("True")
+      jinja_render(%({{ 'http://Ａ.COM/' is url }})).must_equal("True")
+      jinja_render(%({{ 'http://ａ.com:８０/' is uri }})).must_equal("True")
+      jinja_render(%({{ 'http://ａ／b/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://ａ＃b/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://ｘＹ?ｚ' is uri }})).must_equal("True")
     end
   end
 

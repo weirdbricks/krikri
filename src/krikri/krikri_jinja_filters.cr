@@ -673,7 +673,8 @@ module Krikri
 
     # The scheme/netloc urlparse would read out of *text*, or nil where
     # urlparse raises (the two shapes that actually do: an unbracketed
-    # IPv6 netloc and an NFKC-invalid character in one). Leading C0
+    # IPv6 netloc and a netloc whose NFKC normalization introduces a
+    # /?#@: delimiter). Leading C0
     # control and space characters are stripped first (WHATWG's basic
     # URL parser strips them), then ASCII tab/CR/LF throughout, like
     # urllib does since its CVE fix.
@@ -703,7 +704,21 @@ module Krikri
         netloc = after[0...cut]
       end
       return nil if netloc.includes?('[') && !netloc.includes?(']')
-      return nil if netloc.each_char.any? { |char| char.to_s.unicode_normalize(:nfkc) != char.to_s }
+      # urlsplit's _checknetloc: an empty or ASCII netloc is never
+      # rejected; otherwise strip the ASCII @:#? the netloc legitimately
+      # carries (userinfo/port), NFKC-normalize what is left, and reject
+      # only when the normalization changed it AND the result introduces
+      # a /?#@: delimiter.
+      unless netloc.empty? || netloc.ascii_only?
+        stripped = netloc.gsub(/[@:#?]/, "")
+        normalized = stripped.unicode_normalize(:nfkc)
+        if stripped != normalized &&
+           (normalized.includes?('/') || normalized.includes?('?') ||
+           normalized.includes?('#') || normalized.includes?('@') ||
+           normalized.includes?(':'))
+          return nil
+        end
+      end
       {scheme, netloc}
     end
 
