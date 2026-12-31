@@ -145,6 +145,15 @@ describe Krikri::ArgspecValidator do
     failure.as(Failure).msg.must_equal("missing required arguments: path found in build")
   end
 
+  it "reports required_by inside a nested options sub-spec through the shared wording" do
+    failure = validate(
+      "ec2_security_group", "amazon.aws.ec2_security_group",
+      {"name" => "web", "description" => "web",
+       "rules" => %([{"cidr_ip": "10.0.0.0/8", "icmp_code": 1}])}, vars)
+    failure.as(Failure).msg.must_equal(
+      "missing parameter(s) required by 'icmp_code': icmp_type found in rules")
+  end
+
   it "reports a list-of-dicts sub-spec's missing required key with the found-in suffix" do
     failure = validate(
       "docker_container", "community.docker.docker_container",

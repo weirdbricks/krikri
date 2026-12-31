@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: empty string into elements=dict list
+      testmod:
+        x: ''

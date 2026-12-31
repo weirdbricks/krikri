@@ -2318,6 +2318,7 @@ test/fixtures/divergence/3632-float-text-1e15-boundary/	divergence-case	corpus:3
 test/fixtures/divergence/3633-copy-dest-string-bracket/	divergence-case	corpus:3633-copy-dest-string-bracket	pending	-	-	-	-	-
 test/fixtures/divergence/3634-int-unicode-digits/	divergence-case	corpus:3634-int-unicode-digits	pending	-	-	-	-	-
 test/fixtures/divergence/3635-elements-dict-empty-string/	divergence-case	corpus:3635-elements-dict-empty-string	pending	-	-	-	-	-
+test/fixtures/divergence/3637-param-sentinels-elements-empty-string/	divergence-case	corpus:3637-param-sentinels-elements-empty-string	pending	-	-	-	-	-
 test/fixtures/divergence/3638-redirect-deprecation-dotted/	divergence-case	corpus:3638-redirect-deprecation-dotted	pending	-	-	-	-	-
 test/fixtures/divergence/3639-bare-collection-name-refusal/	divergence-case	corpus:3639-bare-collection-name-refusal	pending	-	-	-	-	-
 test/fixtures/divergence/3646-async-result-tests-semantics/	divergence-case	corpus:3646-async-result-tests-semantics	pending	-	-	-	-	-
@@ -4306,6 +4307,7 @@ test/integration/divergence_cases/3632-float-text-1e15-boundary.cr	divergence-ca
 test/integration/divergence_cases/3633-copy-dest-string-bracket.cr	divergence-case	corpus:3633-copy-dest-string-bracket	pending	-	-	-	-	-
 test/integration/divergence_cases/3634-int-unicode-digits.cr	divergence-case	corpus:3634-int-unicode-digits	pending	-	-	-	-	-
 test/integration/divergence_cases/3635-elements-dict-empty-string.cr	divergence-case	corpus:3635-elements-dict-empty-string	pending	-	-	-	-	-
+test/integration/divergence_cases/3637-param-sentinels-elements-empty-string.cr	divergence-case	corpus:3637-param-sentinels-elements-empty-string	pending	-	-	-	-	-
 test/integration/divergence_cases/3638-redirect-deprecation-dotted.cr	divergence-case	corpus:3638-redirect-deprecation-dotted	pending	-	-	-	-	-
 test/integration/divergence_cases/3639-bare-collection-name-refusal.cr	divergence-case	corpus:3639-bare-collection-name-refusal	pending	-	-	-	-	-
 test/integration/divergence_cases/3646-async-result-tests-semantics.cr	divergence-case	corpus:3646-async-result-tests-semantics	pending	-	-	-	-	-

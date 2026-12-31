@@ -1,10 +1,16 @@
-# Shared between the executor's param-finalization path (variable_
-# substitutor.cr) and the plugin-side BasePlugin param parsing, which
+# Shared between the executor/validator (variable_substitutor.cr,
+# argspec_validator.cr) and the plugin-side BasePlugin param parsing, which
 # compile into DIFFERENT binaries (krikri-playbook vs each bin/plugins/*
-# binary) and share no other file that both already require - so the
-# sentinel constant lives here, in the one file both sides can require
-# without dragging the whole substitutor (the Jinja engine and all) into every
-# plugin binary or base_plugin into the main executable.
+# binary) and share no other file that both already require - so this file
+# is the one place both sides can require without dragging the whole
+# substitutor (the Jinja engine and all) into every plugin binary or
+# base_plugin into the main executable.
+#
+# It began as just the omit sentinel shim and now carries the wire
+# sentinels/markers and their user-text escaping, Python value semantics
+# (int, bool, timedelta, float repr, datetime/date), non-string literal
+# markers, Python type-name reporting, bigint/key markers, and the
+# argspec/action failure wording both binaries must agree on.
 require "base64"
 require "./python_yaml_time"
 
@@ -21,8 +27,9 @@ module Krikri
   # Lives here rather than beside the substitutor because it also rides the
   # controller-side python plugin wire: PythonFilterRunner ships it in its
   # wrapper request so a custom filter's `omit` argument can become the
-  # object ansible-core 2.19+ passes (`_OmitType`, issue #2282), and that
-  # runner is a leaf file the substitutor itself requires.
+  # object ansible-core 2.19+ passes (`_OmitType`, including 2.21.6;
+  # issue #2282), and that runner is a leaf file the substitutor itself
+  # requires.
   OMIT_SENTINEL = "\u{E000}omit:"
 
   # The null/None counterpart to OMIT_SENTINEL (above).
@@ -31,9 +38,10 @@ module Krikri
   # Python None (`enablerepo: "{{ item.enablerepo | default('') }}"` with
   # a null item field) would collapse to the
   # same "" as a real empty string, which Ansible's argument specs
-  # treat completely differently (an explicit None fails every `type:
-  # list` param; an empty string coerces to an empty list just fine -
-  # live-verified against ansible-core 2.19.11). The executor marks such
+  # treat completely differently: an explicit None raises in
+  # check_type_list, while an empty string splits to [''], a real
+  # one-element list rather than an empty list (ansible-core 2.21.6;
+  # issue #3635). The executor marks such
   # params with this sentinel, BasePlugin demotes it back to "" (plus a
   # null bookkeeping entry) so every plugin that never asks about it
   # stays behavior-identical, and only plugins that mirror a real
@@ -271,11 +279,12 @@ module Krikri
   # expression's NATIVELY-TYPED result, not substituted display text
   # (set_fact values and debug's msg-container leaves ride it).
   # The executor's param wire is strings-only, so a whole-single-span
-  # `{{ expr }}` set_fact value (the only shape ansible-core 2.19
-  # native-typing keeps unstringified) would otherwise arrive at the
-  # set_fact plugin as bare text and get re-coerced by string shape -
-  # which is pre-2.19 `ANSIBLE_JINJA2_NATIVE=off` literal_eval behavior,
-  # not 2.19's "the expression's own type is the value's type" rule: a
+  # `{{ expr }}` set_fact value (the only shape ansible-core's native
+  # typing, 2.19 through 2.21.6, keeps unstringified) would otherwise
+  # arrive at the set_fact plugin as bare text and get re-coerced by
+  # string shape - which is pre-2.19 `ANSIBLE_JINJA2_NATIVE=off`
+  # literal_eval behavior, not the 2.19+ rule (still current in 2.21.6)
+  # that the expression's own type is the value's type: a
   # Jinja string expression stays a str even when it looks like a number,
   # so string-shape coercion turning `{{ '8.9' }}` into the float 8.9
   # makes a later str-to-str version comparison never match. The control
@@ -290,7 +299,8 @@ module Krikri
   # `fetch: src: true`, `debug: msg: 1.5`-style). Task#params is a
   # strings-only wire (Hash(String, String)), so stringify_value erases the
   # YAML type at parse time - and with it every behavior that hinges on the
-  # value's Python type rather than its text: ansible-core 2.19 passes
+  # value's Python type rather than its text: ansible-core 2.19+ (still
+  # current in 2.21.6) passes
   # the literal AS ITS NATIVE TYPE into the action plugin, so a non-string
   # dest/src crashes Ansible's copy with "'_AnsibleTaggedInt' object has no
   # attribute 'startswith'" (bools print as plain 'bool' - they are not
@@ -298,8 +308,9 @@ module Krikri
   # option, it must be a string", renders through template as Python
   # str(True) = "True" (not YAML's "true"), and makes falsy scalars (false,
   # 0, 0.0) count as "not provided" in copy's truthiness checks
-  # (live-verified against 2.19.11 for the full dest/src x int/bool/float
-  # matrix). The parser prefixes such a literal with this control character
+  # (live-verified against 2.19.11 and confirmed in ansible-core 2.21.6's
+  # copy/fetch/template action plugins). The parser prefixes such a literal
+  # with this control character
   # plus the JSON encoding of the parsed YAML value; BasePlugin strips it
   # back to the exact same plain string every plugin saw before (so no
   # plugin that never asks changes behavior) and records the native value
@@ -807,10 +818,10 @@ module Krikri
   # The plain string form a marked literal demotes to on the plugin wire.
   # Bools render as Python str() ("True"/"False") - what Ansible's argspec
   # finalization puts on the wire for a str-typed option carrying a native
-  # bool literal (2.21 live-verified: `cmd: false` executes the literally-
+  # bool literal (live-verified vs 2.21.6: `cmd: false` executes the literally-
   # named "False", rc 2 ENOENT) - matching #python_str_scalar, whose
   # template's-dest note records the same behavior live-verified against
-  # 2.19.11. Floats use Python str(float) (so 1.0e-7 is "1e-07", not
+  # 2.21.6. Floats use Python str(float) (so 1.0e-7 is "1e-07", not
   # Crystal's "1.0e-7") and non-finite values name themselves inf/nan. A
   # marked nil (YAML `key:` with no value) demotes to "" like
   # stringify_value's own Nil case - the explicit-null argspec flow handles
@@ -1344,7 +1355,7 @@ module Krikri
   # Python str() of a marked non-string scalar - the coercion Ansible's action
   # plugins effectively put dest/src through when they use a non-string
   # literal as text (template's `dest: true` writes a file named "True",
-  # not "true" - live-verified vs 2.19.11; int/float spellings are
+  # not "true" - live-verified vs 2.21.6; int/float spellings are
   # identical to the demoted text).
   def self.python_str_scalar(native : JSON::Any) : String
     case native.raw
@@ -1358,7 +1369,7 @@ module Krikri
   # N: expected str instance, X found" TypeError - the message Ansible's
   # debconf module dies with when a non-string `value:` literal reaches its
   # `' '.join([pkg, question, vtype, value])` (debconf.py:179, live-verified
-  # vs 2.19.11). These values are PLAIN Python objects by then - the same
+  # vs 2.21.6). These values are PLAIN Python objects by then - the same
   # `value:` literal that would be reported as an _AnsibleTaggedInt in an
   # "'X' object has no attribute" crash names plain `int` here - so this is
   # the builtin name, unlike #python_value_type_name.
@@ -1375,12 +1386,12 @@ module Krikri
     end
   end
 
-  # The Python type name ansible-core 2.19 reports for ANY non-string
-  # value in an "'X' object has no attribute ..." crash - scalars (see
-  # #python_scalar_type_name) plus the container/None shapes a YAML list
-  # member or `name:` value can carry (live-verified vs 2.19.11: dict and
-  # list members report _AnsibleTaggedDict/_AnsibleTaggedList, a nil one
-  # plain 'NoneType').
+  # The Python type name ansible-core 2.21.6 reports for ANY value in an
+  # "'X' object has no attribute ..." crash: YAML ints/floats arrive
+  # natively tagged (_AnsibleTaggedInt/_AnsibleTaggedFloat), bools/None are
+  # plain Python types, containers are tagged, temporal markers keep their
+  # date/datetime tag, and ordinary strings are plain str (live-verified
+  # vs 2.21.6; issue #3633 fixed the old String-vs-str split).
   def self.python_value_type_name(native : JSON::Any) : String
     case native.raw
     when Int64, Int32 then "_AnsibleTaggedInt"
@@ -1396,28 +1407,6 @@ module Krikri
         "str"
       end
     else "str"
-    end
-  end
-
-  # The Python type name ansible-core 2.19 reports for a non-string
-  # scalar literal in an "'X' object has no attribute ..." crash: YAML
-  # ints/floats arrive natively tagged (_AnsibleTaggedInt/_AnsibleTaggedFloat),
-  # bools are plain Python bools (live-verified vs 2.19.11).
-  def self.python_scalar_type_name(native : JSON::Any) : String
-    case native.raw
-    when Int64, Int32 then "_AnsibleTaggedInt"
-    when Float64      then "_AnsibleTaggedFloat"
-    when Bool         then "bool"
-    when Nil          then "NoneType"
-    when Hash         then "_AnsibleTaggedDict"
-    when Array        then "_AnsibleTaggedList"
-    when String
-      if info = temporal_wire_info(native.as_s)
-        info[:kind] == "date" ? "_AnsibleTaggedDate" : "_AnsibleTaggedDateTime"
-      else
-        "str"
-      end
-    else native.raw.class.to_s
     end
   end
 
