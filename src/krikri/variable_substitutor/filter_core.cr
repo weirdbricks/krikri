@@ -1677,7 +1677,12 @@ module Krikri
           if digits = Krikri.bigint_digits(raw)
             io << digits
           else
-            io << Krikri::PyDump.json(value, nil, false, ensure_ascii)
+            # User-marker tokens are restored at emission, after the
+            # sentinel checks above: a restored NUL must never be re-read
+            # as a KEY_MARKER-marked key, and the escaped form the tree
+            # still carries is exactly what keeps the two apart here
+            # (issue #3844).
+            io << Krikri::PyDump.json(JSON::Any.new(Krikri.unescape_user_markers(raw)), nil, false, ensure_ascii)
           end
         when Array
           if raw.empty?
@@ -1706,7 +1711,7 @@ module Krikri
             io << "{}"
           else
             pairs = raw.to_a
-            pairs = pairs.sort_by { |(k, _)| Krikri.key_marker_str(k) || k } if sort_keys
+            pairs = pairs.sort_by { |(k, _)| Krikri.key_marker_str(k) || Krikri.unescape_user_markers(k) } if sort_keys
             if indent_string
               indent = indent_string
               io << "{\n"
@@ -1735,7 +1740,7 @@ module Krikri
       end
 
       private def self.write_json_key(io : IO, key : String, ensure_ascii : Bool) : Nil
-        text = Krikri.key_marker_str(key) || key
+        text = Krikri.key_marker_str(key) || Krikri.unescape_user_markers(key)
         io << Krikri::PyDump.json(JSON::Any.new(text), nil, false, ensure_ascii)
       end
 

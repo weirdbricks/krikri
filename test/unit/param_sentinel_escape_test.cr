@@ -1,6 +1,7 @@
 require "../minitest_helper"
 require "../../src/krikri/bigint_json"
 require "../../src/krikri/param_sentinels"
+require "../../src/krikri/py_dump"
 require "../../src/krikri/python_repr"
 require "../../src/krikri/yaml_user_data"
 
@@ -64,5 +65,17 @@ describe "Krikri wire sentinel escaping" do
 
   it "reprs private-use marker characters the way CPython does" do
     Krikri::PythonRepr.string("\u{E000}x\u{E001}").must_equal("'\\ue000x\\ue001'")
+  end
+
+  # issue #3844: the to_nice_json registration serializes through
+  # PyDump.json with unescape_user on; the plugin-wire callers keep it
+  # off so the ingress tokens survive the wire.
+  it "restores user tokens in PyDump.json only when asked" do
+    key = Krikri.escape_user_markers("\u{0}i:123")
+    value = JSON::Any.new({key => JSON::Any.new("present")})
+    Krikri::PyDump.json(value).must_equal("{\"\\ue000\\ue000Ni:123\": \"present\"}")
+    Krikri::PyDump.json(value, unescape_user: true).must_equal("{\"\\u0000i:123\": \"present\"}")
+    marked = JSON::Any.new({"#{Krikri::KEY_MARKER}i:123" => JSON::Any.new("v")})
+    Krikri::PyDump.json(marked, unescape_user: true).must_equal("{\"123\": \"v\"}")
   end
 end

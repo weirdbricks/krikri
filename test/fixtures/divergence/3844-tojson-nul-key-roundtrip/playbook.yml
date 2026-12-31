@@ -1,0 +1,10 @@
+---
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d:
+      "\0i:123": present   # key = NUL byte + "i:123"
+  tasks:
+    - name: dict key marker roundtrip through serialized output
+      debug:
+        msg: "{{ d | to_json }}"

@@ -3148,7 +3148,7 @@ module Krikri
           end
         end
         KrikriJinja::AnyValue.new(Krikri::PyDump.json(native, options[:indent], options[:sort_keys],
-          options[:ensure_ascii]))
+          options[:ensure_ascii], unescape_user: true))
       end
 
       # lower/upper/trim/replace are krikri-jinja builtins; re-register them
