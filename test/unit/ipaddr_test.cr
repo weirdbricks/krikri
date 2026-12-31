@@ -341,6 +341,50 @@ describe Krikri::IpAddrCore do
     engine.apply(j("192.168.7.1/24"), "ansible.utils.ipaddr('address')").must_equal(j("192.168.7.1"))
   end
 
+  it "reads the family's keyword options from kwargs (issue #3798)" do
+    # The real plugins merge kwargs over the positional args
+    # (`data.update(kwargs)`); every expectation below is the issue's
+    # real ansible-playbook 2.21.6 + ansible.utils 6.0.0 output.
+    engine = Krikri::VariableSubstitutor::FilterEngine.new
+    engine.apply(j("192.168.1.1/24"), "ansible.utils.ipaddr(query='network')").must_equal(j("192.168.1.0"))
+    engine.apply(j("192.168.1.1/24"), "ansible.utils.ipv4(query='network')").must_equal(j("192.168.1.0"))
+    engine.apply(j("2001:db8::1/64"), "ansible.utils.ipv6(query='network')").must_equal(j("2001:db8::"))
+    engine.apply(j("2001:db8::1/64"), "ansible.utils.ipwrap(query='network')").must_equal(j("[2001:db8::]"))
+    engine.apply(j("192.168.1.1"), "ansible.utils.ipmath(amount=5)").must_equal(j("192.168.1.6"))
+    engine.apply(j("192.168.1.1/24"), "ansible.utils.ipsubnet(query=26, index=1)").must_equal(j("192.168.1.64/26"))
+    engine.apply(j("192.168.1.1/24"), "ansible.utils.next_nth_usable(offset=5)").must_equal(j("192.168.1.6"))
+    engine.apply(j("192.168.1.10/24"), "ansible.utils.previous_nth_usable(offset=2)").must_equal(j("192.168.1.8"))
+    engine.apply(j("192.168.0.0/16"), "ansible.utils.network_in_network(test='192.168.1.0/24')")
+      .must_equal(JSON::Any.new(true))
+    engine.apply(j("192.168.0.0/16"), "ansible.utils.network_in_usable(test='192.168.1.1')")
+      .must_equal(JSON::Any.new(true))
+    engine.apply(j("192.168.1.5"), "ansible.utils.ip4_hex(delimiter=':')").must_equal(j("c0:a8:01:05"))
+    engine.apply(j("192.168.1.0/24"), "ansible.utils.nthhost(query=5)").must_equal(j("192.168.1.5"))
+  end
+
+  it "lets a kwarg win over the positional argument like the plugins' merge" do
+    engine = Krikri::VariableSubstitutor::FilterEngine.new
+    # data.update(kwargs): the kwarg spelling of an option overrides the
+    # positional one that bound to the same name.
+    engine.apply(j("192.168.1.1/24"), "ansible.utils.ipaddr('address', query='network')").must_equal(j("192.168.1.0"))
+    engine.apply(j("192.168.1.1"), "ansible.utils.ipmath(1, amount=5)").must_equal(j("192.168.1.6"))
+  end
+
+  it "normalizes an address input to its network before branching (issue #3798)" do
+    # The real plugin re-parses through netaddr.IPNetwork(v).cidr and
+    # recomputes vtype from the NORMALIZED value: '192.168.1.1/24'
+    # becomes 192.168.1.0/24 ("network"), so query=26 counts subnets
+    # instead of indexing a supernet - the positional spelling hit the
+    # same gap as the kwarg one.
+    Krikri::IpAddrCore.ipsubnet(j("192.168.1.1/24"), "26").raw.must_equal(4_i64)
+    Krikri::IpAddrCore.ipsubnet(j("192.168.1.1/24"), "26", "1").must_equal(j("192.168.1.64/26"))
+    # A /32 input stays "address" (size 1) - its supernet indexing is
+    # unchanged.
+    Krikri::IpAddrCore.ipsubnet(j("192.168.0.1/32"), "24", "1").must_equal(j("192.168.0.0/25"))
+    # The no-query return is the normalized network, host bits masked.
+    Krikri::IpAddrCore.ipsubnet(j("192.168.1.1/24"), "").must_equal(j("192.168.1.0/24"))
+  end
+
   it "still errors with the full FQCN for an unknown ansible.utils filter" do
     engine = Krikri::VariableSubstitutor::FilterEngine.new
     assert_raises_message(

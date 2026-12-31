@@ -1,0 +1,66 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ipaddr query kwarg] ******************************************************
+ok: [localhost] => {
+    "msg": "192.168.1.0"
+}
+
+TASK [ipv4 query kwarg] ********************************************************
+ok: [localhost] => {
+    "msg": "192.168.1.0"
+}
+
+TASK [ipv6 query kwarg] ********************************************************
+ok: [localhost] => {
+    "msg": "2001:db8::"
+}
+
+TASK [ipwrap query kwarg] ******************************************************
+ok: [localhost] => {
+    "msg": "[2001:db8::]"
+}
+
+TASK [ipmath amount kwarg] *****************************************************
+ok: [localhost] => {
+    "msg": "192.168.1.6"
+}
+
+TASK [ipsubnet query index kwargs] *********************************************
+ok: [localhost] => {
+    "msg": "192.168.1.64/26"
+}
+
+TASK [next_nth_usable offset kwarg] ********************************************
+ok: [localhost] => {
+    "msg": "192.168.1.6"
+}
+
+TASK [previous_nth_usable offset kwarg] ****************************************
+ok: [localhost] => {
+    "msg": "192.168.1.8"
+}
+
+TASK [network_in_network test kwarg] *******************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [network_in_usable test kwarg] ********************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [ip4_hex delimiter kwarg] *************************************************
+ok: [localhost] => {
+    "msg": "c0:a8:01:05"
+}
+
+TASK [nthhost query kwarg] *****************************************************
+ok: [localhost] => {
+    "msg": "192.168.1.5"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

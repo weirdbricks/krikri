@@ -1,0 +1,42 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: ipaddr query kwarg
+      debug:
+        msg: "{{ '192.168.1.1/24' | ansible.utils.ipaddr(query='network') }}"
+    - name: ipv4 query kwarg
+      debug:
+        msg: "{{ '192.168.1.1/24' | ansible.utils.ipv4(query='network') }}"
+    - name: ipv6 query kwarg
+      debug:
+        msg: "{{ '2001:db8::1/64' | ansible.utils.ipv6(query='network') }}"
+    - name: ipwrap query kwarg
+      debug:
+        msg: "{{ '2001:db8::1/64' | ansible.utils.ipwrap(query='network') }}"
+    - name: ipmath amount kwarg
+      debug:
+        msg: "{{ '192.168.1.1' | ansible.utils.ipmath(amount=5) }}"
+      ignore_errors: true
+    - name: ipsubnet query index kwargs
+      debug:
+        msg: "{{ '192.168.1.1/24' | ansible.utils.ipsubnet(query=26, index=1) }}"
+    - name: next_nth_usable offset kwarg
+      debug:
+        msg: "{{ '192.168.1.1/24' | ansible.utils.next_nth_usable(offset=5) }}"
+      ignore_errors: true
+    - name: previous_nth_usable offset kwarg
+      debug:
+        msg: "{{ '192.168.1.10/24' | ansible.utils.previous_nth_usable(offset=2) }}"
+      ignore_errors: true
+    - name: network_in_network test kwarg
+      debug:
+        msg: "{{ '192.168.0.0/16' | ansible.utils.network_in_network(test='192.168.1.0/24') }}"
+    - name: network_in_usable test kwarg
+      debug:
+        msg: "{{ '192.168.0.0/16' | ansible.utils.network_in_usable(test='192.168.1.1') }}"
+    - name: ip4_hex delimiter kwarg
+      debug:
+        msg: "{{ '192.168.1.5' | ansible.utils.ip4_hex(delimiter=':') }}"
+    - name: nthhost query kwarg
+      debug:
+        msg: "{{ '192.168.1.0/24' | ansible.utils.nthhost(query=5) }}"

@@ -453,6 +453,25 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ {'a': 1} | to_yaml }}").must_equal("{a: 1}\n")
   end
 
+  it "reads the ipaddr family's keyword options from kwargs (issue #3798)" do
+    # The real plugins merge kwargs over the positional args
+    # (`data.update(kwargs)`); the FilterEngine-side registrations do
+    # the same (see test/unit/ipaddr_test.cr), so a .j2 template and a
+    # plain `{{ }}` param resolve the keyword spellings identically.
+    render("{{ '192.168.1.1/24' | ansible.utils.ipaddr(query='network') }}").must_equal("192.168.1.0")
+    render("{{ '192.168.1.1/24' | ansible.utils.ipv4(query='network') }}").must_equal("192.168.1.0")
+    render("{{ '2001:db8::1/64' | ansible.utils.ipv6(query='network') }}").must_equal("2001:db8::")
+    render("{{ '2001:db8::1/64' | ansible.utils.ipwrap(query='network') }}").must_equal("[2001:db8::]")
+    render("{{ '192.168.1.1' | ansible.utils.ipmath(amount=5) }}").must_equal("192.168.1.6")
+    render("{{ '192.168.1.1/24' | ansible.utils.ipsubnet(query=26, index=1) }}").must_equal("192.168.1.64/26")
+    render("{{ '192.168.1.1/24' | ansible.utils.next_nth_usable(offset=5) }}").must_equal("192.168.1.6")
+    render("{{ '192.168.1.10/24' | ansible.utils.previous_nth_usable(offset=2) }}").must_equal("192.168.1.8")
+    render("{{ '192.168.0.0/16' | ansible.utils.network_in_network(test='192.168.1.0/24') }}").must_equal("True")
+    render("{{ '192.168.0.0/16' | ansible.utils.network_in_usable(test='192.168.1.1') }}").must_equal("True")
+    render("{{ '192.168.1.5' | ansible.utils.ip4_hex(delimiter=':') }}").must_equal("c0:a8:01:05")
+    render("{{ '192.168.1.0/24' | ansible.utils.nthhost(query=5) }}").must_equal("192.168.1.5")
+  end
+
   it "parses from_json nested beyond Crystal's default 512-level cap" do
     nested = "[" * 513 + "]" * 513
     render("{{ value | from_json | length }}", {"value" => JSON::Any.new(nested)}).must_equal("1")
