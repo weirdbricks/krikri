@@ -1807,8 +1807,17 @@ module Krikri
     # string - is CPython's "incomplete format" (issue #3836), raised
     # before the divisor is ever looked at. A mapping key ('%(...)') is
     # skipped over: whether the divisor is a mapping is a separate
-    # question from whether a conversion exists.
-    private def self.divisibleby_format_scan(text : String) : Symbol
+    # question from whether a conversion exists. A conversion character
+    # CPython does not implement (issue #3837) is returned as
+    # {char, index} - the character and its codepoint index - for the
+    # caller to raise CPython's "unsupported format character" wording.
+    # A '*' width/precision consumes the single divisor before CPython
+    # reaches that check (its argument fetch fails with "not enough
+    # arguments for format string" first), so those specs keep the plain
+    # :conversion outcome; argument consumption is a separate root cause.
+    # The scan indexes codepoints, which is exactly the index CPython
+    # reports (its format string is a sequence of codepoints).
+    private def self.divisibleby_format_scan(text : String) : Symbol | NamedTuple(char: Char, index: Int32)
       i = 0
       while i < text.size
         if text[i] != '%'
@@ -1825,8 +1834,10 @@ module Krikri
         while i < text.size && "#0- +".includes?(text[i])
           i += 1
         end
+        star = false
         if i < text.size && text[i] == '*'
           i += 1
+          star = true
         else
           while i < text.size && text[i].ascii_number?
             i += 1
@@ -1836,6 +1847,7 @@ module Krikri
           i += 1
           if i < text.size && text[i] == '*'
             i += 1
+            star = true
           else
             while i < text.size && text[i].ascii_number?
               i += 1
@@ -1844,9 +1856,25 @@ module Krikri
         end
         i += 1 if i < text.size && "hlL".includes?(text[i])
         return :incomplete if i >= text.size
+        return :conversion if star
+        # CPython's implemented conversion characters: the switch in
+        # Objects/unicodeobject.c's unicode_format_arg_format.
+        return {char: text[i], index: i} unless "diouxXeEfFgGcrsa".includes?(text[i])
         return :conversion
       end
       :none
+    end
+
+    # CPython's wording for a conversion character it does not implement
+    # (the default case of Objects/unicodeobject.c's
+    # unicode_format_arg_format): the character prints verbatim between
+    # 31 and 126 and as '?' outside that range, the codepoint follows as
+    # bare lowercase hex, and the index counts codepoints from the
+    # format string's start.
+    private def self.divisibleby_unsupported_format_message(char : Char, index : Int32) : String
+      codepoint = char.ord
+      display = (31 <= codepoint && codepoint <= 126) ? char : '?'
+      "unsupported format character '#{display}' (0x#{codepoint.to_s(16)}) at index #{index}"
     end
 
     private def self.divisibleby_truthy?(raw_value : KrikriJinja::AnyValue,
@@ -1857,7 +1885,13 @@ module Krikri
       value = raw_value.raw
       if value.is_a?(String) || value.is_a?(KrikriJinja::Markup)
         text = value.is_a?(KrikriJinja::Markup) ? value.value : value.as(String)
-        case divisibleby_format_scan(text)
+        scan = divisibleby_format_scan(text)
+        if scan.is_a?(NamedTuple(char: Char, index: Int32))
+          unsupported = scan.as(NamedTuple(char: Char, index: Int32))
+          raise KrikriJinja::TemplateError.new(
+            divisibleby_unsupported_format_message(unsupported[:char], unsupported[:index]), 0)
+        end
+        case scan
         when :incomplete
           raise KrikriJinja::TemplateError.new("incomplete format", 0)
         when :none

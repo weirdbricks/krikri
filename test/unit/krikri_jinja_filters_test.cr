@@ -1511,4 +1511,30 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
     render("{{ '%-5.2f' is divisibleby(2) }}").must_equal("False")
   end
+
+  # issue #3837: CPython rejects a conversion character it does not
+  # implement with "unsupported format character '<c>' (0x<hex>) at
+  # index <n> - the character prints verbatim between 31 and 126 and as
+  # '?' outside that range - so real ansible fails the task with that
+  # wording instead of the test returning false.
+  it "raises unsupported format character for divisibleby string operands" do
+    {
+      "'%q'"      => "unsupported format character 'q' (0x71) at index 1",
+      "'%z'"      => "unsupported format character 'z' (0x7a) at index 1",
+      "'%10q'"    => "unsupported format character 'q' (0x71) at index 3",
+      "'%-5.2q'"  => "unsupported format character 'q' (0x71) at index 5",
+      "'%.2q'"    => "unsupported format character 'q' (0x71) at index 3",
+      "'%lq'"     => "unsupported format character 'q' (0x71) at index 2",
+      "'% hhq'"   => "unsupported format character 'h' (0x68) at index 3",
+      "'%%%q'"    => "unsupported format character 'q' (0x71) at index 3",
+      "'%\u{e9}'" => "unsupported format character '?' (0xe9) at index 1",
+      "'%\t'"     => "unsupported format character '?' (0x9) at index 1",
+    }.each do |text, message|
+      ex = assert_raises(KrikriJinja::TemplateError) { render("{{ #{text} is divisibleby(2) }}") }
+      ex.raw_message.must_equal(message)
+    end
+    # supported conversion characters still format and never equal 0
+    render("{{ '%d' is divisibleby(2) }}").must_equal("False")
+    render("{{ '%-5.2f' is divisibleby(2) }}").must_equal("False")
+  end
 end

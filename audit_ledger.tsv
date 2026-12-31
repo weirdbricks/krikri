@@ -2469,6 +2469,7 @@ test/fixtures/divergence/3833-any-all-string-operands/	divergence-case	corpus:38
 test/fixtures/divergence/3834-any-all-non-iterable-typeerror/	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
 test/fixtures/divergence/3835-divisibleby-escaped-percent/	divergence-case	corpus:3835-divisibleby-escaped-percent	pending	-	-	-	-	-
 test/fixtures/divergence/3836-divisibleby-incomplete-format/	divergence-case	corpus:3836-divisibleby-incomplete-format	pending	-	-	-	-	-
+test/fixtures/divergence/3837-divisibleby-unsupported-format-char/	divergence-case	corpus:3837-divisibleby-unsupported-format-char	pending	-	-	-	-	-
 test/fixtures/divergence/3838-uri-leading-space/	divergence-case	corpus:3838-uri-leading-space	pending	-	-	-	-	-
 test/fixtures/divergence/3839-uri-bracketed-ipv6/	divergence-case	corpus:3839-uri-bracketed-ipv6	pending	-	-	-	-	-
 test/fixtures/divergence/3840-uri-nfkc-netlocs/	divergence-case	corpus:3840-uri-nfkc-netlocs	pending	-	-	-	-	-
@@ -4543,6 +4544,7 @@ test/integration/divergence_cases/3833-any-all-string-operands.cr	divergence-cas
 test/integration/divergence_cases/3834-any-all-non-iterable-typeerror.cr	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
 test/integration/divergence_cases/3835-divisibleby-escaped-percent.cr	divergence-case	corpus:3835-divisibleby-escaped-percent	pending	-	-	-	-	-
 test/integration/divergence_cases/3836-divisibleby-incomplete-format.cr	divergence-case	corpus:3836-divisibleby-incomplete-format	pending	-	-	-	-	-
+test/integration/divergence_cases/3837-divisibleby-unsupported-format-char.cr	divergence-case	corpus:3837-divisibleby-unsupported-format-char	pending	-	-	-	-	-
 test/integration/divergence_cases/3838-uri-leading-space.cr	divergence-case	corpus:3838-uri-leading-space	pending	-	-	-	-	-
 test/integration/divergence_cases/3839-uri-bracketed-ipv6.cr	divergence-case	corpus:3839-uri-bracketed-ipv6	pending	-	-	-	-	-
 test/integration/divergence_cases/3840-uri-nfkc-netlocs.cr	divergence-case	corpus:3840-uri-nfkc-netlocs	pending	-	-	-	-	-
