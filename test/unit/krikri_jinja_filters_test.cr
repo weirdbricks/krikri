@@ -772,6 +772,21 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
   end
 
+  # issue #3677: os.path.ismount rejects a symlink via lstat before comparing
+  # devices/inodes; mountpoint(8) followed the link and reported its target.
+  it "treats a symlink to a mount point as not a mount point" do
+    link = PluginSpecHelper.tmp_path("jinja_mount_symlink")
+    File.delete(link) if File.symlink?(link)
+    File.symlink("/", link)
+    begin
+      render("{{ p is mount }}", {"p" => JSON::Any.new(link)}).must_equal("False")
+      render("{{ p is is_mount }}", {"p" => JSON::Any.new(link)}).must_equal("False")
+      render("{{ '/' is mount }}").must_equal("True")
+    ensure
+      File.delete(link) if File.symlink?(link)
+    end
+  end
+
   it "answers False for every ordering comparison involving NaN (issue #3703)" do
     ["<", ">", "<=", ">="].each do |op|
       render("{{ ('nan' | float) #{op} 1 }}").must_equal("False")

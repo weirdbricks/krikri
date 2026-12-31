@@ -1463,10 +1463,27 @@ module Krikri
       end
     end
 
+    # ansible's `mount` test is Python's os.path.ismount: an lstat of the
+    # path itself (a symlink is never a mount point, even when it targets
+    # one) compared against `path/..`'s device/inode. mountpoint(8) follows
+    # symlinks and a missing binary was silently read as False.
     def self.mountpoint?(path : String) : Bool
-      Process.run("mountpoint", ["-q", path]).success?
-    rescue
-      false
+      info = uninitialized LibC::Stat
+      return false unless LibC.lstat(path, pointerof(info)) == 0
+      return false if (info.st_mode & LibC::S_IFMT) == LibC::S_IFLNK
+
+      parent_path = mountpoint_parent_path(path)
+      parent = uninitialized LibC::Stat
+      unless LibC.lstat(parent_path, pointerof(parent)) == 0
+        parent_path = VariableSubstitutor::FilterCore.realpath(parent_path)
+        return false unless LibC.lstat(parent_path, pointerof(parent)) == 0
+      end
+      info.st_dev != parent.st_dev || info.st_ino == parent.st_ino
+    end
+
+    private def self.mountpoint_parent_path(path : String) : String
+      return ".." if path.empty?
+      path.ends_with?('/') ? "#{path}.." : "#{path}/.."
     end
 
     # Python's `value % num == 0` for the divisibleby test (IT-005/IT-006).

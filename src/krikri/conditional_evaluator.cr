@@ -1478,8 +1478,8 @@ module Krikri
         return negate ? !result : result
       end
 
-      # `is mount`: real os.path.ismount(), delegated to the system
-      # `mountpoint(8)` utility. Controller-side, like every path test here.
+      # `is mount`: real os.path.ismount(). Controller-side, like every
+      # path test here.
       if condition.includes?(" is not is_mount")
         var_name = condition.gsub(" is not is_mount", "").strip
         return !mount_point?(vars, var_name)
@@ -3005,7 +3005,7 @@ module Krikri
     private def self.mount_point?(vars : Hash(String, JSON::Any), var_expr : String) : Bool
       path = resolve_test_operand(var_expr, vars).try(&.as_s?)
       return false unless path
-      Process.run("mountpoint", ["-q", path]).success? rescue false
+      KrikriJinjaFilters.mountpoint?(path)
     end
 
     private def self.matches_vault_test?(vars : Hash(String, JSON::Any), var_expr : String, test_name : String) : Bool

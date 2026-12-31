@@ -2329,6 +2329,7 @@ test/fixtures/divergence/3652-dict2items-unhashable-key-name/	divergence-case	co
 test/fixtures/divergence/3653-crypto-filter-type-message/	divergence-case	corpus:3653-crypto-filter-type-message	pending	-	-	-	-	-
 test/fixtures/divergence/3654-openssl-privatekey-info-args/	divergence-case	corpus:3654-openssl-privatekey-info-args	pending	-	-	-	-	-
 test/fixtures/divergence/3659-regex-match-type-ignored/	divergence-case	corpus:3659-regex-match-type-ignored	pending	-	-	-	-	-
+test/fixtures/divergence/3677-mountpoint-shellout-rescue/	divergence-case	corpus:3677-mountpoint-shellout-rescue	pending	-	-	-	-	-
 test/fixtures/divergence/3678-ternary-double-render/	divergence-case	corpus:3678-ternary-double-render	pending	-	-	-	-	-
 test/fixtures/divergence/3679-probe-reexecutes-side-effects/	divergence-case	corpus:3679-probe-reexecutes-side-effects	pending	-	-	-	-	-
 test/fixtures/divergence/3680-lookup-chained-method-json-retag/	divergence-case	corpus:3680-lookup-chained-method-json-retag	pending	-	-	-	-	-
@@ -4318,6 +4319,7 @@ test/integration/divergence_cases/3652-dict2items-unhashable-key-name.cr	diverge
 test/integration/divergence_cases/3653-crypto-filter-type-message.cr	divergence-case	corpus:3653-crypto-filter-type-message	pending	-	-	-	-	-
 test/integration/divergence_cases/3654-openssl-privatekey-info-args.cr	divergence-case	corpus:3654-openssl-privatekey-info-args	pending	-	-	-	-	-
 test/integration/divergence_cases/3659-regex-match-type-ignored.cr	divergence-case	corpus:3659-regex-match-type-ignored	pending	-	-	-	-	-
+test/integration/divergence_cases/3677-mountpoint-shellout-rescue.cr	divergence-case	corpus:3677-mountpoint-shellout-rescue	pending	-	-	-	-	-
 test/integration/divergence_cases/3678-ternary-double-render.cr	divergence-case	corpus:3678-ternary-double-render	pending	-	-	-	-	-
 test/integration/divergence_cases/3679-probe-reexecutes-side-effects.cr	divergence-case	corpus:3679-probe-reexecutes-side-effects	pending	-	-	-	-	-
 test/integration/divergence_cases/3680-lookup-chained-method-json-retag.cr	divergence-case	corpus:3680-lookup-chained-method-json-retag	pending	-	-	-	-	-

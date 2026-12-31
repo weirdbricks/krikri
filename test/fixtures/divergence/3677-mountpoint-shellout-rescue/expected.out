@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Create a symlink to the root mount point] ********************************
+changed: [localhost]
+
+TASK [Check whether the symlink is a mount point] ******************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [Check whether the root is a mount point] *********************************
+ok: [localhost] => {
+    "msg": true
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

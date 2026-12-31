@@ -1,0 +1,18 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create a symlink to the root mount point
+      ansible.builtin.file:
+        src: /
+        dest: "{{ playbook_dir }}/rootlink"
+        state: link
+        force: true
+
+    - name: Check whether the symlink is a mount point
+      ansible.builtin.debug:
+        msg: "{{ (playbook_dir + '/rootlink') is mount }}"
+
+    - name: Check whether the root is a mount point
+      ansible.builtin.debug:
+        msg: "{{ '/' is mount }}"
