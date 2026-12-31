@@ -2324,6 +2324,7 @@ test/fixtures/divergence/3637-param-sentinels-elements-empty-string/	divergence-
 test/fixtures/divergence/3638-redirect-deprecation-dotted/	divergence-case	corpus:3638-redirect-deprecation-dotted	pending	-	-	-	-	-
 test/fixtures/divergence/3639-bare-collection-name-refusal/	divergence-case	corpus:3639-bare-collection-name-refusal	pending	-	-	-	-	-
 test/fixtures/divergence/3640-tombstone-count-drift-k8s-raw/	divergence-case	corpus:3640-tombstone-count-drift-k8s-raw	pending	-	-	-	-	-
+test/fixtures/divergence/3643-uri-nonstring-falsy-operands/	divergence-case	corpus:3643-uri-nonstring-falsy-operands	pending	-	-	-	-	-
 test/fixtures/divergence/3646-async-result-tests-semantics/	divergence-case	corpus:3646-async-result-tests-semantics	pending	-	-	-	-	-
 test/fixtures/divergence/3648-split-explicit-maxsplit-none/	divergence-case	corpus:3648-split-explicit-maxsplit-none	pending	-	-	-	-	-
 test/fixtures/divergence/3650-py-raw-type-name-crystal-leak/	divergence-case	corpus:3650-py-raw-type-name-crystal-leak	pending	-	-	-	-	-
@@ -4328,6 +4329,7 @@ test/integration/divergence_cases/3637-param-sentinels-elements-empty-string.cr	
 test/integration/divergence_cases/3638-redirect-deprecation-dotted.cr	divergence-case	corpus:3638-redirect-deprecation-dotted	pending	-	-	-	-	-
 test/integration/divergence_cases/3639-bare-collection-name-refusal.cr	divergence-case	corpus:3639-bare-collection-name-refusal	pending	-	-	-	-	-
 test/integration/divergence_cases/3640-tombstone-count-drift-k8s-raw.cr	divergence-case	corpus:3640-tombstone-count-drift-k8s-raw	pending	-	-	-	-	-
+test/integration/divergence_cases/3643-uri-nonstring-falsy-operands.cr	divergence-case	corpus:3643-uri-nonstring-falsy-operands	pending	-	-	-	-	-
 test/integration/divergence_cases/3646-async-result-tests-semantics.cr	divergence-case	corpus:3646-async-result-tests-semantics	pending	-	-	-	-	-
 test/integration/divergence_cases/3648-split-explicit-maxsplit-none.cr	divergence-case	corpus:3648-split-explicit-maxsplit-none	pending	-	-	-	-	-
 test/integration/divergence_cases/3650-py-raw-type-name-crystal-leak.cr	divergence-case	corpus:3650-py-raw-type-name-crystal-leak	pending	-	-	-	-	-

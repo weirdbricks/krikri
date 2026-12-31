@@ -34,8 +34,10 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
       "flag_false" => JSON::Any.new(false),
       "num_zero"   => JSON::Any.new(0_i64),
       "num_one"    => JSON::Any.new(1_i64),
+      "float_zero" => JSON::Any.new(0.0),
       "empty_str"  => JSON::Any.new(""),
       "empty_list" => JSON.parse(%([])),
+      "empty_dict" => JSON.parse(%({})),
       "url_str"    => JSON::Any.new("https://example.com/a?b=1"),
       "not_url"    => JSON::Any.new("example.com/a"),
       "float_nan"  => JSON::Any.new(Float64::NAN),
@@ -100,6 +102,15 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
       Krikri::ConditionalEvaluator.evaluate("url_str is not uri", vars).must_equal(false)
       Krikri::ConditionalEvaluator.evaluate("not_url is not url", vars).must_equal(true)
     end
+
+    it "accepts falsy non-string operands as uri (hand-rolled evaluator)" do
+      # urlparse's _decode_args turns every falsy non-string into ''.
+      %w[num_zero float_zero flag_false empty_list empty_dict].each do |name|
+        Krikri::ConditionalEvaluator.evaluate("#{name} is uri", vars).must_equal(true)
+        Krikri::ConditionalEvaluator.evaluate("#{name} is url", vars).must_equal(false)
+        Krikri::ConditionalEvaluator.evaluate("#{name} is urn", vars).must_equal(false)
+      end
+    end
   end
 
   describe "abs / isnan / nan tests (P2.6)" do
@@ -139,6 +150,9 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
     it "uri/url agree with the hand-rolled evaluator" do
       jinja_render("{{ url_str is uri }}", vars).must_equal("True")
       jinja_render("{{ not_url is url }}", vars).must_equal("False")
+      jinja_render("{{ num_zero is uri }}", vars).must_equal("True")
+      jinja_render("{{ flag_false is uri }}", vars).must_equal("True")
+      jinja_render("{{ empty_list is uri }}", vars).must_equal("True")
     end
 
     it "abs/isnan agree with the hand-rolled evaluator" do
