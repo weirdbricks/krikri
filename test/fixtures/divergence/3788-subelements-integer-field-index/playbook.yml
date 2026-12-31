@@ -1,0 +1,6 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ [{'a':[[5,6],[7,8]]}] | subelements(['a', 1]) }}"
