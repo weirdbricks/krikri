@@ -1,0 +1,12 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: key keyword should be accepted
+      debug:
+        msg: "{{ [{'id': 1, 'x': 'a'}] | rekey_on_member(key='id') }}"
+      ignore_errors: true
+    - name: member keyword should be rejected
+      debug:
+        msg: "{{ [{'id': 1}] | rekey_on_member(member='id') }}"
+      ignore_errors: true

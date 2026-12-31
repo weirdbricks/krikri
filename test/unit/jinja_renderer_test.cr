@@ -1162,6 +1162,20 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     renderer.render(%({{ ([{"name": "a", "v": 1}] | rekey_on_member("name")).a.v }})).must_equal("1")
   end
 
+  it "rekey_on_member reads the key= keyword" do
+    renderer = empty_renderer
+    renderer.render(%({{ ([{"name": "a", "v": 1}] | rekey_on_member(key="name")).a.v }})).must_equal("1")
+  end
+
+  it "rekey_on_member refuses an unknown keyword like member=" do
+    renderer = empty_renderer
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.rekey_on_member' failed: " \
+      "rekey_on_member() got an unexpected keyword argument 'member'") do
+      renderer.render!(%({{ [{'id': 1}] | rekey_on_member(member="id") }}))
+    end
+  end
+
   it "extract indexes into a container using the piped value" do
     v = Hash(String, JSON::Any).new
     v["container"] = JSON.parse(%(["zero", "one", "two"]))
