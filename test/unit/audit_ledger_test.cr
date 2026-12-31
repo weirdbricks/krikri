@@ -56,6 +56,23 @@ describe "audit ledger" do
     end
   end
 
+  it "leaves the ledger file untouched when a sync changes nothing" do
+    root = File.join(Dir.tempdir, "krikri-audit-ledger-#{Process.pid}-#{Random.rand(1_000_000_000)}")
+    FileUtils.mkdir_p(File.join(root, "plugins"))
+    File.write(File.join(root, "plugins", "a.cr"), "one\n")
+    sink = IO::Memory.new
+    begin
+      AuditLedger.cmd_sync(root, io: sink).must_equal(0)
+      path = AuditLedger.ledger_path(root)
+      old = Time.utc(2000, 1, 1)
+      File.utime(old, old, path)
+      AuditLedger.cmd_sync(root, io: sink).must_equal(0)
+      File.info(path).modification_time.must_equal(old)
+    ensure
+      FileUtils.rm_rf(root)
+    end
+  end
+
   it "keys live cases rows by issue across row insertion" do
     root = File.join(Dir.tempdir, "krikri-audit-ledger-#{Process.pid}-#{Random.rand(1_000_000_000)}")
     live_dir = File.join(root, "test", "fixtures", "divergence", "live")

@@ -400,10 +400,13 @@ module AuditLedger
 
   def write_ledger(root : String, rows : Array(Row)) : Nil
     sorted = rows.sort_by(&.path)
-    File.write(ledger_path(root), String.build do |io|
+    content = String.build do |io|
       io << HEADER << '\n'
       sorted.each { |row| io << row.to_tsv << '\n' }
-    end)
+    end
+    path = ledger_path(root)
+    return if File.exists?(path) && File.read(path) == content
+    File.write(path, content)
   end
 
   def normalize_issue_list(value : String) : String
