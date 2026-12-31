@@ -789,14 +789,23 @@ module Krikri
           .any? { |(call_name, _line)| call_name == name }
       end
 
+      # The renderer's OWN lexer options decide the parse: a
+      # `#jinja2:` custom-delimiter template carries no `{{`/`{%`/`{#` for
+      # #templated_text?, so gating on that alone sent its text to the
+      # bare-expression parser, which failed - and a bare `rescue true`
+      # then classified a test sitting in an if block's SOFT frame as a
+      # compile-time call, picking the wrong wording (issue #3797). A
+      # parse that still fails classifies as NOT compile-time: the soft
+      # "Error rendering template: ... found." wording is the one real
+      # uses for a deferred name, never the stronger compile-time claim.
       private def compile_time_test_name?(text : String, name : String) : Bool
-        if Krikri.templated_text?(text)
+        if @lexer_options || Krikri.templated_text?(text)
           Krikri::PythonFilterRunner.collect_compile_time_test_calls(cached_template(text)).includes?(name)
         else
           Krikri::PythonFilterRunner.collect_compile_time_expression_test_calls(cached_expression(text)).includes?(name)
         end
       rescue
-        true
+        false
       end
 
       # A filter plugin's OWN runtime TypeError is a hard task failure in
