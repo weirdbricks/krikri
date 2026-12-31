@@ -1432,4 +1432,28 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
     render("{{ '%-5.2f' is divisibleby(2) }}").must_equal("False")
   end
+
+  # issue #3864: CPython's %-formatting rejects a mapping key with a
+  # non-mapping divisor, a str passed to %d/%i/%u, and too few arguments
+  # for the conversions (including '*' width/precision operands).
+  it "raises CPython operand validation errors for divisibleby string formats" do
+    {
+      "{{ '%(a)s' is divisibleby(2) }}"       => "format requires a mapping",
+      "{{ '%d' is divisibleby('str') }}"      => "%d format: a real number is required, not str",
+      "{{ '%i' is divisibleby('str') }}"      => "%i format: a real number is required, not str",
+      "{{ '%u' is divisibleby('str') }}"      => "%u format: a real number is required, not str",
+      "{{ '%*s' is divisibleby(2) }}"         => "not enough arguments for format string",
+      "{{ '%s %s' is divisibleby(2) }}"       => "not enough arguments for format string",
+      "{{ '%*.*f' is divisibleby(2) }}"       => "not enough arguments for format string",
+      "{{ '%*s' is divisibleby('2') }}"       => "* wants int",
+      "{{ '%(a)' is divisibleby({'a': 1}) }}" => "incomplete format",
+      "{{ '%(a' is divisibleby({'a': 1}) }}"  => "incomplete format key",
+    }.each do |expr, message|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(expr) }
+      ex.raw_message.must_equal(message)
+    end
+    render("{{ '%d' is divisibleby(2) }}").must_equal("False")
+    render("{{ '%(a)s' is divisibleby({'a': 2}) }}").must_equal("False")
+    render("{{ '%s' is divisibleby({'a': 2}) }}").must_equal("False")
+  end
 end

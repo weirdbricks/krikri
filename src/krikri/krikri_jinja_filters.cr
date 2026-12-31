@@ -1770,42 +1770,73 @@ module Krikri
       end
     end
 
-    # Python's %-formatting scan over a str operand: '%%' is an escaped
+    private def self.divisibleby_integer_arg?(raw) : Bool
+      raw.is_a?(Int64) || raw.is_a?(Bool) || raw.is_a?(KrikriJinja::BigIntValue)
+    end
+
+    # CPython's %-formatting scan over a str operand: '%%' is an escaped
     # literal percent that consumes no argument, so the divisor is only
     # consumed by a '%' outside any '%%' pair ('%%%s' formats to '%s').
     # A '%' that opens a conversion the string never completes - a
     # trailing lone '%', or flags/width/precision digits running out of
     # string - is CPython's "incomplete format" (issue #3836), raised
-    # before the divisor is ever looked at. A mapping key ('%(...)') is
-    # skipped over: whether the divisor is a mapping is a separate
-    # question from whether a conversion exists.
-    private def self.divisibleby_format_scan(text : String) : Symbol
+    # before the divisor is ever looked at. A mapping key ('%(...)') needs
+    # a mapping divisor (issue #3864), and each conversion prefix consumes
+    # arguments left to right: '*' wants an integer, a missing operand is
+    # "not enough arguments for format string", and %d/%i/%u want a real
+    # number (not a str). The formatted string is never equal to 0, so
+    # once every operand check passes the test answers false.
+    private def self.divisibleby_check_format!(text : String, divisor) : Nil
       i = 0
+      conversions = 0
+      positional_used = 0
+      mapping = divisor.is_a?(Hash)
+      keyed_conversion = false
       while i < text.size
         if text[i] != '%'
           i += 1
           next
         end
         i += 1
-        return :incomplete if i >= text.size
+        raise KrikriJinja::TemplateError.new("incomplete format", 0) if i >= text.size
         if text[i] == '%'
           i += 1
           next
         end
-        return :conversion if text[i] == '('
+        conversions += 1
+        keyed = false
+        if text[i] == '('
+          # CPython checks for a mapping before it parses the key.
+          unless mapping
+            raise KrikriJinja::TemplateError.new("format requires a mapping", 0)
+          end
+          keyed = true
+          keyed_conversion = true
+          i += 1
+          while i < text.size && text[i] != ')'
+            i += 1
+          end
+          if i >= text.size
+            raise KrikriJinja::TemplateError.new("incomplete format key", 0)
+          end
+          i += 1
+        end
         while i < text.size && "#0- +".includes?(text[i])
           i += 1
         end
-        if i < text.size && text[i] == '*'
+        width_star = i < text.size && text[i] == '*'
+        if width_star
           i += 1
         else
           while i < text.size && text[i].ascii_number?
             i += 1
           end
         end
+        precision_star = false
         if i < text.size && text[i] == '.'
           i += 1
           if i < text.size && text[i] == '*'
+            precision_star = true
             i += 1
           else
             while i < text.size && text[i].ascii_number?
@@ -1814,10 +1845,36 @@ module Krikri
           end
         end
         i += 1 if i < text.size && "hlL".includes?(text[i])
-        return :incomplete if i >= text.size
-        return :conversion
+        raise KrikriJinja::TemplateError.new("incomplete format", 0) if i >= text.size
+        conversion = text[i]
+        i += 1
+
+        {width_star, precision_star}.each do |star|
+          next unless star
+          if positional_used >= 1
+            raise KrikriJinja::TemplateError.new("not enough arguments for format string", 0)
+          end
+          positional_used += 1
+          unless divisibleby_integer_arg?(divisor)
+            raise KrikriJinja::TemplateError.new("* wants int", 0)
+          end
+        end
+        next if keyed
+        if positional_used >= 1
+          raise KrikriJinja::TemplateError.new("not enough arguments for format string", 0)
+        end
+        positional_used += 1
+        if "diu".includes?(conversion) && !divisibleby_number?(divisor)
+          raise KrikriJinja::TemplateError.new(
+            "%#{conversion} format: a real number is required, not #{divisibleby_type_name(divisor)}", 0)
+        end
       end
-      :none
+      if conversions == 0
+        raise KrikriJinja::TemplateError.new("not all arguments converted during string formatting", 0)
+      end
+      if positional_used < 1 && !keyed_conversion
+        raise KrikriJinja::TemplateError.new("not all arguments converted during string formatting", 0)
+      end
     end
 
     private def self.divisibleby_truthy?(raw_value : KrikriJinja::AnyValue,
@@ -1828,12 +1885,7 @@ module Krikri
       value = raw_value.raw
       if value.is_a?(String) || value.is_a?(KrikriJinja::Markup)
         text = value.is_a?(KrikriJinja::Markup) ? value.value : value.as(String)
-        case divisibleby_format_scan(text)
-        when :incomplete
-          raise KrikriJinja::TemplateError.new("incomplete format", 0)
-        when :none
-          raise KrikriJinja::TemplateError.new("not all arguments converted during string formatting", 0)
-        end
+        divisibleby_check_format!(text, divisor)
         return false
       end
       left_int = divisibleby_int_text(value)

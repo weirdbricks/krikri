@@ -1,0 +1,78 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.divisibleby' failed: format requires a mapping
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.divisibleby' failed: format requires a mapping
+Origin: <WORK>/playbook.yml:5:14
+
+3   tasks:
+4     - debug:
+5         msg: "{{ '%(a)s' is divisibleby(2) }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.divisibleby' failed: format requires a mapping"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.divisibleby' failed: %d format: a real number is required, not str
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5         msg: "{{ '%(a)s' is divisibleby(2) }}"
+6       ignore_errors: true
+7     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.divisibleby' failed: %d format: a real number is required, not str
+Origin: <WORK>/playbook.yml:8:14
+
+6       ignore_errors: true
+7     - debug:
+8         msg: "{{ '%d' is divisibleby('str') }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.divisibleby' failed: %d format: a real number is required, not str"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.divisibleby' failed: not enough arguments for format string
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8         msg: "{{ '%d' is divisibleby('str') }}"
+ 9       ignore_errors: true
+10     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.divisibleby' failed: not enough arguments for format string
+Origin: <WORK>/playbook.yml:11:14
+
+ 9       ignore_errors: true
+10     - debug:
+11         msg: "{{ '%*s' is divisibleby(2) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.divisibleby' failed: not enough arguments for format string"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ '%(a)s' is divisibleby(2) }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ '%d' is divisibleby('str') }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ '%*s' is divisibleby(2) }}"
+      ignore_errors: true
