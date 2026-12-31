@@ -130,6 +130,12 @@ module Krikri
     private EXPONENT_HINT = /[eE][+-]?\d/
 
     private def self.needs_rewrite_scan?(text : String) : Bool
+      # The regex hints refuse an invalid-UTF-8 subject; a document
+      # carrying raw invalid bytes (a from_json input of issue #3853)
+      # still needs the scan - the walk itself reads characters, turning
+      # each invalid byte into the replacement - so run it unconditionally
+      # for those.
+      return true unless text.valid_encoding?
       (text.size > 18 && text.matches?(WIDE_INT_HINT)) ||
         text.matches?(CONSTANT_HINT) || text.matches?(EXPONENT_HINT)
     end
@@ -137,13 +143,17 @@ module Krikri
     private def self.quote_wide_ints(text : String) : String
       return text unless needs_rewrite_scan?(text)
 
+      bytes = text.to_slice
       String.build(text.size) do |out_io|
         in_string = false
         escaped = false
-        i = 0
-        size = text.size
-        while i < size
-          char = text[i]
+        # Walk with a Char::Reader/byte offset: String#[] indexes from the
+        # start of the string (O(n) per character), so the old char-index
+        # loop was quadratic on a large document with non-ASCII text.
+        reader = Char::Reader.new(text)
+        while reader.has_next?
+          char = reader.current_char
+          pos = reader.pos
           if in_string
             out_io << char
             if escaped
@@ -153,29 +163,30 @@ module Krikri
             elsif char == '"'
               in_string = false
             end
-            i += 1
+            reader.next_char
             next
           end
           if char == '"'
             in_string = true
             out_io << char
-            i += 1
+            reader.next_char
             next
           end
-          if (constant_end = constant_token_end(text, i))
+          if (constant_end = constant_token_end(bytes, pos))
             # \uE000 escaped, same as the bigint sentinel below: the
             # tree string decodes to NONFINITE_FLOAT_PREFIX + the
             # constant's own spelling.
-            out_io << "\"\\uE000\\uE001nonfinite:" << text[i...constant_end] << '"'
-            i = constant_end
+            out_io << "\"\\uE000\\uE001nonfinite:" << String.new(bytes[pos...constant_end]) << '"'
+            reader.pos = constant_end
             next
           end
           if number_start?(char)
-            i = rewrite_number(text, i, out_io)
+            new_pos = rewrite_number(bytes, pos, out_io)
+            reader.pos = new_pos
             next
           end
           out_io << char
-          i += 1
+          reader.next_char
         end
       end
     end
@@ -192,47 +203,48 @@ module Krikri
     # scanner matches the bare literal and lets the parser then reject
     # whatever follows it (`NaNx` is NaN plus a missing delimiter), so a
     # boundary here would diverge from that error shape.
-    private def self.constant_token_end(text : String, start : Int32) : Int32?
-      case text[start]
-      when 'N'
-        start + 3 if literal_at?(text, start + 1, "aN")
-      when 'I'
-        start + 8 if literal_at?(text, start + 1, "nfinity")
-      when '-'
-        start + 9 if literal_at?(text, start + 1, "Infinity")
+    private def self.constant_token_end(bytes : Bytes, start : Int32) : Int32?
+      first = bytes[start]?
+      if first == 'N'.ord.to_u8
+        start + 3 if literal_at?(bytes, start + 1, "aN")
+      elsif first == 'I'.ord.to_u8
+        start + 8 if literal_at?(bytes, start + 1, "nfinity")
+      elsif first == '-'.ord.to_u8
+        start + 9 if literal_at?(bytes, start + 1, "Infinity")
       end
     end
 
     # Whether *literal* sits at *start*, fully inside the text.
-    private def self.literal_at?(text : String, start : Int32, literal : String) : Bool
-      return false if start + literal.size > text.size
-      literal.each_char_with_index do |char, offset|
-        return false unless text[start + offset] == char
-      end
-      true
+    private def self.literal_at?(bytes : Bytes, start : Int32, literal : String) : Bool
+      lit = literal.to_slice
+      return false if start + lit.size > bytes.size
+      bytes[start, lit.size] == lit
     end
 
     # Copies the number token starting at *start* to *out_io*, wrapping it
     # in a sentinel-marked JSON string when it is a bare integer that does
     # not fit Int64. Returns the index just past the token.
-    private def self.rewrite_number(text : String, start : Int32, out_io : IO) : Int32
+    private def self.rewrite_number(bytes : Bytes, start : Int32, out_io : IO) : Int32
       i = start
-      negative = text[i] == '-'
+      negative = bytes[i] == '-'.ord.to_u8
       i += 1 if negative
       digit_start = i
-      i = scan_digits(text, i)
-      digits = negative ? "-#{text[digit_start...i]}" : text[digit_start...i]
-      i, float = skip_float_tail(text, i)
+      i = scan_digits(bytes, i)
+      digits_slice = bytes[digit_start...i]
+      i, float = skip_float_tail(bytes, i)
 
       if float
-        out_io << rewrite_float(text[start...i])
-      elsif digits.to_i64?
-        out_io << text[start...i]
+        out_io << rewrite_float(String.new(bytes[start...i]))
       else
-        # \uE000 escaped: JSON.parse decodes it back to the marker char,
-        # and the escape keeps the rewrite's own output independent of
-        # how a transport handles raw non-ASCII bytes.
-        out_io << '"' << "\\uE000\\uE001bigint:" << digits << '"'
+        digits = negative ? "-#{String.new(digits_slice)}" : String.new(digits_slice)
+        if digits.to_i64?
+          out_io.write(bytes[start...i])
+        else
+          # \uE000 escaped: JSON.parse decodes it back to the marker char,
+          # and the escape keeps the rewrite's own output independent of
+          # how a transport handles raw non-ASCII bytes.
+          out_io << '"' << "\\uE000\\uE001bigint:" << digits << '"'
+        end
       end
       i
     end
@@ -289,9 +301,13 @@ module Krikri
       end
     end
 
-    private def self.scan_digits(text : String, i : Int32) : Int32
-      size = text.size
-      while i < size && text[i].ascii_number?
+    private def self.scan_digits(bytes : Bytes, i : Int32) : Int32
+      size = bytes.size
+      zero = '0'.ord.to_u8
+      nine = '9'.ord.to_u8
+      while i < size
+        b = bytes[i]
+        break unless zero <= b <= nine
         i += 1
       end
       i
@@ -305,19 +321,19 @@ module Krikri
     # loop as a fresh number token, so a long-exponent float
     # (`1.5e12345678901234567890`) had its exponent wrapped into a
     # sentinel-quoted string and the document stopped being valid JSON.
-    private def self.skip_float_tail(text : String, i : Int32) : {Int32, Bool}
-      size = text.size
+    private def self.skip_float_tail(bytes : Bytes, i : Int32) : {Int32, Bool}
+      size = bytes.size
       float = false
       j = i
-      if j < size && text[j] == '.'
+      if j < size && bytes[j] == '.'.ord.to_u8
         float = true
-        j = scan_digits(text, j + 1)
+        j = scan_digits(bytes, j + 1)
       end
-      if j < size && (text[j] == 'e' || text[j] == 'E')
+      if j < size && (bytes[j] == 'e'.ord.to_u8 || bytes[j] == 'E'.ord.to_u8)
         float = true
         j += 1
-        j += 1 if j < size && (text[j] == '+' || text[j] == '-')
-        j = scan_digits(text, j)
+        j += 1 if j < size && (bytes[j] == '+'.ord.to_u8 || bytes[j] == '-'.ord.to_u8)
+        j = scan_digits(bytes, j)
       end
       {j, float}
     end

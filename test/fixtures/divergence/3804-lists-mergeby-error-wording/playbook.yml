@@ -1,0 +1,7 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: lists_mergeby missing key argument
+      debug:
+        msg: "{{ [{'name':'a'}] | community.general.lists_mergeby }}"

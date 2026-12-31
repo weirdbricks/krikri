@@ -104,16 +104,19 @@ module Krikri
       if raw.starts_with?("random ")
         return Failure.new("filter", fqcn("random"), raw) if filters.any? { |name| short_name(name) == "random" }
       end
-      if divisibleby_format_error?(raw)
-        if test_calls(source).any? { |name| short_name(name) == "divisibleby" }
-          return Failure.new("test", fqcn("divisibleby"), raw)
-        end
+      if divisibleby_format_error?(raw) &&
+         test_calls(source).any? { |name| short_name(name) == "divisibleby" }
+        return Failure.new("test", fqcn("divisibleby"), raw)
       end
       nil
     end
 
+    # The divisibleby test's own failure wordings: Python's %-formatting
+    # and modulo raise these for an operand (issues #3835/#3836/#3837/
+    # #3864), and the raw message is the test plugin's failure detail.
     private def self.divisibleby_format_error?(raw : String) : Bool
       DIVISIBLEBY_FORMAT_ERRORS.includes?(raw) ||
+        raw.starts_with?("unsupported format character") ||
         raw.starts_with?("unsupported operand type(s) for %:") ||
         raw.matches?(/\A%[diu] format: a real number is required, not /)
     end

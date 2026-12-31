@@ -41,6 +41,34 @@ module Krikri
     class IpError < Exception
     end
 
+    # The DOCUMENTATION options of each ansible.utils 6.0.0 filter plugin
+    # (ansible.utils' AnsibleArgSpecValidator rejects any key outside the
+    # schema with "'<key>. Supported parameters include: <sorted options>.'",
+    # wrapped in a Python list by AnsibleFilterError - issue #3799).
+    SUPPORTED_PARAMETERS = {
+      "ipaddr"              => ["alias", "query", "value", "version"],
+      "ipv4"                => ["query", "value"],
+      "ipv6"                => ["query", "value"],
+      "ipsubnet"            => ["index", "query", "value"],
+      "ipmath"              => ["amount", "value"],
+      "next_nth_usable"     => ["offset", "value"],
+      "previous_nth_usable" => ["offset", "value"],
+      "network_in_network"  => ["test", "value"],
+      "network_in_usable"   => ["test", "value"],
+      "ip4_hex"             => ["arg", "delimiter"],
+      "nthhost"             => ["query", "value"],
+      "ipwrap"              => ["query", "value"],
+    }
+
+    # The AnsibleFilterError message for any keyword outside *name*'s
+    # argspec, or nil when every keyword is a documented option.
+    def unsupported_kwargs_message(name : String, kwargs : Enumerable(String)) : String?
+      supported = SUPPORTED_PARAMETERS[name]? || return nil
+      unknown = kwargs.select { |key| !supported.includes?(key) }.sort!
+      return nil if unknown.empty?
+      "['#{unknown.join(", ")}. Supported parameters include: #{supported.join(", ")}.']"
+    end
+
     FAMILY_FILTERS = Set{
       "ipaddr", "ipv4", "ipv6", "ipsubnet", "ipmath",
       "next_nth_usable", "previous_nth_usable", "network_in_network",

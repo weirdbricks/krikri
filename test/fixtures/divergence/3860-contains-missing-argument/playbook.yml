@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ 5 is contains() }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ [1] is contains() }}"
+      ignore_errors: true

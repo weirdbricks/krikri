@@ -17,6 +17,14 @@ module Krikri
 
     TWIN_BASE = 0xF780
 
+    # The lone surrogate CPython's errors="surrogateescape" decode stands
+    # an undecodable byte as: U+DC80+(byte-0x80), i.e. U+DC00+byte. The
+    # twin above is the engine's stand-in for it inside a String; this is
+    # the code a refusal's UnicodeEncodeError names (issue #3853).
+    def surrogate_of(byte : UInt8) : Int32
+      0xDC00 + byte.to_i
+    end
+
     def decode(bytes : Bytes) : String
       String.build do |buffer|
         i = 0

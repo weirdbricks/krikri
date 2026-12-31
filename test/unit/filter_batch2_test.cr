@@ -162,6 +162,48 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
       filter_batch2_jinja_render("{{ rows | subelements(['a', 5]) }}", rows)
         .must_include("list index out of range")
     end
+
+    # Real calls core.py's subelements(obj, subelements, skip_missing=False)
+    # through CPython, whose binding refuses a keyword the signature does not
+    # have before the body runs (issue #3806); the piped value fills `obj`, so
+    # `obj=` collides instead of acting as a field alias.
+    it "refuses an unknown keyword argument like CPython's binding" do
+      filter_batch2_jinja_render("{{ [{'a': 1}] | subelements('a', subfields=1) }}")
+        .must_include("subelements() got an unexpected keyword argument 'subfields'")
+      filter_batch2_jinja_render("{{ [{'a': 1}] | subelements(bogus=1) }}")
+        .must_include("subelements() got an unexpected keyword argument 'bogus'")
+    end
+
+    it "refuses keywords colliding with positionals" do
+      filter_batch2_jinja_render("{{ [{'a': 1}] | subelements(obj='a') }}")
+        .must_include("subelements() got multiple values for argument 'obj'")
+      filter_batch2_jinja_render("{{ [{'a': [1]}] | subelements('a', subelements='b') }}")
+        .must_include("subelements() got multiple values for argument 'subelements'")
+      filter_batch2_jinja_render("{{ [{'a': [1]}] | subelements('a', true, skip_missing=false) }}")
+        .must_include("subelements() got multiple values for argument 'skip_missing'")
+    end
+
+    it "refuses excess positional arguments" do
+      filter_batch2_jinja_render("{{ [{'a': [1]}] | subelements('a', 'b', 'c') }}")
+        .must_include("subelements() takes from 2 to 3 positional arguments but 4 were given")
+    end
+
+    it "binds the subelements and skip_missing keywords" do
+      filter_batch2_jinja_render("{{ [{'a': [1]}] | subelements(subelements='a', skip_missing=true) }}")
+        .must_equal("[[{'a': [1]}, 1]]")
+    end
+
+    # Real's filter body validates the obj type before the field spec, so an
+    # invalid obj is reported even when the field is invalid too (issue #3807).
+    it "reports the obj refusal before the field refusal when both are invalid" do
+      result = filter_batch2_jinja_render("{{ 'x' | subelements(5) }}")
+      result.must_include("obj must be a list of dicts or a nested dict")
+    end
+
+    it "still reports the field refusal when only the field is invalid" do
+      result = filter_batch2_jinja_render("{{ [{'a': [1]}] | subelements(5) }}")
+      result.must_include("subelements must be a list or a string")
+    end
   end
 
   describe "trivial aliases (P2.13)" do

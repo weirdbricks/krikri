@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: from_json raw invalid utf-8 via file lookup
+      debug:
+        msg: ran
+      when: lookup('file', 'bad.json') | from_json == 'x'

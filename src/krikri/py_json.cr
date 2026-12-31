@@ -84,6 +84,18 @@ module Krikri
       format_message(chars, "Expecting value", 0)
     end
 
+    # The decoder stage's refusal for *text* whose parse SUCCEEDED: raw
+    # invalid-UTF-8 bytes (or the surrogateescape twins a DataLoader-style
+    # decode parks them as) scan through any JSON parser, but CPython's
+    # surrogateescape decode stands them as lone surrogates and ansible's
+    # profile decoder refuses those strings (issue #3853 - the escape side
+    # is #3801, which fails Crystal's parse instead and routes through
+    # from_json_error above). The whole text is the first value once the
+    # parse consumed it, so the refusal scan needs no limit.
+    def self.from_json_refusal(text : String) : String?
+      Krikri::JsonSurrogateRefusal.refusal_detail(text)
+    end
+
     private def self.format_message(chars : Array(Char), reason : String, position : Int32) : String
       lineno = 1
       last_newline = -1

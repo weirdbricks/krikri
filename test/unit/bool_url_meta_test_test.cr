@@ -48,6 +48,9 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
       "rbracket_url"      => JSON::Any.new("http://]x/"),
       "junk_bracket_url"  => JSON::Any.new("http://[::1]x/"),
       "valid_bracket_url" => JSON::Any.new("http://[::1]:80/"),
+      "nfkc_url"          => JSON::Any.new("http://ａ.com/"),
+      "nfkc_delim_url"    => JSON::Any.new("http://ａ／b/"),
+      "nfkc_expand_url"   => JSON::Any.new("http://x℀y/"),
     }
   end
 
@@ -177,6 +180,25 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
       # url (#3108).
       jinja_render(%({{ '[abc' is uri }})).must_equal("True")
       jinja_render(%({{ '[abc' is url }})).must_equal("False")
+    end
+
+    it "accepts NFKC-normalizable netlocs that introduce no delimiter (issue #3840)" do
+      # urlsplit's _checknetloc NFKC-normalizes the netloc (minus the ASCII
+      # @:#? it legitimately carries) and raises only when the normalization
+      # changed it AND the result introduces a /?#@: delimiter. A full-width
+      # letter normalizing to plain ASCII without a delimiter keeps the
+      # string a uri; one that normalizes into a delimiter does not.
+      # Live-verified vs ansible-core 2.21.6.
+      Krikri::ConditionalEvaluator.evaluate("nfkc_url is uri", vars).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("nfkc_url is url", vars).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("nfkc_delim_url is uri", vars).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("nfkc_expand_url is uri", vars).must_equal(false)
+      jinja_render(%({{ 'http://ａ.com/' is uri }})).must_equal("True")
+      jinja_render(%({{ 'http://Ａ.COM/' is url }})).must_equal("True")
+      jinja_render(%({{ 'http://ａ.com:８０/' is uri }})).must_equal("True")
+      jinja_render(%({{ 'http://ａ／b/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://ａ＃b/' is uri }})).must_equal("False")
+      jinja_render(%({{ 'http://ｘＹ?ｚ' is uri }})).must_equal("True")
     end
   end
 
