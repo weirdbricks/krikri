@@ -1,0 +1,5 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ [{'a':'x'}] | map('upper', attribute='a') | list }}"

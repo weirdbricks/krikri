@@ -92,6 +92,20 @@ describe "engine filter/test argument-validation failures" do
     test_err.message.to_s.must_equal(
       "The test plugin 'ansible.builtin.odd' failed: test_odd() takes 1 positional argument but 2 were given")
   end
+
+  it "names the INNER filter for map's stray attribute kwarg (issue #3819)" do
+    # map('upper', attribute='a'): the positional filter argument takes
+    # precedence over the attribute kwarg (Jinja's prepare_map), so the
+    # failure is upper's own binding TypeError - the plugin name in the
+    # wrapper must be the inner filter, not map. The source scan finds no
+    # `| upper` call, so the signature table's fallback names it.
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(Hash(String, JSON::Any).new)
+    err = assert_raises(Krikri::FilterPluginError) do
+      renderer.evaluate_value_typed!("[{'a':'x'}] | map('upper', attribute='a') | list")
+    end
+    err.message.to_s.must_equal(
+      "The filter plugin 'ansible.builtin.upper' failed: do_upper() got an unexpected keyword argument 'attribute'")
+  end
 end
 
 # TF-030: the engine keeps a literal numeric string dict key distinct from an

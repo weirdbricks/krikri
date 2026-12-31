@@ -80,6 +80,23 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ [[2,3],[1,4]] | sort(attribute='1,0') | list }}").must_equal("[[2, 3], [1, 4]]")
   end
 
+  # Issue #3819: Jinja's prepare_map enters the attribute branch only
+  # when no positional filter argument was supplied (`if not args and
+  # "attribute" in kwargs`). With a positional filter argument, the
+  # filter runs and the stray `attribute` kwarg goes to it, so CPython's
+  # binding refuses the call - krikri used to take the attribute branch
+  # first and silently return the extracted values.
+  it "gives map's positional filter argument precedence over attribute=" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "do_upper() got an unexpected keyword argument 'attribute'") do
+      render("{{ [{'a':'x'}] | map('upper', attribute='a') | list }}")
+    end
+    # The attribute form without positional arguments still extracts.
+    render("{{ [{'a':'x'}] | map(attribute='a') | list }}").must_equal("['x']")
+    # The plain filter form still applies the filter.
+    render("{{ ['x'] | map('upper') | list }}").must_equal("['X']")
+  end
+
   it "registers comment with the plain style default" do
     render("{{ 'managed' | comment }}").must_equal("#\n# managed\n#")
     render("{{ 'managed' | comment('c') }}").must_equal("//\n// managed\n//")
