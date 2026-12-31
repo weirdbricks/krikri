@@ -131,6 +131,19 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ 'a,b' | split(',') | join('|') }}").must_equal("a|b")
   end
 
+  it "product repeats the whole pool with repeat= like itertools.product" do
+    render("{{ [1, 2] | product(repeat=2) | list | to_json }}").must_equal("[[1, 1], [1, 2], [2, 1], [2, 2]]")
+    render("{{ [1, 2] | product(repeat=0) | list | to_json }}").must_equal("[[]]")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ [1, 2] | product(repeat=-1) }}")
+    end
+    ex.raw_message.includes?("repeat argument cannot be negative").must_equal(true)
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ [1, 2] | product(repeat='2') }}")
+    end
+    ex.raw_message.includes?("'str' object cannot be interpreted as an integer").must_equal(true)
+  end
+
   it "mandatory fails a strict undefined with ansible's filter-plugin text" do
     # A .j2 template renders under the strict-undefined environment, and real
     # hands the AnsibleUndefined to the filter itself, whose AnsibleFilterError

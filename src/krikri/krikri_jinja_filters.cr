@@ -1369,6 +1369,23 @@ module Krikri
       value.try { |arg| arg.raw.as?(Int64).try { |int| int.to_i32 } }
     end
 
+    # itertools.product's repeat= kwarg: omitted means 1, bool is an int
+    # subclass, and a negative count fails with ValueError rather than empty.
+    private def self.product_repeat(value : JSON::Any?) : Int64
+      return 1_i64 unless value
+      repeat = case raw = value.raw
+               when Bool  then raw ? 1_i64 : 0_i64
+               when Int64 then raw
+               else
+                 raise_plugin_failure("filter", "ansible.builtin.product",
+                   "'#{py_raw_type_name(raw)}' object cannot be interpreted as an integer")
+               end
+      if repeat < 0
+        raise_plugin_failure("filter", "ansible.builtin.product", "repeat argument cannot be negative")
+      end
+      repeat
+    end
+
     # Python's type name for an AnyValue operand in a path error.
     private def self.path_operand_name(value : KrikriJinja::AnyValue) : String
       case raw = value.raw
@@ -3812,7 +3829,7 @@ module Krikri
         if detail = FilterSignatures.error(FilterSignatures::PRODUCT, args.size, kwargs.keys)
           raise_plugin_failure("filter", "ansible.builtin.product", detail)
         end
-        VariableSubstitutor::FilterCore.product([value] + args)
+        VariableSubstitutor::FilterCore.product([value] + args, product_repeat(kwargs["repeat"]?))
       end
 
       # Native, not JSON-level: the conversion would hand yaml.dump a plain

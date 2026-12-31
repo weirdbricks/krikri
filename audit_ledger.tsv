@@ -2342,6 +2342,7 @@ test/fixtures/divergence/3656-truthy-falsy-convert-bool/	divergence-case	corpus:
 test/fixtures/divergence/3659-regex-match-type-ignored/	divergence-case	corpus:3659-regex-match-type-ignored	pending	-	-	-	-	-
 test/fixtures/divergence/3663-sort-multi-attribute/	divergence-case	corpus:3663-sort-multi-attribute	pending	-	-	-	-	-
 test/fixtures/divergence/3665-vaulted-file-oserror/	divergence-case	corpus:3665-vaulted-file-oserror	pending	-	-	-	-	-
+test/fixtures/divergence/3671-product-repeat-ignored/	divergence-case	corpus:3671-product-repeat-ignored	pending	-	-	-	-	-
 test/fixtures/divergence/3677-mountpoint-shellout-rescue/	divergence-case	corpus:3677-mountpoint-shellout-rescue	pending	-	-	-	-	-
 test/fixtures/divergence/3678-ternary-double-render/	divergence-case	corpus:3678-ternary-double-render	pending	-	-	-	-	-
 test/fixtures/divergence/3679-probe-reexecutes-side-effects/	divergence-case	corpus:3679-probe-reexecutes-side-effects	pending	-	-	-	-	-
@@ -4362,6 +4363,7 @@ test/integration/divergence_cases/3656-truthy-falsy-convert-bool.cr	divergence-c
 test/integration/divergence_cases/3659-regex-match-type-ignored.cr	divergence-case	corpus:3659-regex-match-type-ignored	pending	-	-	-	-	-
 test/integration/divergence_cases/3663-sort-multi-attribute.cr	divergence-case	corpus:3663-sort-multi-attribute	pending	-	-	-	-	-
 test/integration/divergence_cases/3665-vaulted-file-oserror.cr	divergence-case	corpus:3665-vaulted-file-oserror	pending	-	-	-	-	-
+test/integration/divergence_cases/3671-product-repeat-ignored.cr	divergence-case	corpus:3671-product-repeat-ignored	pending	-	-	-	-	-
 test/integration/divergence_cases/3677-mountpoint-shellout-rescue.cr	divergence-case	corpus:3677-mountpoint-shellout-rescue	pending	-	-	-	-	-
 test/integration/divergence_cases/3678-ternary-double-render.cr	divergence-case	corpus:3678-ternary-double-render	pending	-	-	-	-	-
 test/integration/divergence_cases/3679-probe-reexecutes-side-effects.cr	divergence-case	corpus:3679-probe-reexecutes-side-effects	pending	-	-	-	-	-

@@ -1278,6 +1278,11 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     result.map { |row| row.as_a.map(&.to_s) }.must_equal([["a", "1"], ["a", "2"], ["b", "1"], ["b", "2"]])
   end
 
+  it "product applies repeat= to repeat the whole pool" do
+    result = engine.apply(JSON.parse(%([1, 2])), "product(repeat=2)").as_a
+    result.map { |row| row.as_a.map(&.as_i) }.must_equal([[1, 1], [1, 2], [2, 1], [2, 2]])
+  end
+
   it "regex_escape escapes regex special characters" do
     engine.apply(s("1.2.3"), "regex_escape").as_s.must_equal("1\\.2\\.3")
   end
