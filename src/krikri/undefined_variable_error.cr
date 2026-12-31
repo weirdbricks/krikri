@@ -36,6 +36,14 @@ module Krikri
     # innermost stanza points there instead of at the calling task param.
     property template_origin : String?
 
+    # The LINE inside template_origin the failure happened on, when the
+    # raise site knows it (a lookup('template') render's unknown-test
+    # failure, issue #3796): the finalization chain's innermost stanza
+    # then Origins at the file's line WITH the caret excerpt
+    # (ErrorBlock.line_origin_context) instead of the path-only Origin an
+    # undefined-variable miss carries.
+    property template_origin_line : Int32?
+
     # The refused object's Python repr for the storage refusal ansible
     # raises when a `{{ }}` result is a method or a function (issues #2806
     # and #2815): real's chain prints it as the innermost record's value,
@@ -84,6 +92,19 @@ module Krikri
       # The unresolved test name, when the raise site knows it
       # structurally (see UndefinedVariableError#blamed_name, #3476).
       property blamed_name : String?
+
+      # The template FILE a `lookup('template', ...)` render's unknown
+      # test failed in, set by the lookup layer (issue #3796) so the
+      # param-level wrapper hands it to the finalization chain, whose
+      # innermost stanza Origins at the file instead of the calling task
+      # param.
+      property template_origin : String?
+
+      # The engine error's LINE inside template_origin (issue #3796):
+      # the renderer sets it when it raises, the lookup layer pairs it
+      # with template_origin, and the chain renders the file's line+caret
+      # stanza.
+      property template_origin_line : Int32?
 
       def initialize(message : String, @blamed_name : String? = nil)
         super(message)

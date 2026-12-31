@@ -340,6 +340,17 @@ module Krikri
           raise e
         rescue e : KrikriJinja::TemplateError
           raise template_lookup_template_error(e, resolved_path)
+        rescue e : VariableSubstitutor::UnknownTestError
+          # An unknown `is <test>` name inside the looked-up file is
+          # ansible's hard task failure - real compiles the file and the
+          # TemplateAssertionError unwinds out of the lookup - never a
+          # render gap this lookup may degrade to "undefined" (issue
+          # #3796). Re-raise it carrying the template FILE (the renderer
+          # already attached the engine error's line) so the param-level
+          # wrapper hands the file to the finalization chain, whose
+          # innermost stanza Origins at the file's line+caret.
+          e.template_origin = resolved_path
+          raise e
         rescue e
           template_lookup_generic_failure(e, resolved_path)
         end
