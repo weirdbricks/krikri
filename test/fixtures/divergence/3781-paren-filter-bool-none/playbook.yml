@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: length of a parenthesized bool is a filter failure
+      ansible.builtin.debug:
+        msg: "{{ ((true) | length) }}"

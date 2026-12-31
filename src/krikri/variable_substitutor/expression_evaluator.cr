@@ -3436,10 +3436,9 @@ module Krikri
       # #evaluate_leading_paren_via_jinja declined the expression.
       private def evaluate_leading_paren_hand_rolled(paren : {String, String}) : String
         inner, suffix = paren
-        rendered = evaluate(inner.strip)
-        return rendered if suffix.empty?
+        return evaluate(inner.strip) if suffix.empty?
 
-        parsed = parse_rendered(rendered)
+        parsed = evaluate_paren_operand(inner)
         walk_part, filter_part = split_suffix_walk_and_filters(suffix)
         # The split cuts at the `|` itself, so the walk-able prefix keeps
         # the blank before it (".versions | ..." -> ".versions ") -
@@ -3998,8 +3997,29 @@ module Krikri
       private def filter_chain_paren_head(var_expr : String) : JSON::Any?
         return nil unless var_expr.starts_with?('(') && var_expr.ends_with?(')')
 
-        rendered = evaluate(var_expr[1..-2].strip)
-        parse_rendered(rendered)
+        evaluate_paren_operand(var_expr[1..-2])
+      end
+
+      # Keeps Python's bool/None types across a parenthesized operand instead of
+      # stringifying the inner expression and re-parsing its text: evaluate()
+      # renders a bool as "True"/"False" and None as "None", which JSON cannot
+      # represent, so `((true) | length)` became length of the 4-char string
+      # "True" instead of ansible's "object of type 'bool' has no len()".
+      # Engine-first returns the native JSON type; only a declined inner
+      # expression falls back to the old text round-trip.
+      private def evaluate_paren_operand(inner : String) : JSON::Any
+        stripped = inner.strip
+        unless side_effecting_call?(stripped)
+          begin
+            if value = render_via_jinja_value(stripped)
+              return value
+            end
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
+          rescue KrikriJinja::TemplateError
+          end
+        end
+        parse_rendered(evaluate(stripped))
       end
 
       # `range(1, 11) | list` / `range(1, 11) | ...` - same
