@@ -130,6 +130,12 @@ module Krikri
     private EXPONENT_HINT = /[eE][+-]?\d/
 
     private def self.needs_rewrite_scan?(text : String) : Bool
+      # The regex hints refuse an invalid-UTF-8 subject; a document
+      # carrying raw invalid bytes (a from_json input of issue #3853)
+      # still needs the scan - the walk itself reads characters, turning
+      # each invalid byte into the replacement - so run it unconditionally
+      # for those.
+      return true unless text.valid_encoding?
       (text.size > 18 && text.matches?(WIDE_INT_HINT)) ||
         text.matches?(CONSTANT_HINT) || text.matches?(EXPONENT_HINT)
     end

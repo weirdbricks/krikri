@@ -1564,9 +1564,15 @@ module Krikri
       # json.loads' own wording for a syntax error, else the UTF-8
       # refusal for lone-surrogate escapes Crystal's parser chokes on
       # (issue #3801), because ansible's decoder - not its scanner -
-      # is what rejects those.
+      # is what rejects those. A parse that SUCCEEDS still owes the
+      # decoder stage its refusal: raw invalid-UTF-8 bytes and their
+      # surrogateescape twins scan through (issue #3853).
       def self.from_json(s : String) : JSON::Any
-        Krikri::BigJson.parse(s)
+        parsed = Krikri::BigJson.parse(s)
+        if refusal = Krikri::PyJson.from_json_refusal(s)
+          raise refusal
+        end
+        parsed
       rescue JSON::ParseException
         raise Krikri::PyJson.from_json_error(s)
       end

@@ -469,6 +469,42 @@ describe Krikri::VariableSubstitutor::FilterCore do
       core.from_json(%q("\ud83d\ude00")).as_s.must_equal("\u{1F600}")
     end
 
+    it "from_json refuses raw invalid-UTF-8 bytes the way ansible's decoder does" do
+      # The escape side (#3801) fails Crystal's parse, but RAW invalid-UTF-8
+      # bytes - and the surrogateescape twins a DataLoader-style decode
+      # (the file lookup) parks them as - scan through any JSON parser, so
+      # the refusal has to run on the SUCCESS path: real ansible's scanner
+      # accepts them and its profile decoder refuses the lone surrogates
+      # CPython's surrogateescape decode stands them as (issue #3853,
+      # live-verified vs 2.21.6: `lookup('file', ...)` over a `"\xff"`
+      # file fails `| from_json` with exactly this wording).
+      core = Krikri::VariableSubstitutor::FilterCore
+      prefix = "Refusing to deserialize an invalid UTF8 string value: "
+      # A raw invalid byte inside the string literal: CPython's
+      # surrogateescape decode stands it as the lone surrogate U+DCFF.
+      ex = assert_raises(Exception) { core.from_json(String.new(Bytes[0x22, 0xFF, 0x22])) }
+      ex.message.must_equal("#{prefix}'utf-8' codec can't encode character '\\udcff' in position 0: surrogates not allowed")
+      # The twin the engine's decode parks for that byte - the character
+      # the file lookup's result actually carries into from_json.
+      ex = assert_raises(Exception) { core.from_json("\"\u{F7FF}\"") }
+      ex.message.must_equal("#{prefix}'utf-8' codec can't encode character '\\udcff' in position 0: surrogates not allowed")
+      # A valid character before it counts once (decoded characters).
+      ex = assert_raises(Exception) do
+        core.from_json(String.new(Bytes[0x22, 0xC3, 0xA9, 0xFF, 0x22]))
+      end
+      ex.message.must_equal("#{prefix}'utf-8' codec can't encode character '\\udcff' in position 1: surrogates not allowed")
+      # UTF-8-encoded surrogates (ED A0 80) are three invalid bytes to
+      # CPython's decoder - a run of three.
+      ex = assert_raises(Exception) do
+        core.from_json(String.new(Bytes[0x22, 0xED, 0xA0, 0x80, 0x22]))
+      end
+      ex.message.must_equal("#{prefix}'utf-8' codec can't encode characters in position 0-2: surrogates not allowed")
+      # A private-use character OUTSIDE the twin range is a plain
+      # character: real ansible parses it without a refusal.
+      core.from_json("\"\u{F700}\"").as_s.must_equal("\u{F700}")
+      core.from_json("\"\u{F800}\"").as_s.must_equal("\u{F800}")
+    end
+
     it "from_yaml passes non-string values through unchanged (Ansible behavior)" do
       list_value = JSON.parse("[1,2]")
       core.from_yaml(list_value).must_equal(list_value)
