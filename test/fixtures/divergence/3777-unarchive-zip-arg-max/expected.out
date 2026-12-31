@@ -1,0 +1,15 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Create the destination directory] ****************************************
+changed: [localhost]
+
+TASK [Build the large zip fixture] *********************************************
+ok: [localhost]
+
+TASK [Unzip big package] *******************************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
