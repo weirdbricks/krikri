@@ -8,6 +8,14 @@ require "openssl"
 require "zip64"
 require "../minitest_helper"
 require "../../src/krikri/module_registry"
+require "../../src/krikri/param_sentinels"
+
+# The param wire is strings-only: a non-string YAML scalar literal reaches
+# a plugin carrying the parser's own marker (json_file_test's pattern),
+# which is how an explicit null param is reproduced here.
+private def marked(json : String) : String
+  Krikri::NON_STRING_PARAM_PREFIX + json
+end
 
 # github_release_install - krikri's own GitHub-release binary installer
 # (issue #3790). It has no ansible-playbook counterpart to diff against
@@ -311,6 +319,11 @@ describe "github_release_install plugin" do
 
     result = PluginSpecHelper.run("github_release_install", params)
 
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("repo must be owner/name")
+
+    params["repo"] = "acme/tool?x"
+    result = PluginSpecHelper.run("github_release_install", params)
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("repo must be owner/name")
   end
@@ -709,15 +722,18 @@ describe "github_release_install plugin" do
     STUB.tag_releases["acme/tool@v2.40.0"] = release_json("v2.40.0", ["tool_2.40.0_linux_amd64.tar.gz"])
     STUB.asset_bytes["tool_2.40.0_linux_amd64.tar.gz"] = bytes
 
+    leaked = Dir.glob(File.join(Dir.tempdir, "krikri_gri_asset_*")).size
     params["checksum"] = "sha256:#{sha256_hex(GH_BIN_CONTENT)}"
     result = PluginSpecHelper.run("github_release_install", params)
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("did not match")
     Dir.exists?(install_dir).must_equal(false)
+    Dir.glob(File.join(Dir.tempdir, "krikri_gri_asset_*")).size.must_equal(leaked)
 
     params["checksum"] = "sha256:#{sha256_hex(bytes)}"
     result = PluginSpecHelper.run("github_release_install", params)
     result["changed"].as_bool.must_equal(true)
+    Dir.glob(File.join(Dir.tempdir, "krikri_gri_asset_*")).size.must_equal(leaked)
   end
 
   it "verifies via a sidecar checksum URL (sha*sums form)" do
@@ -810,6 +826,24 @@ describe "github_release_install plugin" do
     STUB.count.must_equal(0)
   end
 
+  it "check mode reports default-mode drift on the binary honestly" do
+    symlink, install_dir = gri_scope("check-drift")
+    params = base_params(symlink, install_dir, "v1.0.0")
+    params["asset"] = "tool"
+    STUB.tag_releases["acme/tool@v1.0.0"] = release_json("v1.0.0", ["tool"])
+    STUB.asset_bytes["tool"] = RAW_BYTES
+    PluginSpecHelper.run("github_release_install", params)
+    real = File.join(install_dir, "v1.0.0", "gh")
+    File.chmod(real, 0o644)
+
+    params["_ansible_check_mode"] = "true"
+    result = PluginSpecHelper.run("github_release_install", params)
+
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("would update attributes")
+    (File.info(real).permissions.value & 0o777).must_equal(0o644)
+  end
+
   it "falls through to a real run when the record is malformed" do
     symlink, install_dir = gri_scope("bad-record")
     params = base_params(symlink, install_dir, "v1.0.0")
@@ -836,11 +870,15 @@ describe "github_release_install plugin" do
 
     STUB.latest_release = release_json("v2.0.0", ["tool_2.0.0_linux_amd64.tar.gz"])
     STUB.asset_bytes["tool_2.0.0_linux_amd64.tar.gz"] = gh_targz("latest-upgrade")
+    params["_ansible_diff"] = "true"
     result = PluginSpecHelper.run("github_release_install", params)
     result["changed"].as_bool.must_equal(true)
     result["tag"].as_s.must_equal("v2.0.0")
     File.readlink(symlink).must_equal(File.join(install_dir, "v2.0.0", "gh"))
     Dir.exists?(File.join(install_dir, "v1.0.0")).must_equal(true)
+    # The diff shows the tag the symlink resolved to BEFORE the upgrade.
+    result["diff"].to_json.includes?("v1.0.0").must_equal(true)
+    result["diff"].to_json.includes?("v2.0.0").must_equal(true)
   end
 
   it "stays ok when latest re-resolves to the converged record" do
@@ -976,6 +1014,8 @@ describe "github_release_install plugin" do
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("is not a symlink")
     File.read(symlink).must_equal("precious\n")
+    # The guard runs before any download or filesystem write.
+    Dir.exists?(install_dir).must_equal(false)
   end
 
   it "repoints an existing unrelated symlink" do
@@ -1014,5 +1054,91 @@ describe "github_release_install plugin" do
   it "registers the krikri.github_release_install FQCN as the bare extension name" do
     Krikri::PlaybookParser::MODULE_ALIASES["krikri.github_release_install"]?.must_equal "github_release_install"
     Krikri::PlaybookParser::BARE_EXTENSION_MODULES.includes?("github_release_install").must_equal(true)
+  end
+
+  it "leaves a symlink pointing outside install_dir alone (absent)" do
+    symlink, install_dir = gri_scope("absent-outside")
+    params = base_params(symlink, install_dir, "v1.0.0")
+    params["asset"] = "tool"
+    STUB.tag_releases["acme/tool@v1.0.0"] = release_json("v1.0.0", ["tool"])
+    STUB.asset_bytes["tool"] = RAW_BYTES
+    PluginSpecHelper.run("github_release_install", params)
+    outside = PluginSpecHelper.tmp_path("absent-outside", "elsewhere")
+    File.write(outside, "x")
+    File.delete(symlink)
+    File.symlink(outside, symlink)
+
+    params["state"] = "absent"
+    result = PluginSpecHelper.run("github_release_install", params)
+
+    result["changed"].as_bool.must_equal(true)
+    Dir.exists?(File.join(install_dir, "v1.0.0")).must_equal(false)
+    File.symlink?(symlink).must_equal(true)
+    File.readlink(symlink).must_equal(outside)
+  end
+
+  it "removes the symlink's target dir on absent even without a record" do
+    symlink, install_dir = gri_scope("absent-no-record")
+    params = base_params(symlink, install_dir, "v1.0.0")
+    params["asset"] = "tool"
+    STUB.tag_releases["acme/tool@v1.0.0"] = release_json("v1.0.0", ["tool"])
+    STUB.asset_bytes["tool"] = RAW_BYTES
+    PluginSpecHelper.run("github_release_install", params)
+    File.delete(File.join(install_dir, "v1.0.0", ".krikri_record.json"))
+
+    params["state"] = "absent"
+    result = PluginSpecHelper.run("github_release_install", params)
+
+    result["changed"].as_bool.must_equal(true)
+    Dir.exists?(File.join(install_dir, "v1.0.0")).must_equal(false)
+    File.symlink?(symlink).must_equal(false)
+  end
+
+  it "sends no Authorization header for an empty github_token" do
+    symlink, install_dir = gri_scope("empty-token")
+    params = base_params(symlink, install_dir, "v1.0.0")
+    params["asset"] = "tool"
+    params["github_token"] = ""
+    STUB.tag_releases["acme/tool@v1.0.0"] = release_json("v1.0.0", ["tool"])
+    STUB.asset_bytes["tool"] = RAW_BYTES
+
+    result = PluginSpecHelper.run("github_release_install", params)
+
+    result["changed"].as_bool.must_equal(true)
+    STUB.auths.each { |auth| auth.nil?.must_equal(true) }
+  end
+
+  it "selects a member through a dot-component binary path (shared normalization)" do
+    _, install_dir = gri_scope("dot-binary")
+    symlink = PluginSpecHelper.tmp_path("dot-binary", "bin", "tool")
+    tar_path = PluginSpecHelper.tmp_path("dot-binary", "t.tar")
+    build_tar(tar_path) do |tar|
+      tar_add_file(tar, "x/./bin/tool", "tool\n")
+    end
+    params = base_params(symlink, install_dir, "v1")
+    params["asset"] = "*"
+    params["binary"] = "x/./bin/tool"
+    STUB.tag_releases["acme/tool@v1"] = release_json("v1", ["tool.tar"])
+    STUB.asset_bytes["tool.tar"] = File.read(tar_path).to_slice
+
+    result = PluginSpecHelper.run("github_release_install", params)
+
+    result["changed"].as_bool.must_equal(true)
+    real = File.join(install_dir, "v1", "tool")
+    File.exists?(real).must_equal(true)
+    sha256_hex(File.read(real)).must_equal(sha256_hex("tool\n"))
+  end
+
+  it "falls back to the default timeout for an explicit null" do
+    symlink, install_dir = gri_scope("null-timeout")
+    params = base_params(symlink, install_dir, "v1.0.0")
+    params["asset"] = "tool"
+    params["timeout"] = marked("null")
+    STUB.tag_releases["acme/tool@v1.0.0"] = release_json("v1.0.0", ["tool"])
+    STUB.asset_bytes["tool"] = RAW_BYTES
+
+    result = PluginSpecHelper.run("github_release_install", params)
+
+    result["changed"].as_bool.must_equal(true)
   end
 end

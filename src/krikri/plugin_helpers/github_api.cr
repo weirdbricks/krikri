@@ -44,22 +44,25 @@ module Krikri
       # Page size of the release-list endpoint (prerelease mode).
       RELEASES_PER_PAGE = 100
 
-      # GET /repos/{owner}/{repo}/releases/latest
+      # GET /repos/{owner}/{repo}/releases/latest - owner and repo are
+      # path-segment-encoded so a stray '?', '#' or space in them cannot
+      # reshape the request (the plugin's repo_param rejects those too;
+      # this is the second layer).
       def self.latest_release_path(owner : String, repo : String) : String
-        "/repos/#{owner}/#{repo}/releases/latest"
+        "/repos/#{URI.encode_path_segment(owner)}/#{URI.encode_path_segment(repo)}/releases/latest"
       end
 
       # GET /repos/{owner}/{repo}/releases/tags/{tag} - the tag is
       # URL-encoded because tags may contain '/' or '+'.
       def self.release_by_tag_path(owner : String, repo : String, tag : String) : String
-        "/repos/#{owner}/#{repo}/releases/tags/#{URI.encode_path_segment(tag)}"
+        "/repos/#{URI.encode_path_segment(owner)}/#{URI.encode_path_segment(repo)}/releases/tags/#{URI.encode_path_segment(tag)}"
       end
 
       # GET /repos/{owner}/{repo}/releases?per_page=100 (prerelease
       # mode: the plugin walks the page for the newest non-draft
       # release with at least one asset).
       def self.releases_path(owner : String, repo : String) : String
-        "/repos/#{owner}/#{repo}/releases?per_page=#{RELEASES_PER_PAGE}"
+        "/repos/#{URI.encode_path_segment(owner)}/#{URI.encode_path_segment(repo)}/releases?per_page=#{RELEASES_PER_PAGE}"
       end
 
       # One API response, returned for 2xx AND non-2xx alike: the

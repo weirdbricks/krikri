@@ -66,7 +66,13 @@ module Krikri
       private enum MemberKind
         File
         Dir
+        Metadata
       end
+
+      # One validated member for the collision pass: the normalized name
+      # and whether it is a file (a dir entry and a file of the same name
+      # cannot both be written; a file may never have members under it).
+      private record MemberEntry, name : String, file : Bool
 
       private record EocdInfo, entries : UInt16
 
@@ -170,7 +176,12 @@ module Krikri
       # when the parse is not structurally confirmed as a tar.
       private def self.tar_member_names(archive_path : String) : Array(String)
         names = [] of String
-        each_tar_header(archive_path) { |header| names << header.name }
+        each_tar_header(archive_path) do |header|
+          # PAX global headers are metadata, not members (see
+          # tar_member_kind); they never reach the candidate listing.
+          next if header.flag == Crystar::XGLOBAL_HEADER.ord.to_u8
+          names << header.name
+        end
         if names.empty? && !empty_tar_marker?(archive_path)
           raise ProbeFailure.new(tar_zero_entry_reason(archive_path))
         end
@@ -181,14 +192,17 @@ module Krikri
       # extract()'s validate-first pass.
       private def self.tar_probe_and_validate(archive_path : String) : Nil
         count = 0
+        entries = [] of MemberEntry
         each_tar_header(archive_path) do |header|
           count += 1
-          tar_member_kind(header)
-          validate_member_path(header.name)
+          kind = tar_member_kind(header)
+          next if kind == MemberKind::Metadata
+          entries << MemberEntry.new(validate_member_path(header.name), kind == MemberKind::File)
         end
         if count == 0 && !empty_tar_marker?(archive_path)
           raise ProbeFailure.new(tar_zero_entry_reason(archive_path))
         end
+        validate_no_collisions(entries)
       end
 
       # Walks the zip and collects member names. The EOCD signature scan is
@@ -210,13 +224,15 @@ module Krikri
       private def self.zip_probe_and_validate(archive_path : String) : Nil
         eocd = require_eocd(archive_path)
         count = 0
+        entries = [] of MemberEntry
         Zip64::Reader.open(archive_path) do |zip|
           zip.each_entry do |entry|
             count += 1
-            validate_member_path(entry.filename)
+            entries << MemberEntry.new(validate_member_path(entry.filename), !entry.dir?)
           end
         end
         verify_eocd_entry_count(eocd, count)
+        validate_no_collisions(entries)
       end
 
       # Cross-checks the entry count the EOCD declares against what the
@@ -340,14 +356,16 @@ module Krikri
 
       # --- validation ------------------------------------------------------
 
-      # Maps a crystar typeflag to the only two kinds this module extracts.
-      # Both 0x00 (the v7/REGA byte Crystar's writer leaves for default
+      # Maps a crystar typeflag to the kinds this module handles. Both
+      # 0x00 (the v7/REGA byte Crystar's writer leaves for default
       # headers) and '0' count as regular files; a trailing slash promotes
       # either to a directory, matching the promotion Crystar documents.
       # 'S' (GNU sparse) is a regular file whose logical data crystar reads.
-      # Everything else - symlinks, hard links, device nodes, FIFOs, PAX
-      # global headers - is rejected: fail closed for an installer that often
-      # runs as root.
+      # 'g' (PAX global header) is Metadata: crystar merges the records
+      # into the entries they apply to, and git-archive/bsdtar tars carry
+      # one routinely, so it is skipped, never a member. Everything else -
+      # symlinks, hard links, device nodes, FIFOs - is rejected: fail
+      # closed for an installer that often runs as root.
       private def self.tar_member_kind(header : Crystar::Header) : MemberKind
         case header.flag
         when 0x00_u8, Crystar::REG.ord.to_u8
@@ -356,6 +374,8 @@ module Krikri
           MemberKind::Dir
         when Crystar::GNU_SPARSE.ord.to_u8
           MemberKind::File
+        when Crystar::XGLOBAL_HEADER.ord.to_u8
+          MemberKind::Metadata
         when Crystar::LINK.ord.to_u8
           raise UnsafeMemberError.new(unsafe_member_text(header.name, "tar hard link entry"))
         when Crystar::SYMLINK.ord.to_u8
@@ -404,6 +424,40 @@ module Krikri
         components.join('/')
       end
 
+      # The canonical normalized form of a member name: empty and "."
+      # components collapse, a leading "./" and trailing slashes come off.
+      # The plugin's selection and the extraction both compare through this
+      # one function, so a stored name like "a/./b" cannot match one shape
+      # and extract under the other. Raises UnsafeMemberError for names
+      # that are not members at all.
+      def self.normalize_member_path(raw_name : String) : String
+        validate_member_path(raw_name)
+      end
+
+      # A file member whose path is a parent of another member cannot be
+      # written: the write pass would hit a raw File::Error (a file in the
+      # way of mkdir_p, a directory in the way of File.open) and surface as
+      # a module crash on release-asset-controlled input. Fail cleanly
+      # instead. Directory entries above files ("docs/" + "docs/readme")
+      # are the normal tar shape and never collide; duplicate identical
+      # entries are tolerated (the write pass truncates, the last wins).
+      private def self.validate_no_collisions(entries : Array(MemberEntry)) : Nil
+        entries.each do |entry|
+          entries.each do |other|
+            next if entry == other
+            if entry.name == other.name
+              if entry.file != other.file
+                raise UnsafeMemberError.new(
+                  unsafe_member_text(entry.name, "exists as both a file and a directory"))
+              end
+            elsif entry.file && other.name.starts_with?("#{entry.name}/")
+              raise UnsafeMemberError.new(
+                unsafe_member_text(other.name, "member '#{entry.name}' blocks it (file-in-path collision)"))
+            end
+          end
+        end
+      end
+
       # --- extraction ------------------------------------------------------
 
       # The archive's own modes are deliberately NOT applied: the module's
@@ -414,6 +468,7 @@ module Krikri
       private def self.extract_tar(archive_path : String, dest_dir : String, extracted : Array(String)) : Nil
         each_tar_header(archive_path) do |header|
           kind = tar_member_kind(header)
+          next if kind == MemberKind::Metadata
           name = validate_member_path(header.name)
           target = File.join(dest_dir, name)
           case kind

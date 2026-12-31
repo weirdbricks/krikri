@@ -352,4 +352,38 @@ describe Krikri::PluginHelpers::ReleaseExtract do
       Krikri::PluginHelpers::ReleaseExtract.list_members(path)
     end
   end
+
+  it "skips PAX global header entries (metadata, never members)" do
+    tar_path = PluginSpecHelper.tmp_path("pax-global", "t.tar")
+    build_tar(tar_path) do |tar|
+      tar.write_header(tar_header("pax_global_header", "", flag: 'g'))
+      tar_add_file(tar, "bin/tool", "tool\n")
+    end
+    dest = PluginSpecHelper.tmp_path("pax-global", "dest")
+
+    Krikri::PluginHelpers::ReleaseExtract.list_members(tar_path).must_equal(["bin/tool"])
+    Krikri::PluginHelpers::ReleaseExtract.extract(tar_path, dest).must_equal(["bin/tool"])
+  end
+
+  it "rejects a file-in-path collision cleanly" do
+    tar_path = PluginSpecHelper.tmp_path("collision", "t.tar")
+    build_tar(tar_path) do |tar|
+      tar_add_file(tar, "a", "file\n")
+      tar_add_file(tar, "a/b", "nested\n")
+    end
+    dest = PluginSpecHelper.tmp_path("collision", "dest")
+
+    assert_raises_message(Krikri::PluginHelpers::ReleaseExtract::UnsafeMemberError, /collision/) do
+      Krikri::PluginHelpers::ReleaseExtract.extract(tar_path, dest)
+    end
+    Dir.exists?(dest).must_equal(false)
+  end
+
+  it "normalizes member names through the one shared form" do
+    Krikri::PluginHelpers::ReleaseExtract.normalize_member_path("a/./b//c/").must_equal("a/b/c")
+    Krikri::PluginHelpers::ReleaseExtract.normalize_member_path("./x").must_equal("x")
+    assert_raises(Krikri::PluginHelpers::ReleaseExtract::UnsafeMemberError) do
+      Krikri::PluginHelpers::ReleaseExtract.normalize_member_path("../x")
+    end
+  end
 end

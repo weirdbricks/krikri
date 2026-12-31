@@ -110,8 +110,7 @@ module Krikri
       tag = tag_param
       return tag if tag.is_a?(PluginResult)
 
-      install_dir_raw = @params["install_dir"]?
-      install_dir = install_dir_raw ? absolute_path(install_dir_raw, "install_dir") : PluginHelpers::GithubReleaseSupport.default_install_dir(symlink)
+      install_dir = install_dir_param(symlink)
       return install_dir if install_dir.is_a?(PluginResult)
 
       checksum_param = normalized_checksum
@@ -127,7 +126,7 @@ module Krikri
       state = state_param(@params["state"]?)
       return state if state.is_a?(PluginResult)
 
-      token = @params["github_token"]?
+      token = token_param
 
       Request.new(
         repo: repo.as(String),
@@ -205,7 +204,13 @@ module Krikri
       return failure("missing required parameter: repo") unless repo
       repo = repo.strip
       parts = repo.split('/')
-      if parts.size != 2 || parts.any? { |part| part.empty? || part.includes?('\0') || part.includes?(' ') }
+      # '?'/'#' would reshape the API URL, '.'/'..' are not repository
+      # names; the path builders encode the segments too (second layer).
+      bad_part = parts.any? do |part|
+        part.empty? || part.includes?('\0') || part.includes?(' ') ||
+          part.includes?('?') || part.includes?('#') || part == "." || part == ".."
+      end
+      if parts.size != 2 || bad_part
         return failure("repo must be owner/name: #{repo}")
       end
       repo
@@ -232,10 +237,12 @@ module Krikri
       tag.empty? || tag == LATEST_TAG
     end
 
-    # Design doc §4 (binary): the archive member path. Leading './' is
-    # normalized away; only the basename is ever written; '.'/'..' and
-    # absolute paths are rejected. nil means "default": the member
-    # whose basename matches the symlink's (design doc §6).
+    # Design doc §4 (binary): the archive member path, normalized through
+    # the extraction helper's one shared form (empty and "." components
+    # collapse, leading "./" comes off); only the basename is ever
+    # written; '.'/'..' and absolute paths are rejected. nil means
+    # "default": the member whose basename matches the symlink's (design
+    # doc §6).
     private def binary_member_param : String? | PluginResult
       raw = @params["binary"]?
       return nil unless raw
@@ -244,24 +251,21 @@ module Krikri
       if raw.starts_with?('/')
         return failure("binary must be a path inside the archive, not an absolute path: #{raw}")
       end
-      segments = raw.split('/').reject(&.empty?)
-      segments = segments.map { |segment| segment == "." ? "" : segment }
-      loop do
-        break unless segments.first? == ""
-        segments.shift
+      begin
+        PluginHelpers::ReleaseExtract.normalize_member_path(raw)
+      rescue PluginHelpers::ReleaseExtract::UnsafeMemberError
+        failure("invalid binary member path: #{raw}")
       end
-      if segments.empty? || segments.any? { |segment| segment == ".." }
-        return failure("invalid binary member path: #{raw}")
-      end
-      segments.join('/')
     end
 
     # Design doc §4 (timeout): a positive integer number of seconds.
     # The wire is strings-only, but an unquoted JSON literal can arrive
-    # natively (BasePlugin#non_string_param), so both shapes parse.
+    # natively (BasePlugin#non_string_param), so both shapes parse. An
+    # explicit null (or empty) means "unset" -> the default.
     private def timeout_param : Int32 | PluginResult
+      return DEFAULT_TIMEOUT_SECONDS if explicit_null_param?("timeout")
       raw = @params["timeout"]?
-      return DEFAULT_TIMEOUT_SECONDS unless raw
+      return DEFAULT_TIMEOUT_SECONDS unless raw && !raw.empty?
       seconds = if native = non_string_param("timeout")
                   native.as_i?
                 else
@@ -271,6 +275,30 @@ module Krikri
         return failure("timeout must be a positive integer (seconds): #{raw}")
       end
       seconds
+    end
+
+    # An explicit JSON null (BasePlugin demotes it to "" and records it in
+    # @null_params) or an empty value means "unset" for params with a
+    # documented default - not an invalid value.
+    private def optional_param(name : String) : String?
+      return nil if explicit_null_param?(name)
+      value = @params[name]?
+      value.nil? || value.empty? ? nil : value
+    end
+
+    # github_token: an empty value means "no token" - a bare
+    # "Authorization: Bearer " header must never go out on the download.
+    private def token_param : String?
+      raw = @params["github_token"]?
+      raw.nil? || raw.empty? ? nil : raw
+    end
+
+    # install_dir: omitted/null -> /opt/<symlink basename> (design doc
+    # §4); given -> must be absolute.
+    private def install_dir_param(symlink : String) : String | PluginResult
+      raw = optional_param("install_dir")
+      return PluginHelpers::GithubReleaseSupport.default_install_dir(symlink) unless raw
+      absolute_path(raw, "install_dir")
     end
 
     private def state_param(raw : String?) : String | PluginResult
@@ -321,12 +349,23 @@ module Krikri
 
     # Post-resolution: the converged-record check (latest mode always
     # re-resolves, then compares against the record exactly like the
-    # fast path does - design doc §4), the check-mode cut, then
-    # download -> checksum -> content probe -> placement.
+    # fast path does - design doc §4), the regular-file guard, the
+    # check-mode cut, then download -> checksum -> content probe ->
+    # placement. The staged asset is deleted on EVERY path after the
+    # download (a checksum mismatch or an ambiguous member is a common
+    # failure mode; leaking asset-sized temp files as root would not do).
     private def install_resolved(request : Request, canonical : String, asset_name : String,
                                  asset_url : String) : PluginResult
       if converged = record_converged?(request, canonical)
         return converged
+      end
+
+      # The regular-file guard is a purely local check (design doc §4:
+      # never clobber) - run it before any download or filesystem write,
+      # so a blocked path wastes nothing and leaves no orphan versioned
+      # dir behind.
+      if File.exists?(request.symlink) && !File.symlink?(request.symlink)
+        return symlink_blocked_failure(request.symlink)
       end
 
       return check_mode_result(request, canonical, asset_name) if request.check_mode
@@ -334,13 +373,22 @@ module Krikri
       staged = stage_download(request, asset_url)
       return staged if staged.is_a?(PluginResult)
 
-      verify = verify_checksum(request, staged, asset_url)
-      return verify if verify.is_a?(PluginResult)
+      begin
+        verify = verify_checksum(request, staged, asset_url)
+        return verify if verify.is_a?(PluginResult)
 
-      selected = plan_install(request, staged)
-      return selected if selected.is_a?(PluginResult)
+        selected = plan_install(request, staged)
+        return selected if selected.is_a?(PluginResult)
 
-      place_install(request, canonical, asset_name, asset_url, staged, selected)
+        place_install(request, canonical, asset_name, asset_url, staged, selected)
+      ensure
+        File.delete(staged) if File.exists?(staged)
+      end
+    end
+
+    private def symlink_blocked_failure(symlink : String) : PluginResult
+      failure("#{symlink} exists and is not a symlink - remove it; " \
+              "github_release_install never replaces a real file")
     end
 
     # The record the versioned dir holds for this canonical tag, when
@@ -431,7 +479,11 @@ module Krikri
       success_result(request, canonical_tag, record.asset, binary_name,
         changed: attrs,
         before_tag: record.tag,
-        msg: attrs ? "updated attributes for #{request.repo}@#{canonical_tag}" : "ok")
+        msg: if attrs
+          request.check_mode ? "would update attributes for #{request.repo}@#{canonical_tag}" : "updated attributes for #{request.repo}@#{canonical_tag}"
+        else
+          "ok"
+        end)
     end
 
     # ------------------------------------------------------------------
@@ -725,14 +777,16 @@ module Krikri
       normalize_member(matches.first)
     end
 
+    # The one shared normalized member-name form: selection and the
+    # extraction must compare through one function, so a stored name like
+    # "a/./b" cannot match one shape and extract under the other.
+    # list_members is NOT validated - a hostile name in the listing must
+    # not crash the selection pass; extract() is the enforcement point and
+    # fails cleanly on it.
     private def normalize_member(name : String) : String
-      normalized = name
-      loop do
-        break unless normalized.starts_with?("./")
-        normalized = normalized[2..]
-      end
-      normalized = normalized.lstrip('/')
-      normalized.ends_with?('/') ? normalized.chomp('/') : normalized
+      PluginHelpers::ReleaseExtract.normalize_member_path(name)
+    rescue PluginHelpers::ReleaseExtract::UnsafeMemberError
+      name
     end
 
     # ------------------------------------------------------------------
@@ -745,9 +799,10 @@ module Krikri
     private def place_install(request : Request, canonical : String, asset_name : String,
                               asset_url : String, staged : String, selected_member : String?) : PluginResult
       tag_dir = File.join(request.install_dir, canonical)
-      previous = PluginHelpers::GithubReleaseSupport.read_record(
-        PluginHelpers::GithubReleaseSupport.record_path(request.install_dir, canonical))
-      before_tag = previous ? previous.tag : "-"
+      # The diff's before side is what the symlink resolves to NOW - the
+      # same-tag record is not the before tag on an upgrade (design doc
+      # §4: tag before/after; unset shows "-").
+      before_tag = current_installed_tag(request)
 
       extract_dir = File.join(Dir.tempdir, "krikri_gri_extract_#{Process.pid}_#{Random.rand(1_000_000)}")
       begin
@@ -770,7 +825,7 @@ module Krikri
         # The dirs are created only AFTER the archive fully extracted:
         # a hostile or broken archive must not leave an empty versioned
         # dir (or a partial tree) behind.
-        ensure_dirs(request, tag_dir)
+        created_tag_dir = ensure_dirs(request, tag_dir)
 
         # Atomic placement: copy into the versioned dir under a temp
         # name, then rename over the target (same directory, so the
@@ -781,10 +836,16 @@ module Krikri
         File.rename(tmp_final, final_path)
 
         attrs = apply_all_attrs(request, tag_dir, final_path, check_mode: false)
-        return attrs if attrs.is_a?(PluginResult)
+        if attrs.is_a?(PluginResult)
+          FileUtils.rm_rf(tag_dir) if created_tag_dir
+          return attrs
+        end
 
         symlink_failure = create_symlink(request.symlink, final_path)
-        return symlink_failure if symlink_failure
+        if symlink_failure
+          FileUtils.rm_rf(tag_dir) if created_tag_dir
+          return symlink_failure
+        end
 
         record = PluginHelpers::GithubReleaseSupport::InstallRecord.new(
           repo: request.repo,
@@ -803,17 +864,22 @@ module Krikri
           changed: true, before_tag: before_tag,
           msg: "installed #{request.repo}@#{canonical}")
       ensure
-        File.delete(staged) if File.exists?(staged)
+        # The staged asset is deleted by install_resolved's ensure (it
+        # owns the whole download lifecycle); the extract tree here.
         FileUtils.rm_rf(extract_dir) if Dir.exists?(extract_dir)
       end
     end
 
     # install_dir, the versioned dir and the symlink's parent are
-    # mkdir_p'd as needed (design doc §4 Directory creation).
-    private def ensure_dirs(request : Request, tag_dir : String) : Nil
+    # mkdir_p'd as needed (design doc §4 Directory creation). Returns
+    # whether THIS call created the versioned dir (the failure cleanup
+    # in place_install only removes what it created).
+    private def ensure_dirs(request : Request, tag_dir : String) : Bool
       Dir.mkdir_p(request.install_dir)
+      existed = Dir.exists?(tag_dir)
       Dir.mkdir_p(tag_dir)
       Dir.mkdir_p(File.dirname(request.symlink))
+      !existed
     end
 
     # Attribute reconciliation (design doc §4 mode/owner/group + fast-
@@ -824,18 +890,27 @@ module Krikri
     private def apply_all_attrs(request : Request, tag_dir : String, real : String,
                                 check_mode : Bool) : Bool | PluginResult
       changed = false
-      [request.install_dir, tag_dir, File.dirname(request.symlink), real].each do |path|
+      [request.install_dir, tag_dir, File.dirname(request.symlink)].each do |path|
         next unless File.exists?(path)
         attrs_changed, failure = apply_file_attrs(path, check_mode)
         return failure if failure
         changed = true if attrs_changed
       end
 
-      manage_mode = @params.has_key?("mode") && !explicit_null_param?("mode")
-      unless manage_mode || check_mode || !File.exists?(real)
-        if (File.info(real).permissions.value & 0o777) != 0o755
-          File.chmod(real, 0o755)
-          changed = true
+      # The binary gets honest drift reporting even under --check (the
+      # module's own 0755 default has no json_file-style precedent for
+      # staying invisible): report the would-be change, apply nothing.
+      if File.exists?(real)
+        attrs_changed, failure = apply_file_attrs(real, check_mode, report_in_check_mode: true)
+        return failure if failure
+        changed = true if attrs_changed
+
+        manage_mode = @params.has_key?("mode") && !explicit_null_param?("mode")
+        unless manage_mode
+          if (File.info(real).permissions.value & 0o777) != 0o755
+            File.chmod(real, 0o755) unless check_mode
+            changed = true
+          end
         end
       end
       changed
@@ -846,9 +921,11 @@ module Krikri
     # rename (the upgrade path); a REGULAR FILE at the path is an
     # error, never a clobber.
     private def create_symlink(symlink : String, real : String) : PluginResult?
+      # Second line of defense: install_resolved runs the same guard
+      # before any download/write; this one covers the (tiny) window
+      # between them.
       if File.exists?(symlink) && !File.symlink?(symlink)
-        return failure("#{symlink} exists and is not a symlink - remove it; " \
-                       "github_release_install never replaces a real file")
+        return symlink_blocked_failure(symlink)
       end
       tmp_link = "#{symlink}.tmp.#{Process.pid}"
       File.delete(tmp_link) if File.symlink?(tmp_link) || File.exists?(tmp_link)
@@ -866,7 +943,7 @@ module Krikri
         changed: true,
         failed: false,
         msg: "would install #{request.repo}@#{canonical} (#{asset_name})",
-        diff: tag_diff("-", canonical),
+        diff: tag_diff(current_installed_tag(request), canonical),
         key_order: SUCCESS_KEY_ORDER
       )
       fill_result_extras(result, request, canonical, asset_name, File.basename(request.symlink))
@@ -914,6 +991,20 @@ module Krikri
     # One module-owned versioned dir found by the absent record scan.
     private record OwnedDir, path : String, tag : String
 
+    # The tag the symlink currently resolves to - the diff's before side
+    # (design doc §4: tag before/after; unset shows "-"). The symlink is
+    # what names the live version, including on an upgrade.
+    private def current_installed_tag(request : Request) : String
+      return "-" unless File.symlink?(request.symlink)
+      dir = File.dirname(File.readlink(request.symlink))
+      return "-" unless dir_under_install_dir?(request, dir)
+      File.basename(dir)
+    end
+
+    private def dir_under_install_dir?(request : Request, dir : String) : Bool
+      dir != request.install_dir && dir.starts_with?("#{request.install_dir}/")
+    end
+
     # The record scan is the ownership proof (design doc §4, issue
     # #3790): every <install_dir>/*/ holding a record whose symlink +
     # install_root match this task - the current tag AND stale upgrade
@@ -933,20 +1024,58 @@ module Krikri
       owned
     end
 
+    # The symlink's disposition for state=absent (design doc §4): a link
+    # resolving into install_dir is removed together with its target dir
+    # (record or not); a dangling link at the managed path is removed too
+    # (the module created it); a link pointing elsewhere is not owned and
+    # is left alone; a regular file/dir is never touched.
+    private enum LinkState
+      None
+      Inside
+      Dangling
+      Outside
+      Other
+    end
+
+    private record SymlinkDisposition, state : LinkState, target_dir : String?
+
+    private def symlink_disposition(request : Request) : SymlinkDisposition
+      unless File.symlink?(request.symlink)
+        return SymlinkDisposition.new(
+          File.exists?(request.symlink) ? LinkState::Other : LinkState::None, nil)
+      end
+      dir = File.dirname(File.readlink(request.symlink))
+      if dir_under_install_dir?(request, dir)
+        if Dir.exists?(dir)
+          SymlinkDisposition.new(LinkState::Inside, dir)
+        else
+          SymlinkDisposition.new(LinkState::Dangling, nil)
+        end
+      else
+        SymlinkDisposition.new(LinkState::Outside, nil)
+      end
+    end
+
     # state=absent is TOTAL and local-only: `tag:` is ignored and no
-    # network happens. A regular file at the symlink path is never
-    # touched (the module only ever creates a symlink there).
+    # network happens. The record scan is the ownership proof for stale
+    # upgrade leftovers; the symlink's own target dir goes with it even
+    # without a record.
     private def remove_install(request : Request) : PluginResult
       check = request.check_mode
-      owned = owned_versioned_dirs(request)
-      removed_link = File.symlink?(request.symlink)
+      disposition = symlink_disposition(request)
+      owned = owned_versioned_dirs(request).sort_by!(&.tag)
+
+      if (target_dir = disposition.target_dir) && !owned.any? { |entry| entry.path == target_dir }
+        owned << OwnedDir.new(target_dir, File.basename(target_dir))
+      end
+      remove_link = disposition.state == LinkState::Inside || disposition.state == LinkState::Dangling
 
       unless check
         owned.each { |entry| FileUtils.rm_rf(entry.path) }
-        File.delete(request.symlink) if removed_link
+        File.delete(request.symlink) if remove_link
       end
 
-      changed = !owned.empty? || removed_link
+      changed = !owned.empty? || remove_link
       msg = if changed
               verb = check ? "would remove" : "removed"
               "#{verb} #{request.symlink} and #{owned.size} versioned dir(s) under #{request.install_dir}"

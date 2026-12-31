@@ -29,7 +29,7 @@ The gh CLI case that motivates the module - 4 tasks become 1:
     binary: gh_{{ gh_version }}_linux_amd64/bin/gh  # optional: archive member; defaults to symlink basename
     github_token: "{{ gh_token }}"    # optional: Bearer for API calls (public repos only in v1)
     prerelease: false                 # optional: affects latest resolution only
-    timeout: 120                      # optional: read/download timeout (s)
+    timeout: 120                      # optional: asset-download read timeout (s); API calls use a fixed 10s
 ```
 
 ## Parameters
@@ -47,7 +47,7 @@ The gh CLI case that motivates the module - 4 tasks become 1:
 | `prerelease`  | bool              | false                      | affects **latest resolution only**: `/releases/latest` cannot return prereleases, so `prerelease: true` switches to the release list and takes the newest non-draft release with at least one asset, prereleases allowed (fails if the page holds none). A tag-pinned lookup that returns a draft is rejected; drafts are never installed |
 | `state`       | present/absent    | present                    | `absent` removes the symlink and every module-owned versioned dir (see below) |
 | `mode/owner/group` | str           | -                          | applied to the **real binary** and created directories, not the symlink. Default `0755` on the binary |
-| `timeout`     | int               | 120                        | read/download timeout in seconds; must be a positive integer |
+| `timeout`     | int               | 120                        | asset-download read timeout in seconds; must be a positive integer. GitHub API calls use the helper's fixed 10s timeout |
 
 ## Layout
 
