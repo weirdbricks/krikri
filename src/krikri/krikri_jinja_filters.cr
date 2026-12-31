@@ -2205,13 +2205,23 @@ module Krikri
       end
 
       # `contains(item)`: Python's `item in value` for the value's shape.
+      # Against a string value Python requires a string needle (issue
+      # #3826): every other needle type raises the builtin's TypeError
+      # wording as the test plugin's failure, and a bigint-sentinel
+      # string is an int on the wire, so it raises too.
       KrikriJinjaFilters.register_json_test("contains") do |value, args, _kwargs|
         other = args[0]? || JSON::Any.new(nil)
         case raw = value.raw
-        when Array  then raw.includes?(other)
-        when Hash   then dict_member?(raw, other)
-        when String then raw.includes?(py_str(other))
-        else             false
+        when Array then raw.includes?(other)
+        when Hash  then dict_member?(raw, other)
+        when String
+          if other.as_s? && Krikri.bigint_digits(other).nil?
+            raw.includes?(py_str(other))
+          else
+            raise_plugin_failure("test", "ansible.builtin.contains",
+              "'in <string>' requires string as left operand, not #{lazy_container_simple_name(other)}")
+          end
+        else false
         end
       end
 
