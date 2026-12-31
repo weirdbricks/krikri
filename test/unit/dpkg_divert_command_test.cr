@@ -75,6 +75,17 @@ describe Krikri::PluginHelpers::DpkgDivertCommand do
       Krikri::PluginHelpers::DpkgDivertCommand.truename_command("/usr/bin/dpkg-divert", "/tmp/a b")
         .must_equal("/usr/bin/dpkg-divert --truename '/tmp/a b'")
     end
+
+    # shlex.quote compiles its safe class with re.ASCII: a Unicode path
+    # is quoted, and the failure result's cmd field carries the quoted
+    # form (#3729's minimal repro - the probe of path: "é" fails with
+    # dpkg-divert's "not absolute" error and the reported cmd differs).
+    it "quotes a Unicode path the way shlex.quote's re.ASCII class does" do
+      Krikri::PluginHelpers::DpkgDivertCommand.listpackage_command("/usr/bin/dpkg-divert", "é")
+        .must_equal("/usr/bin/dpkg-divert --listpackage 'é'")
+      Krikri::PluginHelpers::DpkgDivertCommand.truename_command("/usr/bin/dpkg-divert", "/tmp/sé")
+        .must_equal("/usr/bin/dpkg-divert --truename '/tmp/sé'")
+    end
   end
 
   describe ".diff_payload" do

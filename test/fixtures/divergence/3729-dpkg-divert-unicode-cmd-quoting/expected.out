@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [probe divert with unicode path] ******************************************
+[ERROR]: Task failed: Module failed: dpkg-divert: error: filename "é" is not absolute
+
+Use --help for help about diverting files.
+Origin: <WORK>/playbook.yml:13:7
+
+11   gather_facts: false
+12   tasks:
+13     - name: probe divert with unicode path
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/usr/bin/dpkg-divert --listpackage 'é'", "msg": "dpkg-divert: error: filename \"é\" is not absolute\n\nUse --help for help about diverting files.", "rc": 2, "stderr": "dpkg-divert: error: filename \"é\" is not absolute\n\nUse --help for help about diverting files.\n", "stderr_lines": ["dpkg-divert: error: filename \"é\" is not absolute", "", "Use --help for help about diverting files."], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

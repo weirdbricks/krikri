@@ -196,8 +196,7 @@ module Krikri
       # `-L` call sites (get_chain_policy/check_chain_present).
       #
       # The rule tokens arrive RAW (see construct_rule); the exec
-      # string shell-quotes each one with `Shell.quote_arg` - unlike
-      # `quote_if_needed` it treats whitespace as unsafe, so a
+      # string shell-quotes each one with `Shell.quote_arg`, so a
       # multi-word value (comment, set_counters "10 20") stays ONE
       # argument, matching Ansible's run_command argv list (which
       # passes each value as a single element, whatever it contains).

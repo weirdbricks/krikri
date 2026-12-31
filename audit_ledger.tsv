@@ -2385,6 +2385,7 @@ test/fixtures/divergence/3721-unreachable-register-msg-prefix/	divergence-case	c
 test/fixtures/divergence/3726-shlex-dquote-backslash-escape/	divergence-case	corpus:3726-shlex-dquote-backslash-escape	pending	-	-	-	-	-
 test/fixtures/divergence/3727-script-trailing-backslash/	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
 test/fixtures/divergence/3728-shlex-unicode-whitespace/	divergence-case	corpus:3728-shlex-unicode-whitespace	pending	-	-	-	-	-
+test/fixtures/divergence/3729-dpkg-divert-unicode-cmd-quoting/	divergence-case	corpus:3729-dpkg-divert-unicode-cmd-quoting	pending	-	-	-	-	-
 test/fixtures/divergence/3730-template-src-content-mutually-exclusive/	divergence-case	corpus:3730-template-src-content-mutually-exclusive	pending	-	-	-	-	-
 test/fixtures/divergence/3731-template-mode-preserve/	divergence-case	corpus:3731-template-mode-preserve	pending	-	-	-	-	-
 test/fixtures/divergence/3733-template-environment-os-environ-leak/	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
@@ -4411,6 +4412,7 @@ test/integration/divergence_cases/3721-unreachable-register-msg-prefix.cr	diverg
 test/integration/divergence_cases/3726-shlex-dquote-backslash-escape.cr	divergence-case	corpus:3726-shlex-dquote-backslash-escape	pending	-	-	-	-	-
 test/integration/divergence_cases/3727-script-trailing-backslash.cr	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
 test/integration/divergence_cases/3728-shlex-unicode-whitespace.cr	divergence-case	corpus:3728-shlex-unicode-whitespace	pending	-	-	-	-	-
+test/integration/divergence_cases/3729-dpkg-divert-unicode-cmd-quoting.cr	divergence-case	corpus:3729-dpkg-divert-unicode-cmd-quoting	pending	-	-	-	-	-
 test/integration/divergence_cases/3730-template-src-content-mutually-exclusive.cr	divergence-case	corpus:3730-template-src-content-mutually-exclusive	pending	-	-	-	-	-
 test/integration/divergence_cases/3731-template-mode-preserve.cr	divergence-case	corpus:3731-template-mode-preserve	pending	-	-	-	-	-
 test/integration/divergence_cases/3733-template-environment-os-environ-leak.cr	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-

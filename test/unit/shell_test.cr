@@ -57,16 +57,36 @@ describe Krikri::Shell do
       Krikri::Shell.quote_arg("x; touch /tmp/pwned; #").must_equal("'x; touch /tmp/pwned; #'")
       Krikri::Shell.quote_arg("it's").must_equal("'it'\\''s'")
     end
+
+    it "quotes Unicode letters like shlex.quote's re.ASCII safe class (#3729)" do
+      # Crystal's PCRE2 compiles `\w` with UCP, so a `\w`-based safe
+      # class left Unicode letters/digits bare where Python's
+      # shlex.quote reports them quoted.
+      Krikri::Shell.quote_arg("é").must_equal("'é'")
+      Krikri::Shell.quote_arg("/tmp/sé").must_equal("'/tmp/sé'")
+      Krikri::Shell.quote_arg("café").must_equal("'café'")
+    end
   end
 
   describe ".quote_if_needed" do
-    it "leaves shell-safe tokens byte-identical (bare words, IPs/CIDRs, port lists, multi-word values)" do
+    it "leaves shlex-safe tokens byte-identical (bare words, IPs/CIDRs, port lists)" do
       Krikri::Shell.quote_if_needed("any").must_equal("any")
       Krikri::Shell.quote_if_needed("192.168.1.0/24").must_equal("192.168.1.0/24")
       Krikri::Shell.quote_if_needed("80,443").must_equal("80,443")
-      Krikri::Shell.quote_if_needed("10 20").must_equal("10 20")
       Krikri::Shell.quote_if_needed("ESTABLISHED,RELATED").must_equal("ESTABLISHED,RELATED")
-      Krikri::Shell.quote_if_needed("").must_equal("")
+    end
+
+    it "quotes whitespace, empty and non-ASCII exactly like shlex.quote (#3729)" do
+      # shlex.quote's safe class is ASCII-only and has no whitespace or
+      # empty-string exemption. The old bare space/tab/empty behavior
+      # let a value word-split into extra argv elements at call sites
+      # embedding it as one flag value (firewalld's --zone=), and the
+      # empty string dropped out of the argv entirely.
+      Krikri::Shell.quote_if_needed("10 20").must_equal("'10 20'")
+      Krikri::Shell.quote_if_needed("a\tb").must_equal("'a\tb'")
+      Krikri::Shell.quote_if_needed("trusted --add-service=ssh").must_equal("'trusted --add-service=ssh'")
+      Krikri::Shell.quote_if_needed("").must_equal("''")
+      Krikri::Shell.quote_if_needed("é").must_equal("'é'")
     end
 
     it "single-quotes anything carrying a shell metacharacter, with the apostrophe escaped" do

@@ -45,6 +45,18 @@ describe Krikri::PluginHelpers::FirewalldCommand do
       Krikri::PluginHelpers::FirewalldCommand.query_command("public", "masquerade", "yes")
         .must_equal("firewall-offline-cmd --zone=public --query-masquerade")
     end
+
+    # The zone is ONE flag value: a zone carrying a space must stay a
+    # single --zone= token instead of word-splitting into a bare extra
+    # option (issue #3729 - `zone: "trusted --add-service=ssh"` used to
+    # emit `--zone=trusted --add-service=ssh`, which the shell split
+    # into a separate firewall-cmd option).
+    it "quotes a whitespace-bearing zone as one --zone= token" do
+      Krikri::PluginHelpers::FirewalldCommand.query_command("trusted --add-service=ssh", "service", "http")
+        .must_equal("firewall-offline-cmd --zone='trusted --add-service=ssh' --query-service='http'")
+      Krikri::PluginHelpers::FirewalldCommand.list_command("trusted --add-service=ssh", "service", "firewall-cmd")
+        .must_equal("firewall-cmd --zone='trusted --add-service=ssh' --list-services")
+    end
   end
 
   describe ".add_command" do
