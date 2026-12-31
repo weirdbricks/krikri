@@ -2006,42 +2006,45 @@ module Krikri
           # netaddr 1.3.0 (every query probed live). Also registered on
           # the krikri-jinja side (krikri_jinja_filters.cr) under the
           # same spellings so .j2 template files and {% %} blocks
-          # resolve the same names.
-          args = split_top_level_args(filter_args)
+          # resolve the same names. The real plugins merge kwargs over
+          # the positional args (`data.update(kwargs)`), so the keyword
+          # spellings of the options (query/amount/index/offset/test/
+          # delimiter, issue #3798) resolve through the same helpers.
+          positional, kwargs = split_filter_args_with_kwargs(filter_args)
           case filter_name.rpartition('.').last
           when "ipaddr"
-            IpAddrCore.ipaddr(value, resolved_query_arg(args[0]?))
+            IpAddrCore.ipaddr(value, resolved_family_option_text(kwargs, "query", positional[0]?))
           when "ipv4"
-            IpAddrCore.ipaddr(value, resolved_query_arg(args[0]?), 4, "ipv4")
+            IpAddrCore.ipaddr(value, resolved_family_option_text(kwargs, "query", positional[0]?), 4, "ipv4")
           when "ipv6"
-            IpAddrCore.ipaddr(value, resolved_query_arg(args[0]?), 6, "ipv6")
+            IpAddrCore.ipaddr(value, resolved_family_option_text(kwargs, "query", positional[0]?), 6, "ipv6")
           when "ipsubnet"
-            IpAddrCore.ipsubnet(value, resolved_query_arg(args[0]?), args[1]?.try { |arg| resolved_query_arg(arg) })
+            IpAddrCore.ipsubnet(value, resolved_family_option_text(kwargs, "query", positional[0]?), resolved_family_optional_text(kwargs, "index", positional[1]?))
           when "ipmath"
-            amount = resolved_int_arg(args[0]?)
-            raise IpAddrCore::IpError.new("You must pass an integer for arithmetic; #{args[0]? ? args[0] : ""} is not a valid integer") unless amount
+            amount, invalid = resolved_family_int(kwargs, "amount", positional[0]?)
+            raise IpAddrCore::IpError.new("You must pass an integer for arithmetic; #{invalid} is not a valid integer") unless amount
             IpAddrCore.ipmath(value, amount)
           when "next_nth_usable"
-            offset = resolved_int_arg(args[0]?)
+            offset, _ = resolved_family_int(kwargs, "offset", positional[0]?)
             raise IpAddrCore::IpError.new("Must pass in an integer") unless offset
             IpAddrCore.next_nth_usable(value, offset)
           when "previous_nth_usable"
-            offset = resolved_int_arg(args[0]?)
+            offset, _ = resolved_family_int(kwargs, "offset", positional[0]?)
             raise IpAddrCore::IpError.new("Must pass in an integer") unless offset
             IpAddrCore.previous_nth_usable(value, offset)
           when "network_in_network"
-            IpAddrCore.network_in_network(value, resolve_expression(args[0]? || ""))
+            IpAddrCore.network_in_network(value, kwargs["test"]? || resolve_expression(positional[0]? || ""))
           when "network_in_usable"
-            IpAddrCore.network_in_usable(value, resolve_expression(args[0]? || ""))
+            IpAddrCore.network_in_usable(value, kwargs["test"]? || resolve_expression(positional[0]? || ""))
           when "ip4_hex"
-            IpAddrCore.ip4_hex(value, resolved_query_arg(args[0]?))
+            IpAddrCore.ip4_hex(value, resolved_family_option_text(kwargs, "delimiter", positional[0]?))
           when "nthhost"
             # the query is a string in the plugin's argspec ('7' and 7
             # both work live); the core parses it and returns FALSE for
             # empty/non-integer instead of erroring
-            IpAddrCore.nthhost(value, resolved_query_arg(args[0]?))
+            IpAddrCore.nthhost(value, resolved_family_option_text(kwargs, "query", positional[0]?))
           when "ipwrap"
-            IpAddrCore.ipwrap(value, resolved_query_arg(args[0]?))
+            IpAddrCore.ipwrap(value, resolved_family_option_text(kwargs, "query", positional[0]?))
           else
             UnknownFilter.raise_error(filter_name)
           end

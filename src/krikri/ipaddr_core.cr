@@ -803,6 +803,14 @@ module Krikri
 
       vnet = parse_value(v.as_s)
       return FALSE unless vnet
+      # The real plugin re-parses through netaddr.IPNetwork(v).cidr and
+      # recomputes vtype from the NORMALIZED value (see type_query's
+      # note): host bits get masked first, so only a size-1 (/32 or
+      # /128) network still answers "address" - '192.168.1.1/24'
+      # normalizes to 192.168.1.0/24 and takes the network branches
+      # (issue #3798: ipsubnet(query=26, index=1) -> 192.168.1.64/26;
+      # the positional spelling hit the same gap).
+      vnet = Net.new(vnet.version, vnet.network, vnet.prefixlen, vnet.vtype)
       bits = vnet.width
 
       return JSON::Any.new(format_net(vnet)) if query.strip.empty?

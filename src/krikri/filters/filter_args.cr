@@ -311,6 +311,66 @@ module Krikri
         end
       end
 
+      # ansible.utils ipaddr family option resolution (issue #3798): the
+      # real plugins merge kwargs over the positional args
+      # (`data.update(kwargs)`), so an option's effective value is the
+      # kwarg when spelled `name=...` and the positional argument
+      # otherwise. An int kwarg value (`ipsubnet(query=26)`) coerces to
+      # the text form the core parses, exactly like the positional
+      # spelling's own "26" -> "26" resolution.
+      private def resolved_family_option_text(kwargs : Hash(String, JSON::Any), name : String, positional : String?) : String
+        if (kwarg = kwargs[name]?)
+          return family_kwarg_text(kwarg)
+        end
+        resolved_query_arg(positional)
+      end
+
+      # Same, for options that stay absent (nil) when not given at all
+      # (ipsubnet's index), unlike the query-style options that default
+      # to the empty text.
+      private def resolved_family_optional_text(kwargs : Hash(String, JSON::Any), name : String, positional : String?) : String?
+        if (kwarg = kwargs[name]?)
+          return family_kwarg_text?(kwarg)
+        end
+        positional.try { |arg| resolved_query_arg(arg) }
+      end
+
+      # The integer options (ipmath's amount, the nth_usable filters'
+      # offset) plus the text the real plugin's own "not a valid
+      # integer" message interpolates when the value is not an integer.
+      private def resolved_family_int(kwargs : Hash(String, JSON::Any), name : String, positional : String?) : {Int64?, String}
+        if (kwarg = kwargs[name]?)
+          {family_kwarg_int(kwarg), family_kwarg_text(kwarg)}
+        else
+          {resolved_int_arg(positional), positional || ""}
+        end
+      end
+
+      private def family_kwarg_text(arg : JSON::Any) : String
+        case raw = arg.raw
+        when String  then raw
+        when Int64   then raw.to_s
+        when Float64 then raw.to_s
+        else              ""
+        end
+      end
+
+      private def family_kwarg_text?(arg : JSON::Any) : String?
+        case raw = arg.raw
+        when String  then raw
+        when Int64   then raw.to_s
+        when Float64 then raw.to_s
+        end
+      end
+
+      private def family_kwarg_int(arg : JSON::Any) : Int64?
+        case raw = arg.raw
+        when Int64   then raw
+        when Float64 then raw.to_i64
+        when String  then raw.strip.to_i64?
+        end
+      end
+
       private def resolve_expression(expr : String) : JSON::Any
         expr = expr.strip
         @chain_root = VarSubstitutor.expression_root(expr)
