@@ -3095,6 +3095,7 @@ module Krikri
         # binds positionals left-to-right, so `sum('a')` sums the 'a' attribute
         # and `sum('a', 5)` starts at 5 (issue #3821).
         attr = kwargs["attribute"]? || args[0]?
+        attr = nil if attr && attr.raw.nil?
         items = if attr
                   attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
                   KrikriJinja.to_iterable(value).map do |item|
@@ -3107,7 +3108,7 @@ module Krikri
                 else
                   KrikriJinja.to_iterable(value)
                 end
-        reduction_kwargs = attr ? kwargs.reject { |key, _| key == "attribute" } : kwargs
+        reduction_kwargs = kwargs.reject { |key, _| key == "attribute" }
         start = reduction_kwargs["start"]? || args[1]?
         if start
           case start_raw = start.raw
@@ -3137,6 +3138,39 @@ module Krikri
                   "'_AnsibleLazyTemplateDict' and '#{sum_operand_type(item.raw)}'"), 0)
             end
             next start
+          end
+        end
+        # CPython's sum() adds item-by-item from the start, so with a
+        # numeric (or absent) start the first non-numeric operand fails with
+        # the plugin wrapper naming the controller's lazy container - a float
+        # seen before it flips the left operand's name to 'float' (issue
+        # #3822). The engine's own sum would report the plain 'dict'/'list'
+        # name with no wrapper, so the scan raises first; an Undefined item
+        # is left for the engine to propagate as undefined.
+        numeric_start = false
+        any_float = false
+        if start
+          case start_raw = start.raw
+          when Int64, Float64, Bool, KrikriJinja::BigIntValue
+            numeric_start = true
+            any_float = start_raw.is_a?(Float64)
+          end
+        else
+          numeric_start = true
+        end
+        if numeric_start
+          items.each do |item|
+            case item_raw = item.raw
+            when Int64, Float64, Bool, KrikriJinja::BigIntValue
+              any_float ||= item_raw.is_a?(Float64)
+            when KrikriJinja::Undefined
+              break
+            else
+              left_type = any_float ? "float" : "int"
+              raise KrikriJinja::TemplateError.new(
+                PluginFailure.message("filter", "ansible.builtin.sum",
+                  "unsupported operand type(s) for +: '#{left_type}' and '#{sum_operand_type(item_raw)}'"), 0)
+            end
           end
         end
         # The positional attribute was already resolved above, so it must not

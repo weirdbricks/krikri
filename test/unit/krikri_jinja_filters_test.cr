@@ -91,6 +91,17 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ [1,2,3] | sum }}").must_equal("6")
   end
 
+  it "treats an explicit none sum attribute as omitted" do
+    render("{{ [1,2,3] | sum(attribute=none) }}").must_equal("6")
+    render("{{ [1,2,3] | sum(none) }}").must_equal("6")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ [{'a':1}] | sum(attribute=none) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'int' and '_AnsibleLazyTemplateDict'"
+    )
+  end
+
   # Issue #3819: Jinja's prepare_map enters the attribute branch only
   # when no positional filter argument was supplied (`if not args and
   # "attribute" in kwargs`). With a positional filter argument, the

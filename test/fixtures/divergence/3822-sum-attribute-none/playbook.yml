@@ -1,0 +1,7 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: sum attribute none
+      ansible.builtin.debug:
+        msg: "{{ [{'a':1}] | sum(attribute=none) }}"

@@ -890,6 +890,14 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     result.as_a.map(&.as_s).must_equal(["foo", "bar", "baz"])
   end
 
+  it "treats an explicit none sum attribute as omitted" do
+    engine.apply(JSON.parse("[1,2,3]"), %(sum(attribute=none))).as_i.must_equal(6)
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'int' and '_AnsibleLazyTemplateDict'") do
+      engine.apply(JSON.parse(%([{"a":1}])), %(sum(attribute=none)))
+    end
+  end
+
   it "resolves a parenthesized ternary as a default() argument" do
     # A parenthesized ternary as a default() argument resolves:
     # the outer parens put the " if "/" else " one level deep.

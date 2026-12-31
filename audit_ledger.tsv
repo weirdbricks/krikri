@@ -2448,6 +2448,7 @@ test/fixtures/divergence/3812-combinations-permutations-string-r/	divergence-cas
 test/fixtures/divergence/3816-comment-filter-extra-args/	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
 test/fixtures/divergence/3819-map-attribute-positional/	divergence-case	corpus:3819-map-attribute-positional	pending	-	-	-	-	-
 test/fixtures/divergence/3821-sum-positional-attribute/	divergence-case	corpus:3821-sum-positional-attribute	pending	-	-	-	-	-
+test/fixtures/divergence/3822-sum-attribute-none/	divergence-case	corpus:3822-sum-attribute-none	pending	-	-	-	-	-
 test/fixtures/divergence/3823-sort-numeric-path-index/	divergence-case	corpus:3823-sort-numeric-path-index	pending	-	-	-	-	-
 test/fixtures/divergence/3825-contains-dict-keys/	divergence-case	corpus:3825-contains-dict-keys	pending	-	-	-	-	-
 test/fixtures/divergence/3828-subset-string-dict-operands/	divergence-case	corpus:3828-subset-string-dict-operands	pending	-	-	-	-	-
@@ -4501,6 +4502,7 @@ test/integration/divergence_cases/3812-combinations-permutations-string-r.cr	div
 test/integration/divergence_cases/3816-comment-filter-extra-args.cr	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
 test/integration/divergence_cases/3819-map-attribute-positional.cr	divergence-case	corpus:3819-map-attribute-positional	pending	-	-	-	-	-
 test/integration/divergence_cases/3821-sum-positional-attribute.cr	divergence-case	corpus:3821-sum-positional-attribute	pending	-	-	-	-	-
+test/integration/divergence_cases/3822-sum-attribute-none.cr	divergence-case	corpus:3822-sum-attribute-none	pending	-	-	-	-	-
 test/integration/divergence_cases/3823-sort-numeric-path-index.cr	divergence-case	corpus:3823-sort-numeric-path-index	pending	-	-	-	-	-
 test/integration/divergence_cases/3825-contains-dict-keys.cr	divergence-case	corpus:3825-contains-dict-keys	pending	-	-	-	-	-
 test/integration/divergence_cases/3828-subset-string-dict-operands.cr	divergence-case	corpus:3828-subset-string-dict-operands	pending	-	-	-	-	-
