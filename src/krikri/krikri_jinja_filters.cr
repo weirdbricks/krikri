@@ -3133,6 +3133,10 @@ module Krikri
       KrikriJinja.default_engine.undefined_propagation = true
       KrikriJinja.default_engine.bound_method_text = ->(method : KrikriJinja::BoundMethod) { LazyMethods.text(method) }
       KrikriJinja.default_engine.bound_method_json = ->(method : KrikriJinja::BoundMethod) : JSON::Any { raise MethodJsonError.new(method) }
+      # Ingress-escaped user content: engine string literals must decode
+      # to the same wire-escaped form so NUL/marker dict keys are
+      # reachable from when: conditions (krikri #3855 / #3843).
+      KrikriJinja.literal_escape = ->(text : String) { Krikri.escape_decoded_user_text(text) }
       KrikriJinja.default_engine.undefined_value_filters = UNDEFINED_TOLERANT_FILTERS | CONTAINER_POLICY_FILTERS
       KrikriJinja.default_engine.undefined_argument_filters = UNDEFINED_TOLERANT_FILTERS
       register_lenient_collection_filters
