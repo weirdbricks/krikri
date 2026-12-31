@@ -1649,7 +1649,24 @@ module Krikri
                        end
                      when String
                        if st = left
-                         st.as_s.includes?(right.try(&.as_s?) || right.to_s)
+                         # Issue #3861 (mirrors the engine registration's
+                         # #3826 fix): Python's `in` against a string requires
+                         # a string as its left operand, so a non-string needle
+                         # fails the task with the builtin's TypeError wording
+                         # instead of krikri answering from the stringified
+                         # needle. The hand-rolled resolver looks a bare literal
+                         # needle up as a variable name and resolves it to
+                         # nothing, so the literal's own spelling names the
+                         # type; an unresolvable bare name (an undefined
+                         # variable) keeps the resolver's lenient verdict.
+                         case (failure = contains_needle_failure(right, arg_expr))
+                         when nil
+                           st.as_s.includes?(right.try(&.as_s?) || right.to_s)
+                         else
+                           raise TestPluginError.new(
+                             PluginFailure.message("test", "ansible.builtin.#{written_name}",
+                               "'in <string>' requires string as left operand, not #{failure}"), nil)
+                         end
                        else
                          false
                        end
@@ -1696,6 +1713,60 @@ module Krikri
 
       # Handle bare variable (truthiness check)
       evaluate_truthiness(condition, vars, strict, raise_undefined, python_truthiness)
+    end
+
+    # The Python type name a `contains` needle fails with when the haystack
+    # is a string, or nil when the substring search can answer (issue
+    # #3861, mirroring the engine registration's #3826 fix): Python's `in`
+    # against a string requires a string as its left operand, so int, bool,
+    # float, NoneType and the lazy-container classes collection needles
+    # arrive as all fail the task with the builtin's TypeError wording, and
+    # the bigint sentinel's wire form is an int. The hand-rolled resolver
+    # looks a bare literal needle up as a variable name and resolves it to
+    # nothing, so the literal's own spelling names the type; an
+    # unresolvable bare name (an undefined variable) keeps the resolver's
+    # lenient verdict.
+    private def self.contains_needle_failure(needle : JSON::Any?, arg_expr : String) : String?
+      if needle
+        case raw = needle.raw
+        when String
+          return nil if Krikri.bigint_digits(raw).nil?
+          "int"
+        when Nil          then "NoneType"
+        when Bool         then "bool"
+        when Int64, Int32 then "int"
+        when Float64      then "float"
+        when Array        then "_AnsibleLazyTemplateList"
+        else                   "_AnsibleLazyTemplateDict"
+        end
+      else
+        bare_literal_needle_type(arg_expr)
+      end
+    end
+
+    # The Python type a bare literal needle spells (issue #3861, the
+    # hand-rolled resolver resolves one to no value): live-verified vs
+    # ansible-core 2.21.6 in a bare when: - `contains(1)`/`contains(-1)`/
+    # `contains(0x10)` report int, `contains(true)`/`contains(True)` bool,
+    # `contains(none)`/`contains(None)` NoneType, `contains(1.5)`/
+    # `contains(1e2)` float, `contains([1])` _AnsibleLazyTemplateList and
+    # `contains({'a': 1})` _AnsibleLazyTemplateDict; the too-wide int
+    # literal reports int like any other. nil for anything that is not a
+    # bare literal - an unresolvable bare name keeps the resolver's lenient
+    # verdict.
+    private def self.bare_literal_needle_type(arg : String) : String?
+      text = unwrap_all_outer_parens(arg.strip)
+      return "int" if text.matches?(/\A-?(?:0|[1-9]\d*)\z/)
+      return "int" if text.matches?(/\A-?0[xX][0-9a-fA-F]+\z/)
+      return "int" if text.matches?(/\A-?0[oO][0-7]+\z/)
+      return "int" if text.matches?(/\A-?0[bB][01]+\z/)
+      return "float" if text.matches?(/\A-?(?:\d+\.\d*|\d*\.\d+)(?:[eE][+-]?\d+)?\z/)
+      return "float" if text.matches?(/\A-?\d+[eE][+-]?\d+\z/)
+      return "bool" if text.in?("true", "True", "false", "False")
+      return "NoneType" if text.in?("none", "None")
+      return "_AnsibleLazyTemplateList" if text.starts_with?('[') && text.ends_with?(']')
+      return "_AnsibleLazyTemplateDict" if text.starts_with?('{') && text.ends_with?('}')
+      nil
     end
 
     LOOKUP_CALL_SITE = /\b(?:lookup|query|q)\s*\(/
