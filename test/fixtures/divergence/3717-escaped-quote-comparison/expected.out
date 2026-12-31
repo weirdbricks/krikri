@@ -1,0 +1,40 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [escaped quote ordering type error] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: '<' not supported between instances of 'str' and 'int'
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: escaped quote ordering type error
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: escaped quote ordering type error
+6       ansible.builtin.debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: '<' not supported between instances of 'str' and 'int'
+Origin: <WORK>/playbook.yml:7:14
+
+5     - name: escaped quote ordering type error
+6       ansible.builtin.debug:
+7         msg: >-
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: '<' not supported between instances of 'str' and 'int'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

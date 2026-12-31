@@ -4,6 +4,7 @@ require "../bigint_json"
 require "../plugin_failure"
 require "../engine_plugin_argument_error"
 require "./jinja_renderer"
+require "./quote_scan_state"
 
 module Krikri
   module VariableSubstitutor
@@ -120,27 +121,27 @@ module Krikri
       end
 
       # Splits *expr* on the first occurrence of *op* outside single/
-      # double quotes, or nil if there is none. Byte-level scan: quotes
-      # and every operator character are ASCII, so multibyte characters
-      # can never alias a quote or operator byte.
+      # double quotes, or nil if there is none. Quote state comes from the
+      # shared QuoteScanState: a backslash inside a literal escapes the
+      # next character, so `'a\'b' < 3` is a real comparison whose operator
+      # is outside the literal (real ansible-core 2.21.6 fails it with
+      # "'<' not supported between instances of 'str' and 'int'"; the old
+      # toggle skipped the operator and answered false).
       private def split_outside_quotes(expr : String, op : String) : {String, String}?
         bytes = expr.bytes
         op_bytes = op.bytes
-        in_single = false
-        in_double = false
-        i = 0
-        while i + op_bytes.size <= bytes.size
-          case bytes[i]
-          when 0x22 # double quote
-            in_double = !in_double unless in_single
-          when 0x27 # single quote
-            in_single = !in_single unless in_double
-          else
-            if !in_single && !in_double && op_bytes.each_with_index.all? { |op_byte, j| bytes[i + j] == op_byte }
-              return {expr[0...i], expr[(i + op_bytes.size)..]}
-            end
+        quote_state = QuoteScanState.new
+        byte_pos = 0
+        expr.each_char do |char|
+          if quote_state.quoted?
+            quote_state.feed(char)
+          elsif char == '\'' || char == '"'
+            quote_state.enter(char)
+          elsif byte_pos + op_bytes.size <= bytes.size &&
+                op_bytes.each_with_index.all? { |op_byte, j| bytes[byte_pos + j] == op_byte }
+            return {expr.byte_slice(0, byte_pos), expr.byte_slice(byte_pos + op_bytes.size)}
           end
-          i += 1
+          byte_pos += char.bytesize
         end
         nil
       end

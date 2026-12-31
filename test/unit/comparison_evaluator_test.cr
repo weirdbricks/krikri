@@ -79,6 +79,15 @@ describe Krikri::VariableSubstitutor::ComparisonEvaluator do
       end
     end
 
+    it "finds the operator after a quoted literal with an escaped quote" do
+      v = Hash(String, JSON::Any).new
+      evaluator = Krikri::VariableSubstitutor::ComparisonEvaluator.new(v)
+      assert_raises_message(Krikri::VariableSubstitutor::ComparisonTypeError, /'<' not supported between instances of 'str' and 'int'/) do
+        evaluator.evaluate(%q('a\'b' < 3))
+      end
+      evaluator.evaluate(%q('a\'b' == 'a\'b')).must_equal("true")
+    end
+
     it "raises on an ordering comparison against a real None" do
       v = Hash(String, JSON::Any).new
       v["none_var"] = JSON::Any.new(nil)

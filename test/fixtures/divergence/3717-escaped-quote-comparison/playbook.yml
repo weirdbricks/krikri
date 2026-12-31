@@ -1,0 +1,9 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: escaped quote ordering type error
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'a\'b' < 3 }}
+      ignore_errors: true
