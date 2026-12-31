@@ -1,0 +1,7 @@
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: fetch a non-regular path
+      fetch:
+        src: /dev/null
+        dest: "{{ playbook_dir }}/out/"

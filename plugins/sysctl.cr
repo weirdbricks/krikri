@@ -288,7 +288,7 @@ module Krikri
       # here and failed earlier with krikri's own "read (<dir>): Is a
       # directory" (issue #2637's review; the kpg work tree's `sub` entry
       # is exactly such a path).
-      is_regular = local_connection? ? File.file?(sysctl_file) : remote_file_exists?(sysctl_file)
+      is_regular = local_connection? ? File.file?(sysctl_file) : remote_exec("test -f #{shell_single_quote(sysctl_file)}")[:exit_code] == 0
       return [] of String unless is_regular
 
       if local_connection?

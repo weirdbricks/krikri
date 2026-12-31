@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stand-in for ssh: run the remote command locally so both engines see the
+# same filesystem as a real ssh target without needing a server.
+for last do :; done
+exec /bin/sh -c "$last"
