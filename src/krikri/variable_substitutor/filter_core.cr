@@ -1544,7 +1544,7 @@ module Krikri
       # message straight into the task error.
       def self.from_json(s : String) : JSON::Any
         Krikri::BigJson.parse(s)
-      rescue
+      rescue JSON::ParseException
         raise Krikri::PyJson.error_message(s)
       end
 
