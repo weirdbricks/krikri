@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: bare span search test
+      ansible.builtin.debug:
+        msg: "{{ 'abc' is search('[') }}"
+      ignore_errors: true
+
+    - name: hostvars subscript search test
+      debug:
+        msg: "val={{ hostvars['abc' is search('[')].who }}"
+      ignore_errors: true

@@ -58,6 +58,26 @@ module Krikri
         KrikriJinja.python_regex_pattern(pattern)
       end
 
+      # A pattern PCRE2 refused to COMPILE. The message stays the Python
+      # re.error wording for the pattern this method was handed (issue
+      # #2773: a filter failure surfaces that text verbatim, and every
+      # existing rescue reads ex.message), but the raise is TYPED: a bare
+      # `raise String` leaked a generic Exception the test registrations
+      # could not tell apart from any other failure (issue #3854).
+      # *source* and *pcre_message* ride along so a caller that wrapped
+      # the pattern before handing it over - the engine-registered regex
+      # tests compile `\A(?:<pattern>)` for match/fullmatch - can
+      # recompute the wording against the pattern the user wrote: Python's
+      # offsets are relative to THAT, not to krikri's wrap.
+      class RegexCompileError < Exception
+        getter source : String
+        getter pcre_message : String
+
+        def initialize(@source : String, @pcre_message : String)
+          super(Krikri::PythonReError.message(@source, @pcre_message) || @pcre_message)
+        end
+      end
+
       def self.cached_regex(pattern : String, options : Regex::Options = Regex::Options::None) : Regex
         key = {pattern, options}
         cached = @@compiled_regex_cache[key]?
@@ -69,7 +89,7 @@ module Krikri
           # Crystal's PCRE wording is what a user sees in a filter failure;
           # real reports Python re.error's own text (issue #2773).
           raw = ex.message || "invalid regular expression"
-          raise Krikri::PythonReError.message(pattern, raw) || raw
+          raise RegexCompileError.new(pattern, raw)
         end
         @@compiled_regex_cache.clear if @@compiled_regex_cache.size >= REGEX_CACHE_MAX_ENTRIES
         @@compiled_regex_cache[key] = regex
