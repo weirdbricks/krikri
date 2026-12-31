@@ -1323,22 +1323,23 @@ module Krikri
 
     private def zip_member_stats(paths : Array(String)) : Hash(String, ZipStat)
       stats = {} of String => ZipStat
-      return stats if paths.empty?
-      quoted = paths.map { |path| shell_single_quote(path) }.join(" ")
-      output = remote_exec("stat -c '%s|%u|%g|%a|%Y|%f|%n' -- #{quoted} 2>/dev/null")
-      output[:stdout].each_line do |line|
-        pcs = line.split('|')
-        next unless pcs.size >= 7
-        raw_mode = pcs[5].to_i?(16) || 0
-        path = pcs[6..].join('|')
-        stats[path] = {
-          size:  pcs[0].to_i64,
-          uid:   pcs[1].to_i64,
-          gid:   pcs[2].to_i64,
-          mode:  pcs[3].to_i(8),
-          mtime: pcs[4].to_i64,
-          kind:  zip_stat_kind(raw_mode),
-        }
+      paths.each_slice(MEMBER_CHUNK_SIZE) do |chunk|
+        quoted = chunk.map { |path| shell_single_quote(path) }.join(" ")
+        output = remote_exec("stat -c '%s|%u|%g|%a|%Y|%f|%n' -- #{quoted} 2>/dev/null")
+        output[:stdout].each_line do |line|
+          pcs = line.split('|')
+          next unless pcs.size >= 7
+          raw_mode = pcs[5].to_i?(16) || 0
+          path = pcs[6..].join('|')
+          stats[path] = {
+            size:  pcs[0].to_i64,
+            uid:   pcs[1].to_i64,
+            gid:   pcs[2].to_i64,
+            mode:  pcs[3].to_i(8),
+            mtime: pcs[4].to_i64,
+            kind:  zip_stat_kind(raw_mode),
+          }
+        end
       end
       stats
     end
@@ -1374,20 +1375,21 @@ module Krikri
 
     private def zip_archive_checksums(src : String, members : Array(String)) : Hash(String, String)
       checksums = {} of String => String
-      return checksums if members.empty?
-      parts = ["src=#{shell_single_quote(src)}"]
-      members.each_with_index do |member, index|
-        parts << "printf '#{index}|'"
-        parts << "unzip -p \"$src\" #{shell_single_quote(member)} 2>/dev/null | md5sum"
-        parts << "printf '\\n'"
-      end
-      remote_exec(parts.join("; "))[:stdout].each_line do |line|
-        pcs = line.split('|')
-        next unless pcs.size >= 2
-        next unless index = pcs[0].to_i?
-        next unless index < members.size
-        if checksum = pcs[1].split(" ").first?
-          checksums[members[index]] = checksum unless checksum.empty?
+      members.each_slice(MEMBER_CHUNK_SIZE) do |chunk|
+        parts = ["src=#{shell_single_quote(src)}"]
+        chunk.each_with_index do |member, index|
+          parts << "printf '#{index}|'"
+          parts << "unzip -p \"$src\" #{shell_single_quote(member)} 2>/dev/null | md5sum"
+          parts << "printf '\\n'"
+        end
+        remote_exec(parts.join("; "))[:stdout].each_line do |line|
+          pcs = line.split('|')
+          next unless pcs.size >= 2
+          next unless index = pcs[0].to_i?
+          next unless index < chunk.size
+          if checksum = pcs[1].split(" ").first?
+            checksums[chunk[index]] = checksum unless checksum.empty?
+          end
         end
       end
       checksums
@@ -1395,13 +1397,14 @@ module Krikri
 
     private def zip_dest_checksums(paths : Array(String)) : Hash(String, String)
       checksums = {} of String => String
-      return checksums if paths.empty?
-      quoted = paths.map { |path| shell_single_quote(path) }.join(" ")
-      output = remote_exec("md5sum -z -- #{quoted} 2>/dev/null")
-      output[:stdout].split('\0').each do |record|
-        next unless record.size >= 35
-        next unless record[32, 2] == "  "
-        checksums[record[34..]] = record[0, 32]
+      paths.each_slice(MEMBER_CHUNK_SIZE) do |chunk|
+        quoted = chunk.map { |path| shell_single_quote(path) }.join(" ")
+        output = remote_exec("md5sum -z -- #{quoted} 2>/dev/null")
+        output[:stdout].split('\0').each do |record|
+          next unless record.size >= 35
+          next unless record[32, 2] == "  "
+          checksums[record[34..]] = record[0, 32]
+        end
       end
       checksums
     end

@@ -1,0 +1,33 @@
+# Issue #3777: unarchive's zip inspection helpers built one unbounded shell
+# command over every archive member/destination path, so a large zip exceeded
+# Linux MAX_ARG_STRLEN and bash -c failed with E2BIG. The archive is generated
+# deterministically from the issue's repro so the fixture stays small in git.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Create the destination directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/out"
+        state: directory
+
+    - name: Build the large zip fixture
+      ansible.builtin.shell:
+        cmd: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("big.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              z.writestr("big-1.0/LICENSE.txt", "license\n")
+              for i in range(4000):
+                  z.writestr(f"big-1.0/lib/some/very/deeply/nested/directory/component_{i:04d}_with_a_reasonably_long_name.txt", "x")
+          PY
+        chdir: "{{ playbook_dir }}"
+      changed_when: false
+
+    - name: Unzip big package
+      unarchive:
+        src: "{{ playbook_dir }}/big.zip"
+        dest: "{{ playbook_dir }}/out/"
+        creates: "{{ playbook_dir }}/out/big-1.0/LICENSE.txt"
+        mode: u=rw,g=r,o=r
+        remote_src: false
