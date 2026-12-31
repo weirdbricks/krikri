@@ -166,6 +166,32 @@ describe "BasePlugin#atomic_move" do
         output: Process::Redirect::Close, error: Process::Redirect::Close)
     end
   end
+
+  it "preserves an existing dest's full st_mode - setuid included - for the moved file" do
+    # issue #3792: the dest's mode went through File::Info#permissions,
+    # which carries only the 0o777 bits, so a 4755 dest came back 0755.
+    # basic.py's keep_dest_attrs block copystats the dest's FULL st_mode
+    # onto src before the rename (chown first - a chown after a chmod
+    # clears the setuid bit again), and the EXDEV ladder has to carry the
+    # full bits onto the stage the same way. The assertion reads the raw
+    # lstat mode: File::Info#permissions cannot see the special bits.
+    with_temp_dir do |dir|
+      src = File.join(dir, "src.conf")
+      dest = File.join(dir, "dest.conf")
+      File.write(src, "payload\n")
+      File.chmod(src, 0o644)
+      File.write(dest, "stale\n")
+      File.chmod(dest, 0o4755)
+
+      probe.move(src, dest)
+
+      File.read(dest).must_equal("payload\n")
+      File.exists?(src).must_equal(false)
+      stat = uninitialized LibC::Stat
+      LibC.lstat(dest, pointerof(stat)).must_equal(0)
+      (stat.st_mode & 0o7777).to_i.must_equal(0o4755)
+    end
+  end
 end
 
 describe "openssh_keypair: cross-device temp-to-dest move" do
@@ -256,6 +282,41 @@ describe "openssh_keypair: foreign-uid dest in a sticky dir" do
            "rm", "-f", "/hosttmp/#{name}"],
           output: Process::Redirect::Close, error: Process::Redirect::Close)
       end
+    end
+  end
+end
+
+# The issue #3792 scenario end to end: force-regenerating a keypair over an
+# existing .pub whose setuid bit real's atomic_move keep_dest_attrs
+# preserves (shutil.copystat copies the full st_mode onto the staged file
+# before the rename) - krikri's move_into_place used to chmod the staged
+# file through File::Info#permissions' 0o777 bits, so the .pub came back
+# 0755.
+describe "openssh_keypair: existing dest's special mode bits" do
+  it "keeps the .pub's setuid bit across a forced regeneration" do
+    with_temp_dir do |dir|
+      key_path = File.join(dir, "id_test")
+      pub_path = "#{key_path}.pub"
+      # A stale .pub at 4755 with no private key: force=true regenerates
+      # both files regardless (should_generate returns true for a nil
+      # private key), and the .pub's mode is what the move has to keep.
+      File.write(pub_path, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISTALE stale\n")
+      File.chmod(pub_path, 0o4755)
+
+      result = PluginSpecHelper.run("openssh_keypair", {
+        "path"  => key_path,
+        "type"  => "ed25519",
+        "state" => "present",
+        "force" => "true",
+      })
+
+      result["failed"]?.try(&.as_bool).wont_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      File.read(pub_path).must_include("ssh-ed25519 ")
+
+      stat = uninitialized LibC::Stat
+      LibC.lstat(pub_path, pointerof(stat)).must_equal(0)
+      (stat.st_mode & 0o7777).to_i.must_equal(0o4755)
     end
   end
 end

@@ -678,19 +678,13 @@ module Krikri
 
     # basic.py's atomic_move/preserved_copy pair behind
     # OpensshModule._safe_secure_move: a destination that already exists
-    # keeps ITS owner and mode (a regenerated .pub that was chmod'd to
-    # 0600 does not silently become 0644), a fresh one keeps the staged
-    # file's own mode.
+    # keeps ITS owner and FULL mode - setuid/setgid/sticky included
+    # (issue #3792; the chmod that used to live here carried only
+    # File::Info#permissions' 0o777 bits, dropping a 4755 .pub's setuid
+    # bit before the move) - and that preservation now lives in
+    # atomic_move's own keep_dest_attrs block, the way basic.py's
+    # atomic_move does it; a fresh one keeps the staged file's own mode.
     private def move_into_place(source : String, destination : String) : Nil
-      if File.exists?(destination)
-        info = File.info(destination)
-        begin
-          File.chmod(source, info.permissions.value & 0o7777)
-          File.chown(source, uid: info.owner_id.to_i, gid: info.group_id.to_i)
-        rescue File::Error
-          # EPERM is swallowed by real's atomic_move too.
-        end
-      end
       atomic_move(source, destination)
     end
 
