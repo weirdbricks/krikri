@@ -148,3 +148,57 @@ describe "Krikri.mandatory_filter_error quoted names" do
                              "Mandatory variable 'owner' not defined.")
   end
 end
+
+# Issue #3852: the chain-based constructor must EVALUATE the msg argument
+# the way Jinja evaluates a filter argument and spell it with to_text like
+# the engine-side mandatory does (issue #3845) - `mandatory(false)` fails
+# with Python's "False", not the source text `false`, `mandatory('')` with
+# the empty-message fallback, and `mandatory(msg_var)` with the variable's
+# value (live-verified vs 2.21.6).
+describe "Krikri.mandatory_filter_error msg argument" do
+  it "spells a false msg with Python's str(), not the source text" do
+    vars = {} of String => JSON::Any
+    error = Krikri.mandatory_filter_error("nothere | mandatory(false)", vars)
+    error.message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: False")
+    error.cause_text.must_equal("False")
+  end
+
+  it "spells a true msg with Python's True and numbers with their str()" do
+    vars = {} of String => JSON::Any
+    Krikri.mandatory_filter_error("nothere | mandatory(true)", vars).cause_text
+      .must_equal("True")
+    Krikri.mandatory_filter_error("nothere | mandatory(0)", vars).cause_text
+      .must_equal("0")
+    Krikri.mandatory_filter_error("nothere | mandatory(1.5)", vars).cause_text
+      .must_equal("1.5")
+  end
+
+  it "falls back to the empty-message wording for an empty msg" do
+    vars = {} of String => JSON::Any
+    error = Krikri.mandatory_filter_error("nothere | mandatory('')", vars)
+    error.message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: " \
+                             "Unexpected AnsibleTemplatePluginError error.")
+  end
+
+  it "evaluates a msg variable to its value" do
+    vars = {"msg_var" => JSON::Any.new("from var")}
+    error = Krikri.mandatory_filter_error("nothere | mandatory(msg_var)", vars)
+    error.message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: from var")
+  end
+
+  it "keeps the msg= keyword and a plain string msg working" do
+    vars = {} of String => JSON::Any
+    Krikri.mandatory_filter_error(%(nosuch | mandatory(msg='custom')), vars).cause_text
+      .must_equal("custom")
+    Krikri.mandatory_filter_error(%(nosuch | mandatory("custom message here")), vars).cause_text
+      .must_equal("custom message here")
+  end
+
+  it "keeps the default wording when the filter was given no msg" do
+    vars = {} of String => JSON::Any
+    Krikri.mandatory_filter_error("nothere | mandatory", vars).cause_text
+      .must_equal("Mandatory variable 'nothere' not defined.")
+    Krikri.mandatory_filter_error("nothere | mandatory()", vars).cause_text
+      .must_equal("Mandatory variable 'nothere' not defined.")
+  end
+end
