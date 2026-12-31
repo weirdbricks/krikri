@@ -1,0 +1,13 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg:
+          - "{{ ['a'] | list | attr('index') | string }}"
+          - "{{ ['a'] | list | attr('remove') | string }}"
+          - "{{ ['a'] | list | attr('sort') | string }}"
+          - "{{ ['a'] | list | attr('pop') | string }}"
+          - "{{ ['a'] | list | attr('index') | type_debug }}"
+          - "{{ ['a'] | list | attr('remove') | type_debug }}"
+          - "{{ ['a'] | list | attr('sort') | type_debug }}"
+          - "{{ ['a'] | list | attr('pop') | type_debug }}"
