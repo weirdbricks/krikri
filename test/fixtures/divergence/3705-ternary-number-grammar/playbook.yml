@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: right-associative ternary chain
+      debug:
+        msg: "{{ 'a' if false else 'b' if true else 'c' }}"
+    - name: number grammar forms
+      debug:
+        msg:
+          - "{{ 1e10 }}"
+          - "{{ 1_000 }}"
+          - "{{ 0x1F }}"
+    - name: bool arithmetic
+      debug:
+        msg: "{{ true + true }}"
