@@ -1881,14 +1881,19 @@ module Krikri
         end
       end
 
-      private def self.operand_type_name(value : JSON::Any) : String
+      private def self.operand_type_name(value : JSON::Any, tagged : Bool = false) : String
         case raw = value.raw
         when Nil          then "NoneType"
         when Bool         then "bool"
-        when Int64, Int32 then "int"
-        when Float64      then "float"
-        when String       then Krikri.bigint_digits(raw) ? "int" : "str"
-        else                   raw.class.to_s
+        when Int64, Int32 then tagged ? "_AnsibleTaggedInt" : "int"
+        when Float64      then tagged ? "_AnsibleTaggedFloat" : "float"
+        when String
+          if Krikri.bigint_digits(raw)
+            tagged ? "_AnsibleTaggedInt" : "int"
+          else
+            tagged ? "_AnsibleTaggedStr" : "str"
+          end
+        else raw.class.to_s
         end
       end
 
@@ -1913,11 +1918,11 @@ module Krikri
       # ConditionalEvaluator so the two cannot drift. Python's set() also
       # hashes every iterated element, so a list/dict element raises
       # "unhashable type: ..." (issue #3831).
-      def self.test_operand_items(value : JSON::Any) : Array(JSON::Any)
+      def self.test_operand_items(value : JSON::Any, tagged : Bool = false) : Array(JSON::Any)
         items = if found = iterable_set_items(value)
                   found
                 else
-                  raise SetOperandError.new("'#{operand_type_name(value)}' object is not iterable", false)
+                  raise SetOperandError.new("'#{operand_type_name(value, tagged)}' object is not iterable", false)
                 end
         items.each do |item|
           case item.raw

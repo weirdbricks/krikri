@@ -1222,17 +1222,17 @@ describe Krikri::ConditionalEvaluator do
       v["str_1"] = JSON.parse(%("1"))
 
       [
-        {"num is subset(list_1)", "subset", "'int' object is not iterable"},
-        {"list_1 is subset(num)", "subset", "'int' object is not iterable"},
-        {"num is superset(list_1)", "superset", "'int' object is not iterable"},
-        {"list_1 is superset(num)", "superset", "'int' object is not iterable"},
+        {"num is subset(list_1)", "subset", "'_AnsibleTaggedInt' object is not iterable"},
+        {"list_1 is subset(num)", "subset", "'_AnsibleTaggedInt' object is not iterable"},
+        {"num is superset(list_1)", "superset", "'_AnsibleTaggedInt' object is not iterable"},
+        {"list_1 is superset(num)", "superset", "'_AnsibleTaggedInt' object is not iterable"},
         {"flag is subset(list_1)", "subset", "'bool' object is not iterable"},
         {"nothing is subset(list_1)", "subset", "'NoneType' object is not iterable"},
-        {"frac is subset(list_1)", "subset", "'float' object is not iterable"},
-        {"big is subset(list_1)", "subset", "'int' object is not iterable"},
+        {"frac is subset(list_1)", "subset", "'_AnsibleTaggedFloat' object is not iterable"},
+        {"big is subset(list_1)", "subset", "'_AnsibleTaggedInt' object is not iterable"},
         # The written spelling names the plugin even for the aliases.
-        {"num is issubset(list_1)", "issubset", "'int' object is not iterable"},
-        {"num is issuperset(list_1)", "issuperset", "'int' object is not iterable"},
+        {"num is issubset(list_1)", "issubset", "'_AnsibleTaggedInt' object is not iterable"},
+        {"num is issuperset(list_1)", "issuperset", "'_AnsibleTaggedInt' object is not iterable"},
       ].each do |condition, test_name, detail|
         ex = assert_raises(Krikri::TestPluginError) do
           Krikri::ConditionalEvaluator.evaluate(condition, v)

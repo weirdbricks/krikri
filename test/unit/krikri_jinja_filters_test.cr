@@ -9,6 +9,12 @@ private def render(source : String, vars : Hash(String, JSON::Any) = {} of Strin
   KrikriJinja.render(source, vars, host_context: host_context)
 end
 
+# Renders through the same variable resolver a playbook uses, so scope values
+# arrive with their ansible datatag provenance (issue #3863).
+private def render_tagged(source : String, vars : Hash(String, JSON::Any)) : String
+  Krikri::VariableSubstitutor::JinjaRenderer.new(vars).render!(source)
+end
+
 describe Krikri::KrikriJinjaFilters do
   it "honors truthy/falsy convert_bool boolean conversion" do
     render("{{ 'false' is truthy(convert_bool=True) }}").must_equal("False")
@@ -738,13 +744,13 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
         "The test plugin 'ansible.builtin.contains' failed: " \
         "'in <string>' requires string as left operand, not #{type_name}")
     end
-    # A var-held non-string needle fails the same way.
+    # A var-held non-string needle fails the same way, naming its datatag.
     ex = assert_raises(KrikriJinja::TemplateError) do
-      render("{{ 'abc' is contains(value) }}", {"value" => JSON::Any.new(1_i64)})
+      render_tagged("{{ 'abc' is contains(value) }}", {"value" => JSON::Any.new(1_i64)})
     end
     ex.raw_message.must_equal(
       "The test plugin 'ansible.builtin.contains' failed: " \
-      "'in <string>' requires string as left operand, not int")
+      "'in <string>' requires string as left operand, not _AnsibleTaggedInt")
   end
 
   it "raises the contains test plugin failure for non-iterable operands" do
@@ -760,10 +766,10 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
         "The test plugin 'ansible.builtin.contains' failed: argument of type '#{type_name}' is not iterable")
     end
     ex = assert_raises(KrikriJinja::TemplateError) do
-      render("{{ value is contains(1) }}", {"value" => JSON::Any.new(5_i64)})
+      render_tagged("{{ value is contains(1) }}", {"value" => JSON::Any.new(5_i64)})
     end
     ex.raw_message.must_equal(
-      "The test plugin 'ansible.builtin.contains' failed: argument of type 'int' is not iterable")
+      "The test plugin 'ansible.builtin.contains' failed: argument of type '_AnsibleTaggedInt' is not iterable")
   end
 
   it "iterates string characters and mapping keys for subset/superset (issue #3828)" do
@@ -816,9 +822,9 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
     end
     ex = assert_raises(KrikriJinja::TemplateError) do
-      render("{{ value is subset([1]) }}", {"value" => JSON::Any.new(5_i64)})
+      render_tagged("{{ value is subset([1]) }}", {"value" => JSON::Any.new(5_i64)})
     end
-    ex.raw_message.must_equal("The test plugin 'ansible.builtin.subset' failed: 'int' object is not iterable")
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.subset' failed: '_AnsibleTaggedInt' object is not iterable")
   end
 
   it "raises unhashable type for subset/superset container elements (issue #3831)" do
@@ -875,9 +881,9 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
     end
     ex = assert_raises(KrikriJinja::TemplateError) do
-      render("{{ value is any }}", {"value" => JSON::Any.new(5_i64)})
+      render_tagged("{{ value is any }}", {"value" => JSON::Any.new(5_i64)})
     end
-    ex.raw_message.must_equal("The test plugin 'ansible.builtin.any' failed: 'int' object is not iterable")
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.any' failed: '_AnsibleTaggedInt' object is not iterable")
   end
 
   it "iterates string characters for any/all (issue #3833)" do
@@ -897,6 +903,50 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       render("{{ 123456789012345678901234567890 is any }}")
     end
     ex.raw_message.must_equal("The test plugin 'ansible.builtin.any' failed: 'int' object is not iterable")
+  end
+
+  it "names variable-sourced datatag classes across the TypeError-family tests (issue #3863)" do
+    vars = {
+      "n"   => JSON::Any.new(5_i64),
+      "f"   => JSON::Any.new(1.5),
+      "b"   => JSON::Any.new(true),
+      "z"   => JSON.parse("null"),
+      "s"   => JSON::Any.new("abc"),
+      "l"   => JSON.parse("[1]"),
+      "big" => JSON::Any.new(Krikri.bigint_sentinel("123456789012345678901234567890")),
+    }
+    {
+      {"{{ n is any }}", "any", "'_AnsibleTaggedInt' object is not iterable"},
+      {"{{ f is all }}", "all", "'_AnsibleTaggedFloat' object is not iterable"},
+      {"{{ b is any }}", "any", "'bool' object is not iterable"},
+      {"{{ z is all }}", "all", "'NoneType' object is not iterable"},
+      {"{{ big is any }}", "any", "'_AnsibleTaggedInt' object is not iterable"},
+      {"{{ n is subset([1]) }}", "subset", "'_AnsibleTaggedInt' object is not iterable"},
+      {"{{ f is superset([1]) }}", "superset", "'_AnsibleTaggedFloat' object is not iterable"},
+      {"{{ b is subset([1]) }}", "subset", "'bool' object is not iterable"},
+      {"{{ z is subset([1]) }}", "subset", "'NoneType' object is not iterable"},
+      {"{{ n is contains(1) }}", "contains", "argument of type '_AnsibleTaggedInt' is not iterable"},
+      {"{{ f is contains(1) }}", "contains", "argument of type '_AnsibleTaggedFloat' is not iterable"},
+      {"{{ b is contains(1) }}", "contains", "argument of type 'bool' is not iterable"},
+      {"{{ z is contains(1) }}", "contains", "argument of type 'NoneType' is not iterable"},
+    }.each do |template, test_name, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) { render_tagged(template, vars) }
+      ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
+    end
+    {
+      {"{{ '%x' % f }}", "%x format: an integer is required, not _AnsibleTaggedFloat"},
+      {"{{ '%d' % s }}", "%d format: a real number is required, not _AnsibleTaggedStr"},
+      {"{{ '%d' % l }}", "%d format: a real number is required, not _AnsibleLazyTemplateList"},
+      {"{{ '%d' % z }}", "%d format: a real number is required, not NoneType"},
+    }.each do |template, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) { render_tagged(template, vars) }
+      ex.raw_message.must_equal(detail)
+    end
+    # Literal operands keep plain names.
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 5 is any }}") }
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.any' failed: 'int' object is not iterable")
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ '%d' % 'abc' }}") }
+    ex.raw_message.must_equal("%d format: a real number is required, not str")
   end
 
   it "honors regex match_type and rejects invalid values" do
