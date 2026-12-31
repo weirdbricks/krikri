@@ -1,0 +1,11 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [changed test precedence over results scan] *******************************
+ok: [localhost] => {
+    "msg": "present=False absent=True"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

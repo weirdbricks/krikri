@@ -4170,9 +4170,25 @@ module Krikri
           when "finished"
             async_result_test("finished", result)
           when "changed"
-            # A looped result is changed when any of its items is.
-            py_truthy(hash["changed"]? || JSON::Any.new(false)) ||
-              (hash["results"]?.try(&.as_a?) || [] of JSON::Any).any? { |item| py_truthy(item.as_h?.try(&.["changed"]?) || JSON::Any.new(false)) }
+            # ansible only scans loop `results` when the result itself has no
+            # `changed` key, and only when the list starts with a mapping; an
+            # empty list raises list index out of range before that check.
+            if hash.has_key?("changed")
+              py_truthy(hash["changed"])
+            else
+              changed = false
+              if results = hash["results"]?.try(&.as_a?)
+                if results.empty?
+                  raise KrikriJinja::TemplateError.new(
+                    PluginFailure.message("test", "ansible.builtin.#{registered_name}",
+                      "list index out of range"), 0)
+                end
+                if results[0].as_h?
+                  changed = results.any? { |item| py_truthy(item.as_h?.try(&.["changed"]?) || JSON::Any.new(false)) }
+                end
+              end
+              changed
+            end
           else
             py_truthy(hash[test_name]? || JSON::Any.new(false))
           end

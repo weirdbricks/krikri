@@ -355,6 +355,19 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ missing_result is failed }}").must_equal("False")
   end
 
+  it "only scans loop results when the changed key is absent" do
+    render(%({{ {'changed': false, 'results': [{'changed': true}]} is changed }})).must_equal("False")
+    render(%({{ {'changed': true, 'results': [{'changed': false}]} is changed }})).must_equal("True")
+    render(%({{ {'results': [{'changed': true}]} is changed }})).must_equal("True")
+    render(%({{ {'results': [{'changed': false}]} is changed }})).must_equal("False")
+    render(%({{ {'results': ['x']} is changed }})).must_equal("False")
+
+    ex = assert_raises(KrikriJinja::TemplateError) { render(%({{ {'results': []} is changed }})) }
+    ex.message.to_s.must_include(
+      "The test plugin 'ansible.builtin.changed' failed: list index out of range"
+    )
+  end
+
   it "delegates the remaining Ansible filters to Krikri's own implementations" do
     vars = Hash(String, JSON::Any).new
     vars["nested"] = JSON.parse(%([["a", "b"], ["c"]]))
