@@ -877,15 +877,18 @@ module Krikri
       # see #operand?), while a subscripted chain keeps the path it reaches.
       # The bare name stays an operand even when another read of the same
       # expression subscripts it, so that subscript cannot narrow the
-      # consumer's dynamic member access away (issue #3156).
+      # consumer's dynamic member access away (issue #3156). A bare operand
+      # carries NO whole-value nil marker: ansible hands the container to the
+      # consumer without finalizing every member, so recording nil would
+      # claim a whole-value read and render unreached siblings (issue #2430).
       private def collect_operand(node : KrikriJinja::Nodes::ExprNode,
                                   paths : Hash(String, Array(Array(String))?),
                                   operands : Set(String)) : Bool
-        collect_chain(node, [] of String, paths, operands)
         if name = node.as?(KrikriJinja::Nodes::NameNode)
           operands << name.name
+          return true
         end
-        true
+        collect_chain(node, [] of String, paths, operands)
       end
 
       # Tests ansible-core hands the value it is given as an OBJECT - a type
@@ -1189,8 +1192,7 @@ module Krikri
       private def record(paths : Hash(String, Array(Array(String))?), name : String,
                          outer : Array(String)?) : Bool
         path = outer.try(&.reverse)
-        if path
-          return true if path.empty?
+        if path && !path.empty?
           # A whole-value read's nil marker must survive a later subscript of
           # the same name: real materializes the whole container when a
           # dynamic key prevents narrowing (issue #3168).

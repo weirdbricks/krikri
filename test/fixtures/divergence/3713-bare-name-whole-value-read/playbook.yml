@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d:
+      a: ok
+      b: "{{ lookup('pipe', 'false') }}"
+  tasks:
+    - debug:
+        msg: "{{ lookup('template', 't.j2') }}"
