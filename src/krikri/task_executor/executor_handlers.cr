@@ -1553,7 +1553,7 @@ module Krikri
       # Role-relative src: resolution and remote staging, as for a
       # regular task.
       substituted_params = resolve_role_relative_src(handler, substituted_params)
-      copied = inline_copy_source_content(handler, substituted_params, exec_host, dispatch_vars, context_first: true)
+      copied = inline_copy_source_content(handler, substituted_params, exec_host, dispatch_vars, context_first: true, substitutor: substitutor)
       if copied.is_a?(JSON::Any)
         return finish_handler_result(handler, host, vars_context, copied)
       end
