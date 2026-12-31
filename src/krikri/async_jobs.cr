@@ -48,13 +48,25 @@ module Krikri
     # verbatim for a relative ansible_async_dir), unlike the ini tier's
     # path resolution against the config file's directory.
     def self.dir : String
-      if configured = ENV["ANSIBLE_ASYNC_DIR"]?
-        return expand_home(configured) unless configured.empty?
-      end
-      if configured = AnsibleConfig.get("defaults", "async_dir").try(&.strip).try { |v| v.empty? ? nil : v }
-        return expand_home(AnsibleConfig.resolve_ini_path(configured))
+      if configured = configured_dir
+        return expand_home(configured)
       end
       File.join(ENV["HOME"]? || "/tmp", ".ansible_async")
+    end
+
+    # The configured async dir before ~ expansion, or nil for the
+    # ~/.ansible_async default. The local become path lets the become
+    # shell expand ~ against the become user's HOME (the way ansible's
+    # async_wrapper does inside the become-wrapped module), so it needs
+    # the raw value rather than this controller's expansion.
+    def self.configured_dir : String?
+      if configured = ENV["ANSIBLE_ASYNC_DIR"]?
+        return configured unless configured.empty?
+      end
+      if configured = AnsibleConfig.get("defaults", "async_dir").try(&.strip).try { |v| v.empty? ? nil : v }
+        return AnsibleConfig.resolve_ini_path(configured)
+      end
+      nil
     end
 
     # The async dir the async_status ACTION plugin would report for this
@@ -511,18 +523,22 @@ module Krikri
     # included), while the krikri-only sidecars can only ever exist for
     # a bare job id, so they keep the guard's path forms. Returns true
     # when anything was removed.
-    def self.cleanup(jid : String, base : String? = nil) : Bool
-      removed = false
+    def self.cleanup_paths(jid : String, base : String? = nil) : Array(String)
       status = lookup_path(jid, base)
       sidecar_dir = base || dir
-      sidecars = {} of String => Nil
+      paths = [status]
       if valid_jid?(jid)
-        sidecars[File.join(sidecar_dir, "#{jid}.config.json")] = nil
-        sidecars[File.join(sidecar_dir, "#{jid}.err")] = nil
-        sidecars["#{status}.run"] = nil
-        sidecars["#{status}.tmp"] = nil
+        paths << File.join(sidecar_dir, "#{jid}.config.json")
+        paths << File.join(sidecar_dir, "#{jid}.err")
+        paths << "#{status}.run"
+        paths << "#{status}.tmp"
       end
-      ([status] + sidecars.keys).each do |path|
+      paths
+    end
+
+    def self.cleanup(jid : String, base : String? = nil) : Bool
+      removed = false
+      cleanup_paths(jid, base).each do |path|
         next unless File.exists?(path)
         begin
           File.delete(path)

@@ -2567,6 +2567,7 @@ test/fixtures/divergence/live/cases.txt#3617	divergence-case	corpus:live:3617	pe
 test/fixtures/divergence/live/cases.txt#3630	divergence-case	corpus:live:3630	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#3720	divergence-case	corpus:live:3720	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#3758	divergence-case	corpus:live:3758	pending	-	-	-	-	-
+test/fixtures/divergence/live/cases.txt#3772	divergence-case	corpus:live:3772	pending	-	-	-	-	-
 test/integration/action_failure_console_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/action_failure_key_order_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/action_mapping_deprecation_test.cr	test-integration	-	pending	-	-	-	-	-
@@ -4630,6 +4631,7 @@ test/integration/list_hosts_tags_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/list_modules_cli_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/list_tasks_syntax_check_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/local_action_localhost_test.cr	test-integration	-	pending	-	-	-	-	-
+test/integration/local_async_become_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/local_connection_missing_interpreter_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/local_daemon_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/locale_gen_test.cr	test-integration	-	pending	-	-	-	-	-

@@ -18,7 +18,118 @@ module Krikri
     # environment (issue #1486: SSH_AUTH_SOCK for an agent-authenticated
     # `git clone` as root).
     private def self.local_sudo_argv(sudo_user : String, plugin_path : String, interactive : Bool, become_flags : String? = nil) : Array(String)
-      sudo_become_flags(become_flags, interactive) + ["-u", sudo_user, "--", plugin_path]
+      local_sudo_command_argv(sudo_user, [plugin_path], interactive, become_flags)
+    end
+
+    private def self.local_sudo_command_argv(sudo_user : String, command : Array(String), interactive : Bool, become_flags : String? = nil) : Array(String)
+      sudo_become_flags(become_flags, interactive) + ["-u", sudo_user, "--"] + command
+    end
+
+    # Runs *command* locally under the task's become escalation and
+    # captures its streams. Ansible runs its async_wrapper through the
+    # become plugin, so the job directory resolves in the become user's
+    # HOME rather than the controller login user's: local async uses this
+    # for the launch, status read and cleanup that must share that home
+    # (issue #3772).
+    def self.run_local_command(command : Array(String), input : String, become : Bool, become_user : String?,
+                               become_password : String? = nil, become_flags : String? = nil,
+                               become_method : String? = nil) : {Int32, String, String}
+      sudo_user = become_needed?(become, become_user, local_username) ? become_user : nil
+      return run_local_process(command, input) unless sudo_user
+      if su_become_method?(become_method)
+        return run_local_su_command(command, input, sudo_user, become_flags, become_password)
+      end
+      interactive = false
+      if become_password
+        interactive = !sudo_noninteractive?(sudo_user)
+      end
+      if interactive && !sudo_flags_read_stdin?(sudo_become_flags(become_flags, true))
+        interactive = false
+      end
+      argv = ["sudo"] + local_sudo_command_argv(sudo_user, command, interactive, become_flags)
+      run_local_process(argv, local_plugin_stdin(input, become_password, interactive))
+    end
+
+    private def self.run_local_process(argv : Array(String), input : String) : {Int32, String, String}
+      stdout = IO::Memory.new
+      stderr = IO::Memory.new
+      process = Process.new(argv.first, argv[1..],
+        input: Process::Redirect::Pipe,
+        output: stdout,
+        error: stderr,
+        env: local_plugin_env)
+      write_plugin_stdin(process, input)
+      status = process.wait
+      {status.exit_code, stdout.to_s, stderr.to_s}
+    rescue ex
+      {127, "", ex.message.to_s}
+    end
+
+    private def self.run_local_su_command(command : Array(String), input : String, become_user : String,
+                                          become_flags : String?, become_password : String?) : {Int32, String, String}
+      marker = su_become_success_marker
+      target = command.map { |arg| Shell.quote_arg(arg) }.join(' ')
+      flags = become_flags ? Shell.shlex_split(become_flags) : [] of String
+      su_args = flags + [become_user, "-c", "/bin/sh -c #{Shell.quote_arg("echo #{marker} ; exec #{target}")}"]
+      stdout_buf = IO::Memory.new
+      stderr_buf = IO::Memory.new
+      stdout_closed = false
+      stderr_closed = false
+      process = spawn_local_plugin(["su"] + su_args, nil, Process::Redirect::Pipe, Process::Redirect::Pipe)
+      spawn do
+        read_su_stream(process.output, stdout_buf)
+        stdout_closed = true
+      end
+      spawn do
+        read_su_stream(process.error, stderr_buf)
+        stderr_closed = true
+      end
+
+      password_sent = false
+      prompt_offset = 0
+      marked = false
+      deadline = Time.instant + SU_BECOME_SUCCESS_TIMEOUT_SECONDS.seconds
+      loop do
+        if stdout_buf.to_s.includes?(marker)
+          marked = true
+          break
+        end
+        if stdout_closed && (stderr_closed || process.terminated?)
+          break
+        end
+        if password = become_password
+          stderr_text = stderr_buf.to_s
+          if password_sent
+            break if su_become_password_prompt?(stderr_text[prompt_offset..]? || "")
+          elsif su_become_password_prompt?(stderr_text)
+            password_sent = true
+            prompt_offset = stderr_text.size
+            send_su_become_password(process, password)
+          end
+        end
+        break if Time.instant > deadline
+        sleep 10.milliseconds
+      end
+
+      unless marked
+        unless process.terminated?
+          begin
+            process.signal(Signal::KILL)
+          rescue RuntimeError
+          end
+        end
+        return {1, strip_su_become_success(stdout_buf.to_s, marker), stderr_buf.to_s}
+      end
+
+      write_plugin_stdin(process, input)
+      status = process.wait
+      drain_deadline = Time.instant + SU_STREAM_DRAIN_TIMEOUT
+      until (stdout_closed && stderr_closed) || Time.instant > drain_deadline
+        sleep 1.millisecond
+      end
+      {status.exit_code, strip_su_become_success(stdout_buf.to_s, marker), stderr_buf.to_s}
+    rescue ex
+      {127, "", ex.message.to_s}
     end
 
     # What goes into the local plugin process's stdin: the config, or

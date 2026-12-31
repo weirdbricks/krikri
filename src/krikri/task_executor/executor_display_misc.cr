@@ -1464,9 +1464,34 @@ module Krikri
         return execute_remote_async(task, exec_host, config_json, vars, substitutor, substituted_become_user)
       end
 
+      become = false
+      become_user = nil
+      become_resolved = begin
+        substitutor && resolve_task_become(task, exec_host, vars, substitutor)
+      rescue ex : UndefinedVariableError
+        return keyword_failure_json(ex, task)
+      end
+      if become_resolved
+        become = true
+        candidate = substituted_become_user
+        become_user = (candidate.nil? || candidate.empty?) ? "root" : candidate
+        unless PluginManager.valid_become_user?(become_user)
+          return JSON.parse({
+            "changed" => false,
+            "failed"  => true,
+            "msg"     => "become_user #{become_user.inspect} is not a valid username",
+          }.to_json)
+        end
+      end
+
       config_json = AsyncJobs.mark_sidecar_config(config_json)
       no_log = resolve_task_no_log(task, vars)
       jid = AsyncJobs.generate_jid
+      local_become = PluginManager.become_needed?(become, become_user, PluginManager.local_username)
+      if local_become
+        return execute_local_become_async(task, exec_host, config_json, vars, jid, no_log, become_user, substitutor)
+      end
+
       AsyncJobs.write_status(jid, JSON.parse({
         "started"        => true,
         "finished"       => false,
@@ -1560,6 +1585,113 @@ module Krikri
             "_ansible_no_exception_backfill" => true,
           }.to_json)
         })
+    end
+
+    # Local-connection async under become. Ansible runs async_wrapper
+    # through the local connection's become escalation, so ~/.ansible_async
+    # is the become user's home, and a later async_status task (also run as
+    # the become user) reads the same directory. The launch, poll read and
+    # cleanup therefore all run through the become wrapper as that user.
+    private def execute_local_become_async(task : Task, exec_host : Host, config_json : String, vars : Hash(String, JSON::Any),
+                                           jid : String, no_log : Bool, become_user : String?,
+                                           substitutor : VarSubstitutor?) : JSON::Any
+      become_pw = Passwords.become(vars, exec_host)
+      become_flags = resolve_task_become_flags(task, exec_host, vars, substitutor)
+      become_method = resolve_task_become_method(task, exec_host, vars, substitutor)
+      runner = ->(command : Array(String), input : String) do
+        PluginManager.run_local_command(command, input, become: true, become_user: become_user,
+          become_password: become_pw, become_flags: become_flags, become_method: become_method)
+      end
+      executable = Process.executable_path || File.join(Dir.current, "krikri-playbook")
+      limit = task.async_seconds || 0
+      launch = build_local_become_async_launch(jid, config_json, executable, task.module_name, limit)
+      launched = runner.call(["/bin/sh", "-s"], launch)
+      if launched[0] != 0
+        return JSON.parse({
+          "changed" => false,
+          "failed"  => true,
+          "msg"     => "local async launch failed: #{launched[2].strip}",
+        }.to_json)
+      end
+      dir = launched[1].lines.find(&.starts_with?(ASYNC_DIR_MARKER)).try(&.lchop(ASYNC_DIR_MARKER).strip)
+      status_path = dir ? AsyncJobs.join_path(dir, jid) : AsyncJobs.status_path(jid)
+      results_file = status_path
+      poll = task.poll_seconds || AnsibleConfig.poll_interval
+      if poll <= 0 || (task.async_seconds || 0) < 0
+        return JSON.parse({
+          "failed"         => false,
+          "started"        => true,
+          "finished"       => false,
+          "ansible_job_id" => jid,
+          "results_file"   => results_file,
+          "changed"        => true,
+        }.to_json)
+      end
+      poll_async_job(exec_host.name, jid, poll, (task.async_seconds || raise "BUG: async_seconds missing"), no_log,
+        reader: -> {
+          check = runner.call(["/bin/cat", status_path], "")
+          output = check[1].strip
+          status = parse_async_status(output) if output.size > 0
+          (status && AsyncJobs.finished?(status)) ? status : nil
+        },
+        on_finished: ->(status : JSON::Any) {
+          wrapped = async_status_wrapped_result(jid, status, results_file)
+          cleanup = AsyncJobs.cleanup_paths(jid, dir || AsyncJobs.dir)
+          runner.call(["/bin/rm", "-f", "--"] + cleanup, "")
+          wrapped
+        },
+        build_timeout: -> {
+          JSON.parse({
+            "failed"       => true,
+            "changed"      => false,
+            "msg"          => "async task produced unparsable results",
+            "async_result" => {
+              "started"        => true,
+              "finished"       => false,
+              "stdout"         => "",
+              "stderr"         => "",
+              "stdout_lines"   => [] of String,
+              "stderr_lines"   => [] of String,
+              "ansible_job_id" => jid,
+              "results_file"   => results_file,
+              "changed"        => false,
+              "failed"         => false,
+              "warnings"       => [] of String,
+              "deprecations"   => [] of String,
+            },
+            "_ansible_no_exception_backfill" => true,
+          }.to_json)
+        })
+    end
+
+    private def build_local_become_async_launch(jid : String, config_json : String, executable : String,
+                                                module_name : String, limit : Int32) : String
+      dir_setup = if configured = AsyncJobs.configured_dir
+                    if configured == "~"
+                      %(dir="$HOME")
+                    elsif configured.starts_with?("~/")
+                      %(dir="$HOME"/#{Shell.quote_arg(configured.lchop("~/"))})
+                    elsif configured.starts_with?('~')
+                      %(dir=#{Shell.quote_arg(AsyncJobs.expand_home(configured))})
+                    else
+                      %(dir=#{Shell.quote_arg(configured)})
+                    end
+                  else
+                    %(dir="$HOME/.ansible_async")
+                  end
+      encoded = Base64.strict_encode(config_json)
+      stub = {"started" => true, "finished" => false, "ansible_job_id" => jid}.to_json
+      <<-SCRIPT
+        #{dir_setup}
+        mkdir -p "$dir"
+        printf '#{ASYNC_DIR_MARKER}%s\\n' "$dir"
+        ( umask 077; printf '%s\\n' '#{stub}' > "$dir/#{jid}.tmp" && mv "$dir/#{jid}.tmp" "$dir/#{jid}" )
+        ( umask 077; echo '#{encoded}' | { base64 -d 2>/dev/null || base64 -D; } > "$dir/#{jid}.config.json" )
+        detach=""
+        command -v setsid >/dev/null 2>&1 && detach=setsid
+        nohup $detach #{Shell.quote_arg(executable)} __async_run #{Shell.quote_arg(module_name)} "$dir/#{jid}.config.json" "$dir/#{jid}" #{limit} </dev/null >/dev/null 2>&1 &
+        printf '#{ASYNC_CHILD_PID_MARKER}%s\\n' "$!"
+      SCRIPT
     end
 
     # Marker the remote async launch script prefixes its copy of the
@@ -1738,13 +1870,13 @@ module Krikri
       conn = ConnectionSettings.resolve(exec_host, vars)
       substituted_become_flags = resolve_task_become_flags(task, exec_host, vars, substitutor)
       substituted_become_method = resolve_task_become_method(task, exec_host, vars, substitutor)
-      target = PluginManager.remote_plugin_target(task.module_name, become, become_user, conn.become_baseline_user, become_pw, substituted_become_flags, PluginManager.remote_term_forwarding(vars, conn), conn.staging_user, substituted_become_method)
-      # With a become password the target is the probe+sudo -S wrapper,
-      # which is full of single quotes - it cannot live inside an inline
-      # shell string (the quotes would terminate it, and argv is exactly
-      # where a password must never appear anyway). The worker is therefore
-      # always written to its own base64'd file and run from there, so both
-      # target shapes travel verbatim.
+      # Real ansible runs the async wrapper itself through the connection's
+      # become escalation, so ~/.ansible_async is resolved in the become
+      # user's home and the job file is owned by that user - both the launch
+      # and a later async_status task (which also runs as the become user)
+      # must agree on that directory. The plugin path itself is plain here
+      # because the whole launch script below runs as the become user.
+      target = PluginManager.remote_plugin_target(task.module_name, false, nil, conn.become_baseline_user, nil, nil, PluginManager.remote_term_forwarding(vars, conn), conn.staging_user, nil)
       connection_host = conn.conn_host
       user = conn.user
       identity_file = conn.identity_file
@@ -1784,10 +1916,10 @@ module Krikri
       # The args file and the become-password wrapper are created under
       # `umask 077`: the args file carries the full module params
       # (potentially secrets) and, with a become password, `.run` carries
-      # that password in plaintext. Both are opened by the launch shell
-      # itself (the redirections below), which runs as the session user,
-      # so 0600 does not lock out a become target - the plugin still gets
-      # the config over stdin. The worker is started outside that
+      # that password in plaintext. The whole launch script runs as the
+      # become user (see run_script below), so the job files land in that
+      # user's home and are owned by it, matching ansible's async_wrapper.
+      # The worker is started outside that
       # subshell, so the module itself keeps the target's normal umask
       # (Ansible's async_wrapper runs its worker under 022).
       # The module runs as a supervisee of the worker below, which also owns
@@ -1847,7 +1979,12 @@ module Krikri
         printf '#{ASYNC_CHILD_PID_MARKER}%s\\n' "$!"
       SCRIPT
 
-      launched = SSHManager.exec_script(connection_host, user, launch, conn.port, identity_file: identity_file, extra_args: extra_args, ssh_executable: conn.ssh_executable, connection: conn)
+      run_script = ->(script : String) do
+        wrapper = PluginManager.become_shell_wrapper(script, become, become_user, conn.become_baseline_user, become_pw, substituted_become_flags, substituted_become_method)
+        SSHManager.exec_script(connection_host, user, wrapper[:command], conn.port, identity_file: identity_file, extra_args: extra_args, ssh_executable: conn.ssh_executable, connection: conn)
+      end
+
+      launched = run_script.call(launch)
       if launched[:exit_code] != 0
         return JSON.parse({
           "changed" => false,
@@ -1888,7 +2025,7 @@ module Krikri
 
       poll_async_job(exec_host.name, jid, poll, (task.async_seconds || raise "BUG: async_seconds missing"), no_log,
         reader: -> {
-          check = SSHManager.exec_script(connection_host, user, "cat #{dir}/#{jid} 2>/dev/null", conn.port, identity_file: identity_file, extra_args: extra_args, ssh_executable: conn.ssh_executable, connection: conn)
+          check = run_script.call("cat #{dir}/#{jid} 2>/dev/null")
           output = check[:stdout].strip
           status = parse_async_status(output) if output.size > 0
           # The file can still hold the synchronous launch stub
@@ -1915,10 +2052,7 @@ module Krikri
           # rather than straight out of the ssh command so its bytes
           # arrive verbatim: a traceback's newlines and quoting must not
           # go through the shell's own output handling.
-          raw = SSHManager.exec_script(connection_host, user,
-            "base64 < #{dir}/#{jid}.err 2>/dev/null | tr -d '\\n'",
-            conn.port, identity_file: identity_file, extra_args: extra_args,
-            ssh_executable: conn.ssh_executable, connection: conn)[:stdout].strip
+          raw = run_script.call("base64 < #{dir}/#{jid}.err 2>/dev/null | tr -d '\\n'")[:stdout].strip
           captured = decode_async_stderr(raw)
           async_status_wrapped_result(jid, status, results_file, module_stderr: captured)
         },

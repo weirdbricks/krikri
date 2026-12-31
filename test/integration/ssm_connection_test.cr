@@ -679,4 +679,74 @@ describe "aws_ssm connection" do
     FileUtils.rm_rf(fake_bin) if fake_bin
     FileUtils.rm_rf(home) if home
   end
+
+  # Issue #3772: ansible runs async_wrapper under the become user, so the
+  # job file lands in that user's home, where a later async_status task
+  # (also run as the become user) finds it. The launch must not resolve
+  # ~/.ansible_async in the connection user's home instead.
+  it "launches a poll: 0 async job in the become user's home" do
+    base = PluginSpecHelper.tmp_path("ssm-async-become-home-#{Random::Secure.hex(4)}")
+    login_home = File.join(base, "admin")
+    root_home = File.join(base, "root")
+    fake_bin = File.join(base, "bin")
+    Dir.mkdir_p(login_home)
+    Dir.mkdir_p(root_home)
+    Dir.mkdir_p(fake_bin)
+    sudo = File.join(fake_bin, "sudo")
+    File.write(sudo, <<-SH)
+      #!/bin/sh
+      user=root
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          -u) user="$2"; shift 2 ;;
+          -p) shift 2 ;;
+          -n|-H|-S|-E|--) shift ;;
+          -*) shift ;;
+          *) break ;;
+        esac
+      done
+      if [ "$user" = "root" ]; then
+        export HOME=#{root_home}
+      fi
+      exec "$@"
+      SH
+    File.chmod(sudo, 0o755)
+    options = KrikriAwsSsm::Testing::FakeAgent::Options.new
+    options.shell_env = {"PATH" => "#{fake_bin}:#{ENV["PATH"]?}", "HOME" => login_home}
+    playbook = <<-YAML
+      - hosts: ssm-target
+        gather_facts: false
+        become: true
+        tasks:
+          - name: launch without waiting
+            shell: "sleep 2; echo BECOME-HOME-DONE"
+            async: 30
+            poll: 0
+            register: launched
+          - name: wait for the job
+            async_status:
+              jid: "{{ launched.ansible_job_id }}"
+            register: job
+            until: job.finished
+            retries: 30
+            delay: 1
+          - name: show the job output
+            debug: {msg: "{{ job.stdout }}"}
+      YAML
+
+    with_ssm_gateway(options) do |gateway|
+      status, output = run_ssm_playbook(gateway, playbook,
+        env: ssm_child_env.merge({"HOME" => login_home}))
+
+      assert status.success?, output
+      assert_includes output, "BECOME-HOME-DONE"
+      assert_includes output, "ok=3"
+      root_jobs = Dir.glob(File.join(root_home, ".ansible_async", "j*"))
+      refute root_jobs.empty?, "the job file should be under the become user's home: #{output}"
+      assert_empty Dir.glob(File.join(login_home, ".ansible_async", "j*")),
+        "the job file must not be under the login user's home"
+    end
+  ensure
+    FileUtils.rm_rf(base) if base
+  end
 end
