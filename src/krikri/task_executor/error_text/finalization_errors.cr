@@ -804,7 +804,11 @@ module Krikri
       # the params stanza shortens to "Error while resolving value for
       # 'KEY'." and a fourth stanza carries the bare miss with the
       # template FILE as its Origin (live-verified vs 2.21.6, issue
-      # 1512). Any other lookup failure stays three stanzas.
+      # 1512). An unknown test inside the looked-up file splits the same
+      # way, except real Origins the fourth stanza at the file's failing
+      # LINE with the caret excerpt (live-verified vs 2.21.6, issue
+      # 3796) - the engine error's line rides the failure. Any other
+      # lookup failure stays three stanzas.
       template_miss_cause = nil
       if (recursion_origin = ex.recursion_origin) &&
          (m = msg.match(/\A(Error while resolving value for '[^']+'): (.*)\z/m))
@@ -813,8 +817,12 @@ module Krikri
       elsif (template_path = ex.template_origin) &&
             (m = msg.match(/\A(Error while resolving value for '[^']+'): (.*)\z/m))
         l3 = m[1] + "."
-        template_miss_cause = m[2] + "\n" +
-                              ErrorBlock.origin_context(File.expand_path(template_path), 0, nil, show_content: false) + "\n"
+        origin_block = if (origin_line = ex.template_origin_line) && origin_line > 0
+                         ErrorBlock.line_origin_context(File.expand_path(template_path), origin_line)
+                       else
+                         ErrorBlock.origin_context(File.expand_path(template_path), 0, nil, show_content: false)
+                       end
+        template_miss_cause = m[2] + "\n" + origin_block + "\n"
       end
 
       {l3, plugin_cause, vault_cause, storage_cause, template_miss_cause}

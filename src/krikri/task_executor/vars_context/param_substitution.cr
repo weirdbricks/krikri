@@ -47,6 +47,14 @@ module Krikri
       # innermost stanza Origins at (see finalization_error_block_text).
       if cause.is_a?(TemplateRenderUndefinedError)
         err.template_origin = cause.template_path
+      elsif (unknown_test = cause.as?(VariableSubstitutor::UnknownTestError)) &&
+            (path = unknown_test.template_origin)
+        # The same for an unknown test INSIDE a lookup('template') render
+        # (issue #3796): the lookup layer attached the file and the
+        # renderer the engine error's line, so the innermost stanza
+        # Origins at the file's line+caret, not the calling task param.
+        err.template_origin = path
+        err.template_origin_line = unknown_test.template_origin_line
       end
       if (recursion = cause.as?(VariableSubstitutor::TemplateRecursionError)) && (origin = recursion.origin)
         err.recursion_origin = origin

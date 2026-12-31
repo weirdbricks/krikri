@@ -750,10 +750,17 @@ module Krikri
 
         remaining = outcome.unwrap_error
         if test_name = UnknownFilter.unknown_name(remaining, "test")
-          unless compile_time_test_name?(text, test_name)
-            raise UnknownTestError.new("Error rendering template: No test named '#{test_name}' found.", test_name)
-          end
-          raise UnknownTestError.new("No test named '#{test_name}'.", test_name)
+          test_error = if compile_time_test_name?(text, test_name)
+                         UnknownTestError.new("No test named '#{test_name}'.", test_name)
+                       else
+                         UnknownTestError.new("Error rendering template: No test named '#{test_name}' found.", test_name)
+                       end
+          # The engine error's line in the rendered text (issue #3796):
+          # a lookup('template') render pairs it with the template file
+          # so the finalization chain's innermost stanza Origins at the
+          # file's line+caret; every other consumer ignores it.
+          test_error.template_origin_line = remaining.line
+          raise test_error
         end
         if filter_name = UnknownFilter.unknown_name(remaining)
           raise_unknown_filter(text, filter_name)
