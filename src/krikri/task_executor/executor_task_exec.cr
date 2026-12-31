@@ -3682,7 +3682,7 @@ module Krikri
     end
 
     # Substitute variables in task parameters
-    private def inline_copy_source_content(task : Task, params : Hash(String, String), host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool = false) : Hash(String, String) | JSON::Any
+    private def inline_copy_source_content(task : Task, params : Hash(String, String), host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool = false, substitutor : VarSubstitutor? = nil) : Hash(String, String) | JSON::Any
       return params unless task.module_name == "ansible.builtin.copy"
       return params if remote_src_param?(params)
 
@@ -3705,9 +3705,9 @@ module Krikri
       return stage_directory_copy_source(params, src, host, vars_context) if is_directory
       size = inline_copy_size_phase(src)
       return controller_missing_copy_result(src, [] of String) unless size
-      vault_result = inline_copy_vault_phase(params, src, host, vars_context, size)
+      vault_result = inline_copy_vault_phase(params, src, host, vars_context, size, task, substitutor)
       return vault_result if vault_result
-      inline_copy_plain_phase(params, src, size, host, vars_context)
+      inline_copy_plain_phase(params, src, size, host, vars_context, task, substitutor)
     end
 
     # inline_copy_source_content's src resolution, moved verbatim out
@@ -3815,7 +3815,7 @@ module Krikri
 
     # inline_copy_source_content's vault handling, moved verbatim out
     # of it (issue #3445). Returns nil to fall through to the plain path.
-    private def inline_copy_vault_phase(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any), size : Int64) : Hash(String, String) | JSON::Any?
+    private def inline_copy_vault_phase(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any), size : Int64, task : Task? = nil, substitutor : VarSubstitutor? = nil) : Hash(String, String) | JSON::Any?
       # Ansible's `copy:` auto-decrypts a vault-armored src on the
       # CONTROLLER before transfer (decrypt: true is the default;
       # decrypt: false keeps the ciphertext) - without this the
@@ -3854,7 +3854,7 @@ module Krikri
             file.write(decrypted.to_slice)
           end
           begin
-            result = stage_large_copy_source(params, staged, host, vars_context)
+            result = stage_large_copy_source(params, staged, host, vars_context, task, substitutor)
           ensure
             FileUtils.rm_r(tmpdir)
           end
@@ -3877,9 +3877,9 @@ module Krikri
 
     # inline_copy_source_content's oversized/plain inlining, moved
     # verbatim out of it (issue #3445).
-    private def inline_copy_plain_phase(params : Hash(String, String), src : String, size : Int64, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, String) | JSON::Any
+    private def inline_copy_plain_phase(params : Hash(String, String), src : String, size : Int64, host : Host, vars_context : Hash(String, JSON::Any), task : Task? = nil, substitutor : VarSubstitutor? = nil) : Hash(String, String) | JSON::Any
       if size > INLINE_COPY_MAX_BYTES
-        return stage_large_copy_source(params, src, host, vars_context)
+        return stage_large_copy_source(params, src, host, vars_context, task, substitutor)
       end
 
       begin
@@ -3902,7 +3902,7 @@ module Krikri
       # NO_PUBKEY F7A37EB33D0B25D7, because the keyring it read was
       # garbage. Take the byte-safe SCP staging path instead, exactly
       # like an oversized file would.
-      return stage_large_copy_source(params, src, host, vars_context) unless content.valid_encoding?
+      return stage_large_copy_source(params, src, host, vars_context, task, substitutor) unless content.valid_encoding?
 
       resolved = params.dup
       resolved.delete("src")
@@ -4020,10 +4020,10 @@ module Krikri
     # once the file is really present on the target, no other change is
     # needed there beyond deleting the scratch copy afterward (via the
     # `__cleanup_after_copy` marker param).
-    private def stage_large_copy_source(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, String) | JSON::Any
+    private def stage_large_copy_source(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any), task : Task? = nil, substitutor : VarSubstitutor? = nil) : Hash(String, String) | JSON::Any
       conn = ConnectionSettings.resolve(host, vars_context)
 
-      if match = precomputed_copy_match(params, src, host, vars_context, conn)
+      if match = precomputed_copy_match(params, src, host, vars_context, conn, task, substitutor)
         return match
       end
 
@@ -4092,7 +4092,7 @@ module Krikri
     # `nil` when they don't (or the match couldn't be determined),
     # telling the caller to fall through to its normal unconditional
     # upload path unchanged.
-    private def precomputed_copy_match(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any), conn : ConnectionSettings? = nil) : Hash(String, String)?
+    private def precomputed_copy_match(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any), conn : ConnectionSettings? = nil, task : Task? = nil, substitutor : VarSubstitutor? = nil) : Hash(String, String)?
       # force: false's own "dest exists at all -> unchanged, no
       # checksum involved" short-circuit lives entirely in copy.cr and
       # doesn't need src staged either way - simplest to just leave that
@@ -4117,16 +4117,41 @@ module Krikri
         SCRIPT
 
       conn ||= ConnectionSettings.resolve(host, vars_context)
-      result = SSHManager.exec_script(
-        conn.conn_host,
-        conn.user,
-        script,
-        conn.port,
-        identity_file: conn.identity_file,
-        extra_args: conn.ssh_extra_options,
-        ssh_executable: conn.ssh_executable,
-        connection: conn
-      )
+      wrapper = copy_probe_script_wrapper(script, task, substitutor, host, vars_context, conn)
+      result = if wrapper[:command] == script
+                 SSHManager.exec_script(
+                   conn.conn_host,
+                   conn.user,
+                   script,
+                   conn.port,
+                   identity_file: conn.identity_file,
+                   extra_args: conn.ssh_extra_options,
+                   ssh_executable: conn.ssh_executable,
+                   connection: conn
+                 )
+               elsif wrapper[:via_stdin]
+                 SSHManager.exec_script(
+                   conn.conn_host,
+                   conn.user,
+                   wrapper[:command],
+                   conn.port,
+                   identity_file: conn.identity_file,
+                   extra_args: conn.ssh_extra_options,
+                   ssh_executable: conn.ssh_executable,
+                   connection: conn
+                 )
+               else
+                 SSHManager.exec(
+                   conn.conn_host,
+                   conn.user,
+                   wrapper[:command],
+                   conn.port,
+                   identity_file: conn.identity_file,
+                   extra_args: conn.ssh_extra_options,
+                   ssh_executable: conn.ssh_executable,
+                   connection: conn
+                 )
+               end
       return nil unless result[:exit_code] == 0 && result[:stdout].strip == local_sha1
 
       resolved = params.dup
@@ -4140,6 +4165,29 @@ module Krikri
       # setting) means "not known to match" - the unconditional upload
       # below then runs and reports whatever really went wrong.
       nil
+    end
+
+    # Runs the checksum-first copy probe with the task's become escalation.
+    # Ansible's copy action plugin reads the destination checksum through
+    # the module over the same connection/become the copy itself uses, so
+    # a destination under a root-only path (e.g. /root) is still readable
+    # to the probe when become: true; a raw-user probe there reports NOFILE
+    # and forces a full re-upload on every warm rerun.
+    private def copy_probe_script_wrapper(script : String, task : Task?, substitutor : VarSubstitutor?, host : Host, vars_context : Hash(String, JSON::Any), conn : ConnectionSettings) : NamedTuple(command: String, via_stdin: Bool)
+      return {command: script, via_stdin: false} unless task && substitutor
+      become = resolve_task_become(task, host, vars_context, substitutor)
+      return {command: script, via_stdin: false} unless become
+      candidate = resolve_task_become_user(task, host, vars_context, substitutor)
+      become_user = (candidate.nil? || candidate.empty?) ? "root" : candidate
+      PluginManager.become_shell_wrapper(
+        script,
+        true,
+        become_user,
+        conn.become_baseline_user,
+        Passwords.become(vars_context, host),
+        resolve_task_become_flags(task, host, vars_context, substitutor),
+        resolve_task_become_method(task, host, vars_context, substitutor)
+      )
     end
 
     # Single-quotes *str* for shell embedding, escaping any embedded

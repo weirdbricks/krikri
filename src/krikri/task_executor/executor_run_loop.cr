@@ -4050,7 +4050,7 @@ module Krikri
       if violation = copy_literal_type_failure(task, substituted_params)
         return apply_batch_build_changed_failed_when(task, violation, vars_context, host)
       end
-      copied = inline_copy_source_content(task, substituted_params, host, vars_context, context_first: true)
+      copied = inline_copy_source_content(task, substituted_params, host, vars_context, context_first: true, substitutor: substitutor)
       if copied.is_a?(JSON::Any)
         return apply_batch_build_changed_failed_when(task, copied, vars_context, host)
       end
@@ -5029,7 +5029,7 @@ module Krikri
       if violation = copy_literal_type_failure(task, substituted_params)
         return apply_changed_failed_when(task, violation, vars_context, host)
       end
-      copied = inline_copy_source_content(task, substituted_params, exec_host, dispatch_vars, context_first: true)
+      copied = inline_copy_source_content(task, substituted_params, exec_host, dispatch_vars, context_first: true, substitutor: substitutor)
       if copied.is_a?(JSON::Any)
         return apply_changed_failed_when(task, copied, vars_context, host)
       end
