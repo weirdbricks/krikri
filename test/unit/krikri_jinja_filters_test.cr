@@ -86,6 +86,64 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ [[2,3],[1,4]] | sort(attribute='1,0') | list }}").must_equal("[[2, 3], [1, 4]]")
   end
 
+  # issue #3824: the all-digit segment is an INTEGER index, and ansible's
+  # Marker builds its "has no attribute" hint only for a TRUTHY name - the
+  # falsy 0 index falls through to jinja's own "has no element" wording,
+  # which names the owner's runtime class (the lazy containers for the
+  # dict/list owners). Live-verified vs ansible-core 2.21.6.
+  it "words a falsy numeric attribute miss as a missing element" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object has no element 0") do
+      render("{{ [{'0':'x'}] | map(attribute='0') | list }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_LIST_TYPE} object has no element 0") do
+      render("{{ [[]] | map(attribute='0') | list }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object has no element 0") do
+      render("{{ [{'0':'x'}] | sum(attribute='0') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object has no element 0") do
+      render("{{ [{'a':{'0':'x'}}] | map(attribute='a.0') | list }}")
+    end
+    # A truthy index keeps the attribute wording, and the index prints as
+    # its int repr ('01' -> 1, live-verified vs 2.21.6).
+    assert_raises_message(KrikriJinja::TemplateError,
+      "object of type 'dict' has no attribute 1") do
+      render("{{ [{'0':'x'}] | map(attribute='1') | list }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "object of type 'dict' has no attribute 1") do
+      render("{{ [{'0':'x'}] | map(attribute='01') | list }}")
+    end
+    # The untagged-scalar owners keep jinja's own element wording too.
+    assert_raises_message(KrikriJinja::TemplateError,
+      "str object has no element 0") do
+      render("{{ [''] | map(attribute='0') | list }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "None has no element 0") do
+      render("{{ [None] | map(attribute='0') | list }}")
+    end
+    # Non-numeric misses and the working integer index are untouched.
+    assert_raises_message(KrikriJinja::TemplateError,
+      "has no attribute 'n'") do
+      render("{{ [{'a':1}] | map(attribute='n') | list }}")
+    end
+    render("{{ [[1,2]] | map(attribute='0') | list }}").must_equal("[1]")
+    # groupby's INTEGER attribute over a dict misses the same way.
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object has no element 0") do
+      render("{{ [{'0':'x'}] | groupby(0) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "object of type 'dict' has no attribute 1") do
+      render("{{ [{'0':'x'}] | groupby(1) }}")
+    end
+  end
+
   # issue #3821: jinja's sync_do_sum(environment, iterable, attribute=None,
   # start=0) binds positionals left-to-right, so sum('a') sums the 'a'
   # attribute and sum('a', 5) starts at 5.
@@ -175,6 +233,124 @@ describe Krikri::KrikriJinjaFilters do
     error.message.to_s.includes?("comment() takes from 1 to 2 positional arguments but 3 were given")
       .must_equal(true)
     render("{{ 'a' | comment('c') }}").must_equal("//\n// a\n//")
+  end
+
+  it "parses comment's prefix_count like Python int() (issue #3815)" do
+    # Real's comment reads prefix_count with CPython int(): numeric
+    # strings convert with Python's own grammar (surrounding whitespace,
+    # sign, inter-digit underscores, Unicode Nd digits), floats truncate
+    # toward zero, bools are the int subclass, and everything else fails
+    # with int()'s wording -- all live-verified vs ansible-core 2.21.6.
+    render("{{ 'a' | comment(prefix_count='2') }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count=' 2 ') }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count='+2') }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count='1_0') }}")
+      .must_equal(("#\n" * 10) + "# a\n#")
+    render("{{ 'a' | comment(prefix_count='\u{662}') }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count=2.7) }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count=2.0) }}").must_equal("#\n#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count=True) }}").must_equal("#\n# a\n#")
+    render("{{ 'a' | comment(prefix_count=False) }}").must_equal("# a\n#")
+    render("{{ 'a' | comment(prefix_count=-1) }}").must_equal("# a\n#")
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid literal for int() with base 10: 'abc'") do
+      render("{{ 'a' | comment(prefix_count='abc') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid literal for int() with base 10: '2.5'") do
+      render("{{ 'a' | comment(prefix_count='2.5') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'") do
+      render("{{ 'a' | comment(prefix_count=None) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "int() argument must be a string, a bytes-like object or a real number, not '_AnsibleLazyTemplateList'") do
+      render("{{ 'a' | comment(prefix_count=[1]) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "int() argument must be a string, a bytes-like object or a real number, not '_AnsibleLazyTemplateDict'") do
+      render("{{ 'a' | comment(prefix_count={'k': 1}) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "cannot fit 'int' into an index-sized integer") do
+      render("{{ 'a' | comment(prefix_count=10000000000000000000000000000000) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "cannot convert float infinity to integer") do
+      render("{{ 'a' | comment(prefix_count=inf) }}",
+        {"inf" => JSON::Any.new(Float64::INFINITY)})
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "cannot convert float NaN to integer") do
+      render("{{ 'a' | comment(prefix_count=nan) }}",
+        {"nan" => JSON::Any.new(Float64::NAN)})
+    end
+    # Real's `if p['prefix']:` guard: a falsy prefix never reaches int(),
+    # so an invalid count is silently unused there.
+    render("{{ 'a' | comment(prefix='', prefix_count='abc') }}").must_equal("# a\n#")
+    render("{{ 'a' | comment(prefix=0, prefix_count='abc') }}").must_equal("# a\n#")
+  end
+
+  it "parses comment's postfix_count through range()'s index check (issue #3815)" do
+    # Real passes postfix_count to range(), not int(): even a numeric
+    # string fails the index check, and only bool/int pass (negative
+    # counts are empty ranges, not errors).
+    render("{{ 'a' | comment(postfix_count=2) }}").must_equal("#\n# a\n#\n#")
+    render("{{ 'a' | comment(postfix_count=True) }}").must_equal("#\n# a\n#")
+    render("{{ 'a' | comment(postfix_count=False) }}").must_equal("#\n# a")
+    render("{{ 'a' | comment(postfix_count=-1) }}").must_equal("#\n# a")
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'str' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count='2') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'str' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count='abc') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'float' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count=2.0) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'NoneType' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count=None) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'_AnsibleLazyTemplateList' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count=[1]) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'_AnsibleLazyTemplateDict' object cannot be interpreted as an integer") do
+      render("{{ 'a' | comment(postfix_count={'k': 1}) }}")
+    end
+    # range() accepts a wide negative int as an empty range; a wide
+    # positive one overflows the index conversion.
+    render("{{ 'a' | comment(postfix_count=-10000000000000000000000000000000) }}")
+      .must_equal("#\n# a")
+    assert_raises_message(KrikriJinja::TemplateError,
+      "cannot fit 'int' into an index-sized integer") do
+      render("{{ 'a' | comment(postfix_count=10000000000000000000000000000000) }}")
+    end
+  end
+
+  it "orders comment's count failures like real's source order (issue #3815)" do
+    # Real evaluates int(prefix_count) before text.replace and
+    # range(postfix_count) after it, so a container operand fails with
+    # the prefix-count error when the prefix count is also invalid, and
+    # with the replace error otherwise.
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid literal for int() with base 10: 'abc'") do
+      render("{{ [1] | comment(prefix_count='abc') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "'_AnsibleLazyTemplateList' object has no attribute 'replace'") do
+      render("{{ [1] | comment(postfix_count='x') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid literal for int() with base 10: 'abc'") do
+      render("{{ 'a' | comment(prefix_count='abc', postfix_count='x') }}")
+    end
   end
 
   it "registers to_nice_json with sorted keys by default" do
@@ -520,6 +696,29 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ '192.168.1.0/24' | ansible.utils.nthhost(query=5) }}").must_equal("192.168.1.5")
   end
 
+  it "rejects unknown keyword arguments like ansible.utils' argspec validator (issue #3799)" do
+    {
+      {"ipaddr", "192.168.1.1", "bogus=1", "['bogus. Supported parameters include: alias, query, value, version.']"},
+      {"ipmath", "192.168.1.1", "5, bogus=1", "['bogus. Supported parameters include: amount, value.']"},
+      {"ip4_hex", "192.168.1.5", "bogus='x'", "['bogus. Supported parameters include: arg, delimiter.']"},
+      {"ipv4", "192.168.1.1", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+      {"ipv6", "2001:db8::1", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+      {"ipsubnet", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: index, query, value.']"},
+      {"next_nth_usable", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: offset, value.']"},
+      {"previous_nth_usable", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: offset, value.']"},
+      {"network_in_network", "192.168.0.0/16", "bogus=1", "['bogus. Supported parameters include: test, value.']"},
+      {"network_in_usable", "192.168.0.0/16", "bogus=1", "['bogus. Supported parameters include: test, value.']"},
+      {"nthhost", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+      {"ipwrap", "2001:db8::1", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+    }.each do |(name, value, call, detail)|
+      ex = assert_raises(KrikriJinja::TemplateError) do
+        render("{{ '#{value}' | ansible.utils.#{name}(#{call}) }}")
+      end
+      ex.raw_message.must_equal("The filter plugin 'ansible.utils.#{name}' failed: #{detail}")
+    end
+    render("{{ '192.168.1.1' | ansible.utils.ipaddr(query='address') }}").must_equal("192.168.1.1")
+  end
+
   it "parses from_json nested beyond Crystal's default 512-level cap" do
     nested = "[" * 513 + "]" * 513
     render("{{ value | from_json | length }}", {"value" => JSON::Any.new(nested)}).must_equal("1")
@@ -574,6 +773,30 @@ describe Krikri::KrikriJinjaFilters do
     ex.raw_message.must_equal(
       "The filter plugin 'ansible.builtin.from_json' failed: " \
       "the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt")
+  end
+
+  it "refuses raw invalid-UTF-8 bytes in from_json on the success path (issue #3853)" do
+    # The escape side (#3801) fails Crystal's parse; RAW invalid-UTF-8
+    # bytes - and the surrogateescape twins a DataLoader-style decode
+    # (the file lookup) parks them as - scan through, so the decoder
+    # stage's refusal runs on the parse SUCCESS path (live-verified vs
+    # ansible-core 2.21.6: `lookup('file', ...)` over a `"\xff"` file
+    # fails `| from_json` with exactly this wording).
+    prefix = "The filter plugin 'ansible.builtin.from_json' failed: " \
+             "Refusing to deserialize an invalid UTF8 string value: "
+    # A raw invalid byte inside the string literal.
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ value | from_json }}",
+        {"value" => JSON::Any.new(String.new(Bytes[0x22, 0xFF, 0x22]))})
+    end
+    ex.raw_message.must_equal("#{prefix}'utf-8' codec can't encode character '\\udcff' in position 0: surrogates not allowed")
+    # The twin the engine's decode parks for that byte.
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ value | from_json }}", {"value" => JSON::Any.new("\"\u{F7FF}\"")})
+    end
+    ex.raw_message.must_equal("#{prefix}'utf-8' codec can't encode character '\\udcff' in position 0: surrogates not allowed")
+    # A private-use character outside the twin range parses, like real.
+    render("{{ value | from_json | length }}", {"value" => JSON::Any.new("\"\u{F700}\"")}).must_equal("1")
   end
 
   it "resolves register-result tests against the host context scope" do
@@ -772,6 +995,27 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       "The test plugin 'ansible.builtin.contains' failed: argument of type '_AnsibleTaggedInt' is not iterable")
   end
 
+  it "raises the contains arity error when no needle is given (issue #3860)" do
+    # Python's `def contains(seq, value)` checks arity before `value in seq`
+    # runs, so a bare call fails the same way for every container shape.
+    [
+      "{{ 5 is contains() }}",
+      "{{ [1] is contains() }}",
+      "{{ {'a': 1} is contains() }}",
+      "{{ 'abc' is contains() }}",
+      "{{ value is contains() }}",
+    ].each do |template|
+      ex = assert_raises(KrikriJinja::TemplateError) do
+        render(template, {"value" => JSON::Any.new(5_i64)})
+      end
+      ex.raw_message.must_equal(
+        "The test plugin 'ansible.builtin.contains' failed: " \
+        "contains() missing 1 required positional argument: 'value'")
+    end
+    # An explicit null needle is still an argument, not a missing one.
+    render("{{ [none] is contains(none) }}").must_equal("True")
+  end
+
   it "iterates string characters and mapping keys for subset/superset (issue #3828)" do
     # ansible-core's issubset/issuperset are literally `set(a) <= set(b)` /
     # `set(a) >= set(b)` (plugins/test/mathstuff.py), so a string operand
@@ -825,6 +1069,34 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       render_tagged("{{ value is subset([1]) }}", {"value" => JSON::Any.new(5_i64)})
     end
     ex.raw_message.must_equal("The test plugin 'ansible.builtin.subset' failed: '_AnsibleTaggedInt' object is not iterable")
+  end
+
+  it "fails every JSON test applied to an undefined value with the undefined wording (issue #3862)" do
+    # real ansible-core fails EVERY test applied to an undefined value -
+    # defined/undefined excepted, which the engine answers itself - with
+    # the undefined wording (live-verified against 2.21.6); krikri's lenient
+    # undefined marker used to convert to JSON null at the JSON-test
+    # boundary, so the tests answered from NoneType ("'NoneType' object is
+    # not iterable" where real reports "'no_such_var' is undefined").
+    [
+      "{{ no_such_var is subset([1]) }}",
+      "{{ no_such_var is superset([1]) }}",
+      "{{ no_such_var is issubset([1]) }}",
+      "{{ [1] is subset(no_such_var) }}",
+      "{{ no_such_var is contains('x') }}",
+      "{{ no_such_var is any }}",
+      "{{ no_such_var is all }}",
+    ].each do |template|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.kind.must_equal(KrikriJinja::ErrorKind::Undefined)
+      ex.raw_message.must_equal("'no_such_var' is undefined")
+    end
+    # A defined null is NOT undefined: it keeps its own verdicts.
+    render("{{ value is none }}", {"value" => JSON.parse("null")}).must_equal("True")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ value is subset([1]) }}", {"value" => JSON.parse("null")})
+    end
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.subset' failed: 'NoneType' object is not iterable")
   end
 
   it "raises unhashable type for subset/superset container elements (issue #3831)" do
@@ -947,6 +1219,17 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     ex.raw_message.must_equal("The test plugin 'ansible.builtin.any' failed: 'int' object is not iterable")
     ex = assert_raises(KrikriJinja::TemplateError) { render("{{ '%d' % 'abc' }}") }
     ex.raw_message.must_equal("%d format: a real number is required, not str")
+  end
+
+  it "iterates mapping operands over their keys for any/all" do
+    render("{{ {'a': false} is any }} {{ {'a': false} is all }}").must_equal("True True")
+    render("{{ {'a': false, 'b': true} is any }} {{ {'a': false, 'b': true} is all }}")
+      .must_equal("True True")
+    render("{{ {'': false} is any }} {{ {'': false} is all }}").must_equal("False False")
+    render("{{ {} is any }} {{ {} is all }}").must_equal("False True")
+    render("{{ value is any }} {{ value is all }}",
+      {"value" => JSON::Any.new({"a" => JSON::Any.new(false)})})
+      .must_equal("True True")
   end
 
   it "honors regex match_type and rejects invalid values" do
@@ -1480,6 +1763,32 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       ex = assert_raises(KrikriJinja::TemplateError) { render("{{ #{text} is divisibleby(2) }}") }
       ex.raw_message.must_equal("incomplete format")
     end
+    render("{{ '%-5.2f' is divisibleby(2) }}").must_equal("False")
+  end
+
+  # issue #3837: CPython rejects a conversion character it does not
+  # implement with "unsupported format character '<c>' (0x<hex>) at
+  # index <n> - the character prints verbatim between 31 and 126 and as
+  # '?' outside that range - so real ansible fails the task with that
+  # wording instead of the test returning false.
+  it "raises unsupported format character for divisibleby string operands" do
+    {
+      "'%q'"      => "unsupported format character 'q' (0x71) at index 1",
+      "'%z'"      => "unsupported format character 'z' (0x7a) at index 1",
+      "'%10q'"    => "unsupported format character 'q' (0x71) at index 3",
+      "'%-5.2q'"  => "unsupported format character 'q' (0x71) at index 5",
+      "'%.2q'"    => "unsupported format character 'q' (0x71) at index 3",
+      "'%lq'"     => "unsupported format character 'q' (0x71) at index 2",
+      "'% hhq'"   => "unsupported format character 'h' (0x68) at index 3",
+      "'%%%q'"    => "unsupported format character 'q' (0x71) at index 3",
+      "'%\u{e9}'" => "unsupported format character '?' (0xe9) at index 1",
+      "'%\t'"     => "unsupported format character '?' (0x9) at index 1",
+    }.each do |text, message|
+      ex = assert_raises(KrikriJinja::TemplateError) { render("{{ #{text} is divisibleby(2) }}") }
+      ex.raw_message.must_equal(message)
+    end
+    # supported conversion characters still format and never equal 0
+    render("{{ '%d' is divisibleby(2) }}").must_equal("False")
     render("{{ '%-5.2f' is divisibleby(2) }}").must_equal("False")
   end
 end

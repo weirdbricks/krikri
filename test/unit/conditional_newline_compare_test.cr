@@ -54,7 +54,9 @@ end
 
 describe "Krikri::ConditionalEvaluator (conditional_newline_compare_test.cr: unicode escape decoding)" do
   private def unicode_vars(value_json : String) : Hash(String, JSON::Any)
-    {"s" => JSON.parse(%Q({"v": #{value_json}}))}
+    parsed = JSON.parse(%Q({"v": #{value_json}})).as_h
+    parsed["v"] = JSON::Any.new(Krikri.escape_user_markers(parsed["v"].as_s))
+    {"s" => JSON::Any.new(parsed)}
   end
 
   it "decodes octal escapes in quoted literals" do

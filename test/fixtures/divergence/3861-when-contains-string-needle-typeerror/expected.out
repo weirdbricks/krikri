@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.contains' failed: 'in <string>' requires string as left operand, not int
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.contains' failed: 'in <string>' requires string as left operand, not int
+Origin: <WORK>/playbook.yml:7:13
+
+5     - debug:
+6         msg: hello
+7       when: "'abc' is contains(1)"
+              ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.contains' failed: 'in <string>' requires string as left operand, not int"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

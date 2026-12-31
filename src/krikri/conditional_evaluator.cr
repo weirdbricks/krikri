@@ -1620,8 +1620,8 @@ module Krikri
         test_name = {"issubset" => "subset", "issuperset" => "superset"}.fetch(written_name, written_name)
         arg_expr = test_match[4].strip
 
-        left, left_tagged = resolve_test_operand_with_tag(var_expr, vars)
-        right, right_tagged = resolve_test_operand_with_tag(arg_expr, vars)
+        left, left_tagged = resolve_test_operand_or_undefined_with_tag(var_expr, vars)
+        right, right_tagged = resolve_test_operand_or_undefined_with_tag(arg_expr, vars)
 
         result = begin
           case test_name
@@ -1649,7 +1649,22 @@ module Krikri
               end
             when String
               if st = left
-                st.as_s.includes?(right.try(&.as_s?) || right.to_s)
+                # Issue #3861 (mirrors the engine registration's
+                # #3826 fix): Python's `in` against a string requires
+                # a string as its left operand, so a non-string needle
+                # fails the task with the builtin's TypeError wording
+                # instead of krikri answering from the stringified
+                # needle. A bare literal names its type from its own
+                # spelling (#3861); a variable-sourced needle reports
+                # its ansible datatag class (#3863).
+                case (failure = contains_needle_failure(right, arg_expr, right_tagged))
+                when nil
+                  st.as_s.includes?(right.try(&.as_s?) || right.to_s)
+                else
+                  raise TestPluginError.new(
+                    PluginFailure.message("test", "ansible.builtin.#{written_name}",
+                      "'in <string>' requires string as left operand, not #{failure}"), nil)
+                end
               else
                 false
               end
@@ -1696,6 +1711,61 @@ module Krikri
 
       # Handle bare variable (truthiness check)
       evaluate_truthiness(condition, vars, strict, raise_undefined, python_truthiness)
+    end
+
+    # The Python type name a `contains` needle fails with when the haystack
+    # is a string, or nil when the substring search can answer (issue
+    # #3861, mirroring the engine registration's #3826 fix): Python's `in`
+    # against a string requires a string as its left operand, so int, bool,
+    # float, NoneType and the lazy-container classes collection needles
+    # arrive as all fail the task with the builtin's TypeError wording, and
+    # the bigint sentinel's wire form is an int. The hand-rolled resolver
+    # looks a bare literal needle up as a variable name and resolves it to
+    # nothing, so the literal's own spelling names the type; an
+    # unresolvable bare name (an undefined variable) keeps the resolver's
+    # lenient verdict.
+    private def self.contains_needle_failure(needle : JSON::Any?, arg_expr : String,
+                                             tagged : Bool = false) : String?
+      if needle
+        case raw = needle.raw
+        when String
+          return nil if Krikri.bigint_digits(raw).nil?
+          tagged ? "_AnsibleTaggedInt" : "int"
+        when Nil          then "NoneType"
+        when Bool         then "bool"
+        when Int64, Int32 then tagged ? "_AnsibleTaggedInt" : "int"
+        when Float64      then tagged ? "_AnsibleTaggedFloat" : "float"
+        when Array        then "_AnsibleLazyTemplateList"
+        else                   "_AnsibleLazyTemplateDict"
+        end
+      else
+        bare_literal_needle_type(arg_expr)
+      end
+    end
+
+    # The Python type a bare literal needle spells (issue #3861, the
+    # hand-rolled resolver resolves one to no value): live-verified vs
+    # ansible-core 2.21.6 in a bare when: - `contains(1)`/`contains(-1)`/
+    # `contains(0x10)` report int, `contains(true)`/`contains(True)` bool,
+    # `contains(none)`/`contains(None)` NoneType, `contains(1.5)`/
+    # `contains(1e2)` float, `contains([1])` _AnsibleLazyTemplateList and
+    # `contains({'a': 1})` _AnsibleLazyTemplateDict; the too-wide int
+    # literal reports int like any other. nil for anything that is not a
+    # bare literal - an unresolvable bare name keeps the resolver's lenient
+    # verdict.
+    private def self.bare_literal_needle_type(arg : String) : String?
+      text = unwrap_all_outer_parens(arg.strip)
+      return "int" if text.matches?(/\A-?(?:0|[1-9]\d*)\z/)
+      return "int" if text.matches?(/\A-?0[xX][0-9a-fA-F]+\z/)
+      return "int" if text.matches?(/\A-?0[oO][0-7]+\z/)
+      return "int" if text.matches?(/\A-?0[bB][01]+\z/)
+      return "float" if text.matches?(/\A-?(?:\d+\.\d*|\d*\.\d+)(?:[eE][+-]?\d+)?\z/)
+      return "float" if text.matches?(/\A-?\d+[eE][+-]?\d+\z/)
+      return "bool" if text.in?("true", "True", "false", "False")
+      return "NoneType" if text.in?("none", "None")
+      return "_AnsibleLazyTemplateList" if text.starts_with?('[') && text.ends_with?(']')
+      return "_AnsibleLazyTemplateDict" if text.starts_with?('{') && text.ends_with?('}')
+      nil
     end
 
     LOOKUP_CALL_SITE = /\b(?:lookup|query|q)\s*\(/
@@ -3000,6 +3070,15 @@ module Krikri
         return JSON::Any.new(decode_jinja_escapes(content))
       end
 
+      # A literal operand - a number, bool, None or a container - reaches
+      # the test as its VALUE (issue #3862): the engine evaluates it, so
+      # `5 is subset([1])` hands the test the int 5 and fails Python's own
+      # set() TypeError, instead of the text being read as a variable name
+      # that resolves to nothing and coerces to the empty collection.
+      if literal_operand?(expr)
+        return structured_operand_value(vars, expr)
+      end
+
       if expr.includes?("|")
         rendered = VariableSubstitutor::ExpressionEvaluator.new(vars, true).evaluate(expr)
         return Krikri.parse_json_or_python_literal(rendered)
@@ -3011,6 +3090,25 @@ module Krikri
                 vars[expr]?
               end
       rerender_if_templated(vars, value, expr)
+    end
+
+    # #resolve_test_operand with real's undefined-operand semantics for the
+    # subset/superset/contains family (issue #3862): real evaluates a test's
+    # operand before the test runs, so a bare-name operand no var resolves
+    # fails the condition with the undefined wording - not the empty-
+    # collection verdict a nil lookup's coercion produces here. The tested
+    # value (the left operand) is checked first, as real's `set(a) <= set(b)`
+    # evaluates a before b.
+    private def self.resolve_test_operand_or_undefined(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
+      resolve_test_operand_or_undefined_with_tag(expr, vars)[0]
+    end
+
+    private def self.resolve_test_operand_or_undefined_with_tag(expr : String, vars : Hash(String, JSON::Any)) : {JSON::Any?, Bool}
+      expr = expr.strip
+      if !literal_operand?(expr) && expr.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) && !defined?(vars, expr)
+        raise UndefinedVariableError.new("'#{expr}' is undefined", expr)
+      end
+      resolve_test_operand_with_tag(expr, vars)
     end
 
     # 'is exists'/'is file'/'is directory'/'is link'/'is link_exists' -

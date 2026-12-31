@@ -1,6 +1,8 @@
 require "../minitest_helper"
+require "../support/jinja_render_helper"
 require "../../src/krikri/variable_substitutor/filter_engine"
 require "../../src/krikri/variable_substitutor/expression_evaluator"
+require "../../src/krikri/variable_substitutor/jinja_renderer"
 
 private def engine : Krikri::VariableSubstitutor::FilterEngine
   Krikri::VariableSubstitutor::FilterEngine.new
@@ -42,6 +44,42 @@ describe "Krikri::VariableSubstitutor::FilterEngine (lists_mergeby_test.cr)" do
       value = j(%([{"name": "x", "n": 1}]))
       result = engine.apply(value, %(list_mergeby([{"name": "x", "m": 2}], "name")))
       result.as_a[0].as_h["m"].as_i.must_equal(2)
+    end
+
+    it "rejects an unknown keyword argument with community.general's own wording" do
+      value = j(%([{"name": "a"}]))
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "'recursive' and 'list_merge' are the only valid keyword arguments.") do
+        engine.apply(value, %(lists_mergeby([{"name": "a"}], "name", bogus=1)))
+      end
+    end
+
+    it "rejects an unknown keyword argument under the community.general spelling" do
+      value = j(%([{"name": "a"}]))
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "'recursive' and 'list_merge' are the only valid keyword arguments.") do
+        engine.apply(value, %(community.general.lists_mergeby([{"name": "a"}], "name", bogus=1)))
+      end
+    end
+
+    it "checks keywords before the merge key, as the plugin's own order does" do
+      value = j(%([{"name": "a"}]))
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "'recursive' and 'list_merge' are the only valid keyword arguments.") do
+        engine.apply(value, %(lists_mergeby(bogus=1)))
+      end
+    end
+
+    it "rejects an unknown keyword argument on the krikri-jinja renderer path" do
+      renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "'recursive' and 'list_merge' are the only valid keyword arguments.") do
+        renderer.render!(%({{ [{'name':'a'}] | community.general.lists_mergeby([{'name':'a'}], 'name', bogus=1) }}))
+      end
     end
 
     # community.general's single-term form: the piped value with no
@@ -130,6 +168,36 @@ describe "Krikri::VariableSubstitutor::FilterEngine (lists_mergeby_test.cr)" do
       value = j(%([{"name": "a", "v": 1}]))
       result = scoped.apply(value, %(lists_mergeby([{"name": "a", "w": 2}], mkey)))
       result.as_a[0].as_h["w"].as_i.must_equal(2)
+    end
+
+    # Upstream raises AnsibleFilterError("At least one list and index
+    # are needed.") when len(terms) < 2 (community.general
+    # lists_mergeby.py): the piped list alone is one term with no
+    # merge key (issue #3804).
+    it "raises the upstream wording when no merge key argument is given" do
+      value = j(%([{"name": "a"}]))
+      assert_raises_message(Exception, "At least one list and index are needed.") do
+        engine.apply(value, %(lists_mergeby))
+      end
+    end
+
+    it "raises the same wording for the community.general FQCN spelling" do
+      value = j(%([{"name": "a"}]))
+      assert_raises_message(Exception, "At least one list and index are needed.") do
+        engine.apply(value, %(community.general.lists_mergeby))
+      end
+    end
+  end
+end
+
+describe "krikri-jinja native lists_mergeby registration (lists_mergeby_test.cr)" do
+  # The same #3804 wording on the pure krikri-jinja engine path (a
+  # `.j2` template or any render that bypasses the hand-rolled
+  # evaluator's dispatch), which delegates to the ONE native
+  # registration in krikri_jinja_filters.cr.
+  it "raises the upstream wording when piped with no arguments" do
+    assert_raises_message(KrikriJinja::TemplateError, "At least one list and index are needed.") do
+      krikri_jinja_render(%({{ [{'name': 'a'}] | lists_mergeby }}))
     end
   end
 end

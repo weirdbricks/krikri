@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: unknown keyword argument
+      debug:
+        msg: "{{ [{'a': 1}] | subelements('a', subfields=1) }}"

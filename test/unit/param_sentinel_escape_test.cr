@@ -26,6 +26,24 @@ describe "Krikri wire sentinel escaping" do
     end
   end
 
+  # issue #3843: decoded string literals are user text too, so a NUL
+  # decoded from `\x00` must not address ingress-escaped dict keys raw.
+  it "escapes NUL decoded in a string literal and round-trips it" do
+    escaped = Krikri.escape_decoded_user_text("\u{0}ix")
+    escaped.must_equal("#{Krikri::USER_ESCAPE_NUL}ix")
+    Krikri.unescape_user_markers(escaped).must_equal("\u{0}ix")
+    Krikri.escape_decoded_user_text("plain").must_equal("plain")
+  end
+
+  it "preserves already-escaped wire tokens while escaping decoded NUL bytes" do
+    wire = "#{Krikri::USER_ESCAPE_NUL}ix"
+    Krikri.escape_decoded_user_text(wire).must_equal(wire)
+    mixed = "a\u{0}b#{Krikri::USER_ESCAPE_NUL}c\u{E000}"
+    escaped = Krikri.escape_decoded_user_text(mixed)
+    escaped.must_equal("a#{Krikri::USER_ESCAPE_NUL}b#{Krikri::USER_ESCAPE_NUL}c#{Krikri::USER_ESCAPE_E000}")
+    Krikri.unescape_user_markers(escaped).must_equal("a\u{0}b\u{0}c\u{E000}")
+  end
+
   it "keeps the omit and none sentinels out of the user ASCII namespace" do
     Krikri::OMIT_SENTINEL.must_equal("\u{E000}omit:")
     Krikri::NONE_SENTINEL.must_equal("\u{E000}none:")

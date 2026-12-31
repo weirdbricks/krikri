@@ -378,6 +378,16 @@ module Krikri
       (range = value.raw.as?(KrikriJinja::RangeValue)) ? KrikriJinja::AnyValue.new(range.to_a) : value
     end
 
+    # ansible.utils' AnsibleArgSpecValidator refuses any keyword outside
+    # the filter plugin's documented options (issue #3799); the detail is
+    # the list-repr text AnsibleFilterError carries.
+    private def self.reject_utils_unknown_kwargs!(name : String, kwargs : Hash(String, JSON::Any)) : Nil
+      if detail = IpAddrCore.unsupported_kwargs_message(name, kwargs.keys)
+        raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("filter", "ansible.utils.#{name}", detail), 0)
+      end
+    end
+
     private def self.undefined_tolerant_short_name(name : String) : String
       (name.count('.') >= 2 ? name.rpartition('.')[2] : name).downcase
     end
@@ -637,11 +647,25 @@ module Krikri
     def self.register_json_test(name : String, &block : KrikriJinja::JsonTestFn) : KrikriJinja::Engine
       KrikriJinja.register_default_test(name) do |value, args, kwargs, _ctx|
         block.call(
-          jsonify_deferred(value),
-          args.map { |arg| jsonify_deferred(arg) },
-          kwargs.transform_values { |arg| jsonify_deferred(arg) }
+          jsonify_test_operand(value),
+          args.map { |arg| jsonify_test_operand(arg) },
+          kwargs.transform_values { |arg| jsonify_test_operand(arg) }
         )
       end
+    end
+
+    # The JSON conversion of a test's value and arguments (issue #3862):
+    # real ansible-core fails EVERY test applied to an undefined value -
+    # defined/undefined excepted, which the engine answers itself and so
+    # never reach a JSON test - with the undefined wording, while the
+    # lenient undefined marker would otherwise convert to JSON null and the
+    # test would answer from NoneType ("'NoneType' object is not iterable"
+    # where real reports "'no_such_var' is undefined").
+    private def self.jsonify_test_operand(value : KrikriJinja::AnyValue) : JSON::Any
+      if (raw = value.raw).is_a?(KrikriJinja::Undefined)
+        raise KrikriJinja.undefined_error(raw.as(KrikriJinja::Undefined))
+      end
+      jsonify_deferred(value)
     end
 
     # test/core.py truthy(value, convert_bool=False) takes the flag either
@@ -683,6 +707,9 @@ module Krikri
       if (items = value.as_a?)
         return items
       end
+      if (hash = value.as_h?)
+        return hash.keys.map { |key| JSON::Any.new(key) }
+      end
       if !Krikri.bigint_digits(value).nil? ||
          value.raw.nil? || value.raw.is_a?(Bool) || value.raw.is_a?(Int64) ||
          value.raw.is_a?(Int32) || value.raw.is_a?(Float64)
@@ -718,7 +745,9 @@ module Krikri
     # semantics. *name* is the test name asked: "uri" accepts any
     # parseable string, "urn" additionally filters the lowercased `urn`
     # scheme, and "url" requires a non-empty netloc or a `file` scheme.
-    # *schemes* is the optional first argument (Python's `in` check).
+    # *schemes* is the optional first argument (Python's `in` check); a
+    # FALSY argument (empty list/dict/string, false, 0) is `not schemes`
+    # in Python, so it skips the membership check entirely.
     def self.uri_test(name : String, value : JSON::Any, schemes : JSON::Any?) : Bool
       # urlparse's _decode_args coerces any falsy non-string operand (0, 0.0,
       # false, empty list/dict) to '', so ansible-core accepts all of them
@@ -733,7 +762,7 @@ module Krikri
       parsed = uri_test_parse(text)
       return false unless parsed
       scheme, netloc = parsed
-      if schemes
+      if schemes && py_truthy(schemes)
         member = case wanted = schemes.raw
                  when String then wanted.includes?(scheme) # Python `in` on a string is substring
                  when Array  then wanted.any? { |entry| entry.raw.as?(String) == scheme }
@@ -754,10 +783,11 @@ module Krikri
     # The scheme/netloc urlparse would read out of *text*, or nil where
     # urlparse raises: a netloc failing urlsplit's bracketed-IPv6
     # validation (unmatched brackets, junk between ']' and the port, or a
-    # bracketed host that is not an IPv6/IPvFuture literal) or carrying an
-    # NFKC-invalid character. Leading C0 control and space characters are
-    # stripped first (WHATWG's basic URL parser strips them), then ASCII
-    # tab/CR/LF throughout, like urllib does since its CVE fix.
+    # bracketed host that is not an IPv6/IPvFuture literal), or whose NFKC
+    # normalization introduces a /?#@: delimiter. Leading C0 control and
+    # space characters are stripped first (WHATWG's basic URL parser
+    # strips them), then ASCII tab/CR/LF throughout, like urllib does
+    # since its CVE fix.
     def self.uri_test_parse(text : String) : {String, String}?
       text = text.lstrip { |char| char.ord <= 0x20 }
       text = text.gsub(/[\t\r\n]/, "")
@@ -788,7 +818,22 @@ module Krikri
       rescue ArgumentError
         return nil
       end
-      return nil if netloc.each_char.any? { |char| char.to_s.unicode_normalize(:nfkc) != char.to_s }
+      return nil if netloc.includes?('[') && !netloc.includes?(']')
+      # urlsplit's _checknetloc: an empty or ASCII netloc is never
+      # rejected; otherwise strip the ASCII @:#? the netloc legitimately
+      # carries (userinfo/port), NFKC-normalize what is left, and reject
+      # only when the normalization changed it AND the result introduces
+      # a /?#@: delimiter.
+      unless netloc.empty? || netloc.ascii_only?
+        stripped = netloc.gsub(/[@:#?]/, "")
+        normalized = stripped.unicode_normalize(:nfkc)
+        if stripped != normalized &&
+           (normalized.includes?('/') || normalized.includes?('?') ||
+           normalized.includes?('#') || normalized.includes?('@') ||
+           normalized.includes?(':'))
+          return nil
+        end
+      end
       {scheme, netloc}
     end
 
@@ -1562,6 +1607,126 @@ module Krikri
       end
     end
 
+    # The comment filter's count kwargs (issue #3815). Real passes
+    # prefix_count through CPython int() -- but only inside its
+    # `if p['prefix']:` guard, so a falsy prefix skips the conversion
+    # entirely -- and postfix_count through range(), whose index check
+    # accepts bool and int only. Wide ints travel as BIGINT sentinels;
+    # the overflow wordings are CPython 3.13's own, live-verified against
+    # ansible-core 2.21.6.
+    private def self.comment_prefix_count(prefix : JSON::Any, count : JSON::Any?) : Int32
+      return 0_i32 unless comment_python_truthy(prefix)
+      count.nil? ? 1_i32 : comment_int_count(count)
+    end
+
+    private def self.comment_postfix_count(count : JSON::Any?) : Int32
+      return 1_i32 if count.nil?
+      case raw = count.raw
+      when Bool
+        raw ? 1_i32 : 0_i32
+      when Int64
+        comment_clamped_count(raw)
+      when Float64
+        raise_plugin_failure("filter", "ansible.builtin.comment",
+          "'float' object cannot be interpreted as an integer")
+      when String
+        if digits = Krikri.bigint_digits(raw)
+          digits.starts_with?('-') ? 0_i32 : comment_count_overflow
+        else
+          raise_plugin_failure("filter", "ansible.builtin.comment",
+            "'str' object cannot be interpreted as an integer")
+        end
+      when Nil
+        raise_plugin_failure("filter", "ansible.builtin.comment",
+          "'NoneType' object cannot be interpreted as an integer")
+      else
+        raise_plugin_failure("filter", "ansible.builtin.comment",
+          "'#{lazy_container_simple_name(count)}' object cannot be interpreted as an integer")
+      end
+    end
+
+    # CPython int() on a comment count kwarg: bool is the int subclass,
+    # floats truncate toward zero, strings parse with Python's own grammar
+    # (Unicode whitespace, sign, Nd digits, inter-digit underscores), and
+    # anything else fails with int()'s TypeError wording.
+    private def self.comment_int_count(value : JSON::Any) : Int32
+      case raw = value.raw
+      when Bool
+        raw ? 1_i32 : 0_i32
+      when Int64
+        comment_clamped_count(raw)
+      when Float64
+        if raw.nan?
+          raise_plugin_failure("filter", "ansible.builtin.comment",
+            "cannot convert float NaN to integer")
+        end
+        if raw.infinite?
+          raise_plugin_failure("filter", "ansible.builtin.comment",
+            "cannot convert float infinity to integer")
+        end
+        truncated =
+          begin
+            raw.to_i128
+          rescue
+            # int() truncates any finite float, however large; the bound
+            # check reports the engine's own overflow wording for it.
+            raw < 0 ? Int128::MIN : Int128::MAX
+          end
+        comment_clamped_count(truncated)
+      when String
+        if Krikri.bigint_digits(raw)
+          comment_count_overflow
+        else
+          parsed = Krikri.python_int_from_string(raw).first
+          if parsed
+            comment_clamped_count(parsed)
+          else
+            raise_plugin_failure("filter", "ansible.builtin.comment",
+              "invalid literal for int() with base 10: #{ResultDisplay.python_repr_string(raw)}")
+          end
+        end
+      when Nil
+        raise_plugin_failure("filter", "ansible.builtin.comment",
+          "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'")
+      else
+        raise_plugin_failure("filter", "ansible.builtin.comment",
+          "int() argument must be a string, a bytes-like object or a real number, " \
+          "not '#{lazy_container_simple_name(value)}'")
+      end
+    end
+
+    # The engine's historical bound for comment counts: the rest clamps
+    # into the repeat loop's Int32 range.
+    private def self.comment_clamped_count(value : Int128) : Int32
+      if value > Int64::MAX.to_i128 || value < Int64::MIN.to_i128
+        comment_count_overflow
+      end
+      value.clamp(0_i128, Int32::MAX.to_i128).to_i32
+    end
+
+    # str-repeat and range()'s index check both overflow for a count
+    # wider than the engine's ssize_t, with CPython 3.13's own wording
+    # (live-verified vs ansible-core 2.21.6: prefix_count=10**31).
+    private def self.comment_count_overflow : NoReturn
+      raise_plugin_failure("filter", "ansible.builtin.comment",
+        "cannot fit 'int' into an index-sized integer")
+    end
+
+    # Python truthiness at the JSON::Any layer, for real's
+    # `if p['prefix']:` guard around prefix_count's int() call.
+    private def self.comment_python_truthy(value : JSON::Any) : Bool
+      case raw = value.raw
+      when Nil     then false
+      when Bool    then raw
+      when Int64   then !raw.zero?
+      when Float64 then !(raw == 0.0)
+      when String  then !raw.empty?
+      when Array   then !raw.empty?
+      when Hash    then !raw.empty?
+      else              true
+      end
+    end
+
     # Python's type name for an AnyValue operand in a path error.
     private def self.path_operand_name(value : KrikriJinja::AnyValue) : String
       case raw = value.raw
@@ -1848,8 +2013,17 @@ module Krikri
     # string - is CPython's "incomplete format" (issue #3836), raised
     # before the divisor is ever looked at. A mapping key ('%(...)') is
     # skipped over: whether the divisor is a mapping is a separate
-    # question from whether a conversion exists.
-    private def self.divisibleby_format_scan(text : String) : Symbol
+    # question from whether a conversion exists. A conversion character
+    # CPython does not implement (issue #3837) is returned as
+    # {char, index} - the character and its codepoint index - for the
+    # caller to raise CPython's "unsupported format character" wording.
+    # A '*' width/precision consumes the single divisor before CPython
+    # reaches that check (its argument fetch fails with "not enough
+    # arguments for format string" first), so those specs keep the plain
+    # :conversion outcome; argument consumption is a separate root cause.
+    # The scan indexes codepoints, which is exactly the index CPython
+    # reports (its format string is a sequence of codepoints).
+    private def self.divisibleby_format_scan(text : String) : Symbol | NamedTuple(char: Char, index: Int32)
       i = 0
       while i < text.size
         if text[i] != '%'
@@ -1866,8 +2040,10 @@ module Krikri
         while i < text.size && "#0- +".includes?(text[i])
           i += 1
         end
+        star = false
         if i < text.size && text[i] == '*'
           i += 1
+          star = true
         else
           while i < text.size && text[i].ascii_number?
             i += 1
@@ -1877,6 +2053,7 @@ module Krikri
           i += 1
           if i < text.size && text[i] == '*'
             i += 1
+            star = true
           else
             while i < text.size && text[i].ascii_number?
               i += 1
@@ -1885,9 +2062,25 @@ module Krikri
         end
         i += 1 if i < text.size && "hlL".includes?(text[i])
         return :incomplete if i >= text.size
+        return :conversion if star
+        # CPython's implemented conversion characters: the switch in
+        # Objects/unicodeobject.c's unicode_format_arg_format.
+        return {char: text[i], index: i} unless "diouxXeEfFgGcrsa".includes?(text[i])
         return :conversion
       end
       :none
+    end
+
+    # CPython's wording for a conversion character it does not implement
+    # (the default case of Objects/unicodeobject.c's
+    # unicode_format_arg_format): the character prints verbatim between
+    # 31 and 126 and as '?' outside that range, the codepoint follows as
+    # bare lowercase hex, and the index counts codepoints from the
+    # format string's start.
+    private def self.divisibleby_unsupported_format_message(char : Char, index : Int32) : String
+      codepoint = char.ord
+      display = (31 <= codepoint && codepoint <= 126) ? char : '?'
+      "unsupported format character '#{display}' (0x#{codepoint.to_s(16)}) at index #{index}"
     end
 
     private def self.divisibleby_truthy?(raw_value : KrikriJinja::AnyValue,
@@ -1898,7 +2091,13 @@ module Krikri
       value = raw_value.raw
       if value.is_a?(String) || value.is_a?(KrikriJinja::Markup)
         text = value.is_a?(KrikriJinja::Markup) ? value.value : value.as(String)
-        case divisibleby_format_scan(text)
+        scan = divisibleby_format_scan(text)
+        if scan.is_a?(NamedTuple(char: Char, index: Int32))
+          unsupported = scan.as(NamedTuple(char: Char, index: Int32))
+          raise KrikriJinja::TemplateError.new(
+            divisibleby_unsupported_format_message(unsupported[:char], unsupported[:index]), 0)
+        end
+        case scan
         when :incomplete
           raise KrikriJinja::TemplateError.new("incomplete format", 0)
         when :none
@@ -2254,7 +2453,7 @@ module Krikri
 
       {"any", "all"}.each do |test_name|
         KrikriJinja.register_default_test(test_name) do |value, _args, _kwargs, _ctx|
-          items = any_all_items(test_name, jsonify_deferred(value), value.ansible_tagged?)
+          items = any_all_items(test_name, jsonify_test_operand(value), value.ansible_tagged?)
           test_name == "any" ? items.any? { |item| py_truthy(item) } : items.all? { |item| py_truthy(item) }
         end
       end
@@ -2275,8 +2474,8 @@ module Krikri
           # Python evaluates set(a) before set(b) in `set(a) <= set(b)`,
           # so the tested value is iterated first: when both operands are
           # non-iterable, real reports the value's own TypeError.
-          left_items = set_test_items(test_name, jsonify_deferred(value), value.ansible_tagged?)
-          other = set_test_items(test_name, jsonify_deferred(first), first.ansible_tagged?)
+          left_items = set_test_items(test_name, jsonify_test_operand(value), value.ansible_tagged?)
+          other = set_test_items(test_name, jsonify_test_operand(first), first.ansible_tagged?)
           left_items.all? { |item| other.includes?(item) }
         end
       end
@@ -2287,13 +2486,15 @@ module Krikri
             raise_plugin_failure("test", "ansible.builtin.#{test_name}",
               "issuperset() missing 1 required positional argument: 'b'")
           end
-          target = set_test_items(test_name, jsonify_deferred(value), value.ansible_tagged?)
-          arg = set_test_items(test_name, jsonify_deferred(first), first.ansible_tagged?)
+          target = set_test_items(test_name, jsonify_test_operand(value), value.ansible_tagged?)
+          arg = set_test_items(test_name, jsonify_test_operand(first), first.ansible_tagged?)
           arg.all? { |item| target.includes?(item) }
         end
       end
 
       # `contains(item)`: Python's `item in value` for the value's shape.
+      # Python checks arity before the body runs (issue #3860), so a bare
+      # `is contains()` fails here regardless of the container's shape.
       # Against a string value Python requires a string needle (issue
       # #3826): every other needle type raises the builtin's TypeError
       # wording as the test plugin's failure, and a bigint-sentinel
@@ -2302,9 +2503,13 @@ module Krikri
       # (issue #3827), and a bigint-sentinel value is an int on the wire,
       # so it raises the same wording before the string branch.
       KrikriJinja.register_default_test("contains") do |value, args, _kwargs, _ctx|
+        if args.empty?
+          raise_plugin_failure("test", "ansible.builtin.contains",
+            "contains() missing 1 required positional argument: 'value'")
+        end
         other_any = args[0]? || KrikriJinja::AnyValue.new(nil)
-        json_value = jsonify_deferred(value)
-        other = jsonify_deferred(other_any)
+        json_value = jsonify_test_operand(value)
+        other = jsonify_test_operand(other_any)
         tagged = value.ansible_tagged?
         raw = json_value.raw
         if raw.is_a?(String) && Krikri.bigint_digits(raw)
@@ -2407,7 +2612,8 @@ module Krikri
       # scheme (`//host/x` and `'http://x:abc/'` are URLs - a bogus port
       # is only noticed lazily by urlparse's `.port` - while
       # `mailto:a@b` is not). A `schemes` argument filters membership the
-      # Python way (`x.scheme in schemes`).
+      # Python way (`not schemes or x.scheme in schemes`), so a falsy
+      # argument skips the check.
       {"uri", "urn", "url"}.each do |name|
         KrikriJinjaFilters.register_json_test(name) do |value, args, kwargs|
           KrikriJinjaFilters.uri_test(name, value, args[0]? || kwargs["schemes"]?)
@@ -3092,9 +3298,25 @@ module Krikri
           # INTEGER index, so ansible's marker hint names that miss
           # unquoted ("object of type 'list' has no attribute 1") while
           # an attribute name keeps its quotes (live-verified vs 2.21.6).
+          # The hint is built for a TRUTHY name only: the falsy 0 index
+          # reaches jinja's own "has no element" wording naming the
+          # owner's runtime class, and the index prints as its int repr
+          # ('01' -> 1) (live-verified vs 2.21.6, issue #3824).
           if missing_part.matches?(/\A\d+\z/)
-            hint = Krikri::AttributeMissWording.attribute_miss_repr_wording(
-              KrikriJinja.type_label(owner), missing_part)
+            if index = missing_part.to_i64?
+              hint = if index.zero?
+                       Krikri::AttributeMissWording.integer_index_miss_element_wording(
+                         KrikriJinja.type_label(owner))
+                     else
+                       Krikri::AttributeMissWording.attribute_miss_repr_wording(
+                         KrikriJinja.type_label(owner), index.to_s)
+                     end
+            else
+              # An index past Int64 stays truthy; Python's bignum repr is
+              # the segment's own digits.
+              hint = Krikri::AttributeMissWording.attribute_miss_repr_wording(
+                KrikriJinja.type_label(owner), missing_part)
+            end
             context.undefined_named(missing_part, hint)
           else
             context.missing_attribute(owner, missing_part)
@@ -3393,11 +3615,17 @@ module Krikri
           found = if (index = integer_attr) && item.raw.is_a?(Hash)
                     # A dict handed to the filter is ansible's lazy container,
                     # and its integer lookup missing is Jinja's getitem
-                    # fallback: the marker names the CONTAINER's internal
-                    # class and says "has no element N" (live-verified vs
-                    # 2.21.6, issue #2805).
-                    context.undefined_named(index.to_s,
-                      "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element #{index}")
+                    # fallback: the marker's "has no attribute" hint is only
+                    # built for a TRUTHY index, so the falsy 0 names the
+                    # CONTAINER's internal class with "has no element 0"
+                    # while a truthy index keeps the attribute wording
+                    # (live-verified vs 2.21.6, issues #2805 and #3824).
+                    hint = if index.zero?
+                             Krikri::AttributeMissWording.integer_index_miss_element_wording("dict")
+                           else
+                             Krikri::AttributeMissWording.attribute_miss_repr_wording("dict", index.to_s)
+                           end
+                    context.undefined_named(index.to_s, hint)
                   elsif integer_attr.nil? && !attribute.raw.is_a?(String)
                     # A non-string attribute (a list, say) is ONE getitem
                     # segment whose own repr goes into the miss hint unquoted:
@@ -3532,18 +3760,6 @@ module Krikri
           raise_plugin_failure("filter", "ansible.builtin.comment", detail,
             offending: offending, help_text: "Available styles: plain, erlang, c, cblock, xml")
         end
-        # Real's comment calls str.replace on its operand, so a container
-        # fails with the operand's own class rather than being stringified
-        # into this engine's internals (issue #2870). A wide int travels as
-        # a BIGINT_SENTINEL_PREFIX string but is still a Python int, which
-        # real reports the same way (issue #3041).
-        text = if (raw = value.raw.as?(String)) && !Krikri.bigint_digits(raw)
-                 raw
-               else
-                 raise KrikriJinja::TemplateError.new(
-                   PluginFailure.message("filter", "ansible.builtin.comment",
-                     "'#{lazy_container_simple_name(value)}' object has no attribute 'replace'"), 0)
-               end
         beginning_default, decoration_default, ending_default = case style
                                                                 when "erlang" then {"", "% ", ""}
                                                                 when "c"      then {"", "// ", ""}
@@ -3558,8 +3774,26 @@ module Krikri
         ending = kwargs["end"]?.try { |arg| arg.as_s? || py_str(arg) } || ending_default
         prefix = kwargs["prefix"]?.try { |arg| arg.as_s? || py_str(arg) } || prepostfix.rstrip
         postfix = kwargs["postfix"]?.try { |arg| arg.as_s? || py_str(arg) } || prepostfix.rstrip
-        prefix_count = (kwargs["prefix_count"]?.try(&.as_i?) || 1_i64).clamp(0_i64, Int32::MAX.to_i64).to_i32
-        postfix_count = (kwargs["postfix_count"]?.try(&.as_i?) || 1_i64).clamp(0_i64, Int32::MAX.to_i64).to_i32
+        # Real evaluates the counts in source order -- int(prefix_count)
+        # inside `if p['prefix']:`, then text.replace, then
+        # range(postfix_count) -- so a falsy prefix skips prefix_count's
+        # conversion entirely and a container operand fails after the
+        # prefix count but before the postfix one (issue #3815).
+        prefix_raw = kwargs["prefix"]? || JSON::Any.new(prepostfix.rstrip)
+        prefix_count = comment_prefix_count(prefix_raw, kwargs["prefix_count"]?)
+        # Real's comment calls str.replace on its operand, so a container
+        # fails with the operand's own class rather than being stringified
+        # into this engine's internals (issue #2870). A wide int travels as
+        # a BIGINT_SENTINEL_PREFIX string but is still a Python int, which
+        # real reports the same way (issue #3041).
+        text = if (raw = value.raw.as?(String)) && !Krikri.bigint_digits(raw)
+                 raw
+               else
+                 raise KrikriJinja::TemplateError.new(
+                   PluginFailure.message("filter", "ansible.builtin.comment",
+                     "'#{lazy_container_simple_name(value)}' object has no attribute 'replace'"), 0)
+               end
+        postfix_count = comment_postfix_count(kwargs["postfix_count"]?)
 
         str_beginning = beginning.empty? ? "" : "#{beginning}#{newline}"
         str_prefix = if prefix.empty?
@@ -4239,20 +4473,43 @@ module Krikri
         end
       end
 
-      # `subelements(obj, 'key', skip_missing=false)`: [element, subelement]
-      # pairs, the filter form of `with_subelements`. A list of field names
-      # descends through nested elements; a missing key raises unless
-      # skip_missing is set.
+      # `subelements(obj, subelements, skip_missing=false)`: [element,
+      # subelement] pairs, the filter form of `with_subelements`. A list of
+      # field names descends through nested elements; a missing key raises
+      # unless skip_missing is set. Real calls core.py's function through
+      # CPython, whose binding refuses a keyword the signature does not have
+      # - or one colliding with a positional - before the body runs; the
+      # piped value fills `obj`, so `obj=` is a collision, never a field
+      # alias (issue #3806).
       KrikriJinjaFilters.register_json_filter("subelements") do |value, args, kwargs|
-        field_spec = args[0]? || kwargs["subelements"]? || kwargs["subfields"]? ||
+        kwargs.each do |key, _|
+          case key
+          when "obj"
+            subelements_failure("subelements() got multiple values for argument 'obj'")
+          when "subelements"
+            subelements_failure("subelements() got multiple values for argument 'subelements'") if args.size >= 1
+          when "skip_missing"
+            subelements_failure("subelements() got multiple values for argument 'skip_missing'") if args.size >= 2
+          else
+            subelements_failure("subelements() got an unexpected keyword argument '#{key}'")
+          end
+        end
+        if args.size > 2
+          subelements_failure(
+            "subelements() takes from 2 to 3 positional arguments but #{args.size + 1} were given")
+        end
+        field_spec = args[0]? || kwargs["subelements"]? ||
                      subelements_failure("subelements() missing 1 required positional argument: 'subelements'")
-        fields = subelements_fields(field_spec)
-        skip_missing = py_truthy(args[1]? || kwargs["skip_missing"]? || JSON::Any.new(false))
+        # Real's filter body checks the obj type before the field spec, so an
+        # invalid obj wins even when the field is also invalid (issue #3807:
+        # `'x' | subelements(5)` reports the obj refusal, not the field one).
         element_list = case raw = value.raw
                        when Hash  then raw.values
                        when Array then raw
                        else            subelements_failure("obj must be a list of dicts or a nested dict")
                        end
+        fields = subelements_fields(field_spec)
+        skip_missing = py_truthy(args[1]? || kwargs["skip_missing"]? || JSON::Any.new(false))
         results = [] of JSON::Any
         element_list.each do |element|
           values = element
@@ -4380,7 +4637,15 @@ module Krikri
 
       {"lists_mergeby", "list_mergeby"}.each do |filter_name|
         KrikriJinjaFilters.register_json_filter(filter_name) do |value, args, kwargs|
-          raise KrikriJinja::TemplateError.new("lists_mergeby: missing merge key argument", 0) if args.empty?
+          if kwargs.keys.any? { |key| !{"recursive", "list_merge"}.includes?(key) }
+            raise_plugin_failure("filter", "community.general.lists_mergeby",
+              "'recursive' and 'list_merge' are the only valid keyword arguments.")
+          end
+          # Upstream (community.general lists_mergeby.py) raises
+          # AnsibleFilterError("At least one list and index are needed.")
+          # when len(terms) < 2 - the piped list alone is one term with
+          # no merge key (issue #3804).
+          raise KrikriJinja::TemplateError.new("At least one list and index are needed.", 0) if args.empty?
           VariableSubstitutor::FilterCore.lists_mergeby(
             [value] + args[0..-2], py_str(args[-1]),
             py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
@@ -4819,16 +5084,19 @@ module Krikri
       # FilterEngine-side registrations do.
       KrikriJinjaFilters.register_json_filter("ansible.utils.ipaddr") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
+        reject_utils_unknown_kwargs!("ipaddr", kwargs)
         IpAddrCore.ipaddr(value, ipaddr_query_text(kwargs["query"]? || args[0]?))
       end
 
       KrikriJinjaFilters.register_json_filter("ansible.utils.ipv4") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
+        reject_utils_unknown_kwargs!("ipv4", kwargs)
         IpAddrCore.ipaddr(value, ipaddr_query_text(kwargs["query"]? || args[0]?), 4, "ipv4")
       end
 
       KrikriJinjaFilters.register_json_filter("ansible.utils.ipv6") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
+        reject_utils_unknown_kwargs!("ipv6", kwargs)
         IpAddrCore.ipaddr(value, ipaddr_query_text(kwargs["query"]? || args[0]?), 6, "ipv6")
       end
 
@@ -4839,11 +5107,13 @@ module Krikri
       # redirect; krikri's baked tables cannot follow that either way.
       KrikriJinjaFilters.register_json_filter("ansible.utils.ipsubnet") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        reject_utils_unknown_kwargs!("ipsubnet", kwargs)
         IpAddrCore.ipsubnet(value, ipaddr_query_text(kwargs["query"]? || args[0]?), ipaddr_query_text?(kwargs["index"]? || args[1]?))
       end
 
       KrikriJinjaFilters.register_json_filter("ansible.utils.ipmath") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        reject_utils_unknown_kwargs!("ipmath", kwargs)
         amount = (kwargs["amount"]? || args[0]?).try(&.as_i?)
         raise KrikriJinja::TemplateError.new("You must pass an integer for arithmetic", 0) unless amount
         IpAddrCore.ipmath(value, amount)
@@ -4851,6 +5121,7 @@ module Krikri
 
       KrikriJinjaFilters.register_json_filter("ansible.utils.next_nth_usable") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        reject_utils_unknown_kwargs!("next_nth_usable", kwargs)
         offset = (kwargs["offset"]? || args[0]?).try(&.as_i?)
         raise KrikriJinja::TemplateError.new("Must pass in an integer", 0) unless offset
         IpAddrCore.next_nth_usable(value, offset)
@@ -4858,6 +5129,7 @@ module Krikri
 
       KrikriJinjaFilters.register_json_filter("ansible.utils.previous_nth_usable") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        reject_utils_unknown_kwargs!("previous_nth_usable", kwargs)
         offset = (kwargs["offset"]? || args[0]?).try(&.as_i?)
         raise KrikriJinja::TemplateError.new("Must pass in an integer", 0) unless offset
         IpAddrCore.previous_nth_usable(value, offset)
@@ -4865,16 +5137,19 @@ module Krikri
 
       KrikriJinjaFilters.register_json_filter("ansible.utils.network_in_network") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        reject_utils_unknown_kwargs!("network_in_network", kwargs)
         IpAddrCore.network_in_network(value, kwargs["test"]? || args[0]? || JSON::Any.new(nil))
       end
 
       KrikriJinjaFilters.register_json_filter("ansible.utils.network_in_usable") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        reject_utils_unknown_kwargs!("network_in_usable", kwargs)
         IpAddrCore.network_in_usable(value, kwargs["test"]? || args[0]? || JSON::Any.new(nil))
       end
 
       KrikriJinjaFilters.register_json_filter("ansible.utils.ip4_hex") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        reject_utils_unknown_kwargs!("ip4_hex", kwargs)
         IpAddrCore.ip4_hex(value, ipaddr_query_text(kwargs["delimiter"]? || args[0]?))
       end
 
@@ -4883,6 +5158,7 @@ module Krikri
       # the text the core parses (same treatment ip4_hex gets).
       KrikriJinjaFilters.register_json_filter("ansible.utils.nthhost") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        reject_utils_unknown_kwargs!("nthhost", kwargs)
         IpAddrCore.nthhost(value, ipaddr_query_text(kwargs["query"]? || args[0]?))
       end
 
@@ -4892,6 +5168,7 @@ module Krikri
       # stays unknown, exactly like ipaddr (#134).
       KrikriJinjaFilters.register_json_filter("ansible.utils.ipwrap") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
+        reject_utils_unknown_kwargs!("ipwrap", kwargs)
         IpAddrCore.ipwrap(value, ipaddr_query_text(kwargs["query"]? || args[0]?))
       end
 
@@ -4992,7 +5269,16 @@ module Krikri
           # BigJson, not plain JSON.parse: Python's json.loads accepts bare
           # `NaN`/`Infinity`/`-Infinity` and ints wider than Int64 (issue
           # #3111).
-          Krikri::BigJson.parse(text, escape_user_strings: true)
+          parsed = Krikri::BigJson.parse(text, escape_user_strings: true)
+          # A parse that SUCCEEDS still owes the decoder stage its
+          # refusal: raw invalid-UTF-8 bytes and their surrogateescape
+          # twins scan through any JSON parser (issue #3853).
+          if refusal = Krikri::PyJson.from_json_refusal(text)
+            raise KrikriJinja::TemplateError.new(
+              PluginFailure.message("filter", "ansible.builtin.from_json",
+                refusal), 0)
+          end
+          parsed
         rescue ex : Krikri::BigJson::NestingTooDeepError
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.from_json",

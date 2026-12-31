@@ -144,14 +144,13 @@ module Krikri
   # real marker character here, not through the YAML escape pass).
   def self.escape_decoded_user_text(text : String) : String
     return text unless text.includes?('\u{E000}') || text.includes?('\u{E001}') ||
-                       text.includes?('\u{E002}')
+                       text.includes?('\u{E002}') || text.includes?('\u{0}')
     chars = text.chars
     String.build(text.size) do |io|
       i = 0
       size = chars.size
       while i < size
-        if i + 2 < size && chars[i] == '\u{E000}' && chars[i + 1] == '\u{E000}' &&
-           chars[i + 2].in?('0', '1', '2', 'N')
+        if wire_escape_token_at?(chars, i)
           io << chars[i] << chars[i + 1] << chars[i + 2]
           i += 3
           next
@@ -160,11 +159,17 @@ module Krikri
         when '\u{E000}' then io << USER_ESCAPE_E000
         when '\u{E001}' then io << USER_ESCAPE_E001
         when '\u{E002}' then io << USER_ESCAPE_E002
+        when '\u{0}'    then io << USER_ESCAPE_NUL
         else                 io << ch
         end
         i += 1
       end
     end
+  end
+
+  private def self.wire_escape_token_at?(chars : Array(Char), i : Int32) : Bool
+    i + 2 < chars.size && chars[i] == '\u{E000}' && chars[i + 1] == '\u{E000}' &&
+      chars[i + 2].in?('0', '1', '2', 'N')
   end
 
   # Restores escape tokens to their original characters. Applied once at
@@ -1295,8 +1300,9 @@ module Krikri
   # int(str) accepts optional surrounding Unicode whitespace, an optional
   # sign, any Unicode decimal digit, and single underscores BETWEEN digits
   # (int('١٢') == 12, int('\u00a01') == 1; int('_1')/int('1_')/int('1__0')
-  # are ValueErrors).
-  private def self.python_int_from_string(text : String) : {Int128?, String?}
+  # are ValueErrors). The error text carries the operand verbatim; callers
+  # that need a proper Python repr of it re-render it themselves.
+  def self.python_int_from_string(text : String) : {Int128?, String?}
     stripped = text.strip { |char| python_int_whitespace?(char) }
     body = stripped
     if body.starts_with?('+') || body.starts_with?('-')

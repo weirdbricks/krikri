@@ -1,0 +1,20 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ [{'0':'x'}] | map(attribute='0') | list }}"
+      ignore_errors: true
+
+    - name: the same miss through sum
+      debug:
+        msg: "{{ [{'0':'x'}] | sum(attribute='0') }}"
+      ignore_errors: true
+
+    - name: a nested numeric segment over the mapping
+      debug:
+        msg: "{{ [{'a':{'0':'x'}}] | map(attribute='a.0') | list }}"
+      ignore_errors: true
+
+    - name: a working integer index still indexes
+      debug:
+        msg: "{{ [[1,2],[3,4]] | map(attribute='0') | list }}"
