@@ -204,6 +204,14 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
       result = filter_batch2_jinja_render("{{ [{'a': [1]}] | subelements(5) }}")
       result.must_include("subelements must be a list or a string")
     end
+
+    it "keeps list-form field items' Python types for dict lookup" do
+      filter_batch2_jinja_render("{{ [{1: [9]}] | subelements([1]) }}").must_equal("[[{1: [9]}, 9]]")
+      filter_batch2_jinja_render("{{ [{1: [9]}] | subelements([True]) }}").must_equal("[[{1: [9]}, 9]]")
+      filter_batch2_jinja_render("{{ [{True: [9]}] | subelements([1]) }}").must_equal("[[{True: [9]}, 9]]")
+      filter_batch2_jinja_render("{{ [{'1': [9]}] | subelements([1]) }}")
+        .must_include("could not find 1 key in iterated item {'1': [9]}")
+    end
   end
 
   describe "trivial aliases (P2.13)" do

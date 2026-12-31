@@ -919,13 +919,28 @@ module Krikri
       end
     end
 
+    # A Python dict's non-string key lives in the string-keyed JSON model
+    # under the engine's marker encoding; try the same type-preserving form
+    # and the True/1 alias real Python dicts resolve.
+    private def self.subelements_field_key(hash : Hash(String, JSON::Any), field : JSON::Any) : String?
+      key = KrikriJinja.from_json_any(field)
+      candidates = [KrikriJinja.dict_key(key)]
+      if alternate = KrikriJinja.dict_key_alt(key)
+        candidates << alternate
+      end
+      if string_alt = KrikriJinja.dict_key_string_alt(key)
+        candidates << string_alt
+      end
+      candidates.find { |candidate| hash.has_key?(candidate) }
+    end
+
     # Python's `values[subelement]`: a string field keys a mapping, while a
     # sequence indexes with an integer (and a missing mapping key is the only
     # subscript failure skip_missing swallows).
     private def self.subelements_child(values : JSON::Any, field : JSON::Any,
                                        skip_missing : Bool) : JSON::Any?
       if hash = values.raw.as?(Hash(String, JSON::Any))
-        if (key = field.as_s?) && hash.has_key?(key)
+        if key = subelements_field_key(hash, field)
           return hash[key]
         end
         return nil if skip_missing
