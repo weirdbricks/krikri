@@ -82,24 +82,12 @@ module Krikri
     # Unreachable result shape for a staging-dir refusal on a lazy upload:
     # the pre-upload pass already books any exception as UNREACHABLE, and
     # per-task/loop paths must produce the same result so other hosts go on.
-    def self.staging_refusal_unreachable_result(ex : Exception, _vars : Hash(String, JSON::Any)?, _host : Host) : JSON::Any
-      detail = ex.message.to_s.strip
-      JSON.parse({
-        "changed"     => false,
-        "msg"         => "Task failed: #{detail}",
-        "stderr"      => detail,
-        "unreachable" => true,
-      }.to_json)
+    def self.staging_refusal_unreachable_result(ex : PluginStagingRefusalError, _vars : Hash(String, JSON::Any)?, _host : Host) : JSON::Any
+      staging_verdict_unreachable_result(ex)
     end
 
     def self.remote_staging_unreachable_result(ex : SSHManager::RemoteStagingFailureError, _vars : Hash(String, JSON::Any)?, _host : Host) : JSON::Any
-      detail = ex.message.to_s.strip
-      JSON.parse({
-        "changed"     => false,
-        "msg"         => "Task failed: #{detail}",
-        "stderr"      => detail,
-        "unreachable" => true,
-      }.to_json)
+      staging_verdict_unreachable_result(ex)
     end
 
     # A transfer failure's task result, classified by ansible-core's
@@ -122,14 +110,37 @@ module Krikri
     # Ansible's executor wraps every action exception in AnsibleTaskError, so
     # the result it books (the one register:/failed_when: reads) carries the
     # "Task failed: " prefix; the console path recomposes its own block from
-    # stderr instead of using this msg.
-    def self.transport_unreachable_result(detail : String, vars : Hash(String, JSON::Any)?, host : Host) : JSON::Any
+    # stderr instead of using this msg. The executor's inline transport
+    # rescues (async launch, batch resend, looped and raw steps) book the
+    # result without that wrap, so they ask for task_failed: false.
+    def self.transport_unreachable_result(detail : String, vars : Hash(String, JSON::Any)?, host : Host, task_failed : Bool = true) : JSON::Any
+      msg = SSHUnreachableMsg.unreachable_msg(detail, vars, host)
+      msg = "Task failed: #{msg}" if task_failed
+      unreachable_result(detail, msg)
+    end
+
+    # The single owner of the UNREACHABLE result dict (issue #3724): every
+    # unreachable booking - the two staging verdicts, the transport failure
+    # and the executor's inline transport rescues - routes through here, so
+    # the shape (changed/msg/stderr/unreachable, in this order) cannot drift
+    # between sites again.
+    private def self.unreachable_result(detail : String, msg : String) : JSON::Any
       JSON.parse({
         "changed"     => false,
-        "msg"         => "Task failed: #{SSHUnreachableMsg.unreachable_msg(detail, vars, host)}",
+        "msg"         => msg,
         "stderr"      => detail,
         "unreachable" => true,
       }.to_json)
+    end
+
+    # Both staging verdicts - the local hardening refusal and the remote
+    # staging command's failure - are the controller's or the target's own
+    # words from a host that answered, never a transport error, so the
+    # detail is embedded raw under the "Task failed: " wrap with no ssh
+    # lead (the #3725 wording choice).
+    private def self.staging_verdict_unreachable_result(ex : PluginStagingRefusalError | SSHManager::RemoteStagingFailureError) : JSON::Any
+      detail = ex.message.to_s.strip
+      unreachable_result(detail, "Task failed: #{detail}")
     end
 
     # Whether *plugin_name* is an externally supplied module plugin (issue

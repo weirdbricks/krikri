@@ -38,4 +38,49 @@ describe "Krikri::PluginManager unreachable result msg (plugin_manager_unreachab
     result["stderr"].as_s.must_equal("ssh: connect to host 127.0.0.1 port 1: Connection refused")
     result["unreachable"].as_bool.must_equal(true)
   end
+
+  # Issue #3724: the UNREACHABLE result dict has one owner (the private
+  # unreachable_result builder); these pin each public seam's exact shape so
+  # the wording and key set cannot drift between the staging verdicts, the
+  # transport failure and the executor's inline rescues again.
+  it "books a staging-dir refusal with the raw refusal detail under Task failed:" do
+    host = Krikri::Host.new("h-staging-refusal")
+    detail = "Refusing to use plugin staging dir /tmp/krikri-staging on h-staging-refusal: foreign-owned"
+    ex = Krikri::PluginStagingRefusalError.new(detail)
+
+    result = Krikri::PluginManager.staging_refusal_unreachable_result(ex, nil, host)
+
+    result.as_h.keys.must_equal(["changed", "msg", "stderr", "unreachable"])
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Task failed: #{detail}")
+    result["stderr"].as_s.must_equal(detail)
+    result["unreachable"].as_bool.must_equal(true)
+  end
+
+  it "books a remote staging failure with the same shape as the local refusal" do
+    host = Krikri::Host.new("h-remote-staging")
+    ex = Krikri::SSHManager::RemoteStagingFailureError.new("mkdir: cannot create directory '/tmp/x': Read-only file system")
+
+    result = Krikri::PluginManager.remote_staging_unreachable_result(ex, nil, host)
+
+    result.as_h.keys.must_equal(["changed", "msg", "stderr", "unreachable"])
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Task failed: #{ex.message}")
+    result["stderr"].as_s.must_equal(ex.message)
+    result["unreachable"].as_bool.must_equal(true)
+  end
+
+  it "omits the Task failed: prefix for the executor's inline transport rescues" do
+    host = Krikri::Host.new("h-bare-transport")
+    host.vars["ansible_pipelining"] = JSON::Any.new(false)
+    detail = "ssh: connect to host 127.0.0.1 port 22: Connection refused"
+
+    result = Krikri::PluginManager.transport_unreachable_result(detail, host.vars, host, task_failed: false)
+
+    result.as_h.keys.must_equal(["changed", "msg", "stderr", "unreachable"])
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Failed to connect to the host via ssh: #{detail}")
+    result["stderr"].as_s.must_equal(detail)
+    result["unreachable"].as_bool.must_equal(true)
+  end
 end
