@@ -2460,6 +2460,7 @@ test/fixtures/divergence/3820-map-unknown-kwargs/	divergence-case	corpus:3820-ma
 test/fixtures/divergence/3821-sum-positional-attribute/	divergence-case	corpus:3821-sum-positional-attribute	pending	-	-	-	-	-
 test/fixtures/divergence/3822-sum-attribute-none/	divergence-case	corpus:3822-sum-attribute-none	pending	-	-	-	-	-
 test/fixtures/divergence/3823-sort-numeric-path-index/	divergence-case	corpus:3823-sort-numeric-path-index	pending	-	-	-	-	-
+test/fixtures/divergence/3824-numeric-attribute-miss-wording/	divergence-case	corpus:3824-numeric-attribute-miss-wording	pending	-	-	-	-	-
 test/fixtures/divergence/3825-contains-dict-keys/	divergence-case	corpus:3825-contains-dict-keys	pending	-	-	-	-	-
 test/fixtures/divergence/3826-contains-string-needle-typeerror/	divergence-case	corpus:3826-contains-string-needle-typeerror	pending	-	-	-	-	-
 test/fixtures/divergence/3827-contains-non-iterable/	divergence-case	corpus:3827-contains-non-iterable	pending	-	-	-	-	-
@@ -4538,6 +4539,7 @@ test/integration/divergence_cases/3820-map-unknown-kwargs.cr	divergence-case	cor
 test/integration/divergence_cases/3821-sum-positional-attribute.cr	divergence-case	corpus:3821-sum-positional-attribute	pending	-	-	-	-	-
 test/integration/divergence_cases/3822-sum-attribute-none.cr	divergence-case	corpus:3822-sum-attribute-none	pending	-	-	-	-	-
 test/integration/divergence_cases/3823-sort-numeric-path-index.cr	divergence-case	corpus:3823-sort-numeric-path-index	pending	-	-	-	-	-
+test/integration/divergence_cases/3824-numeric-attribute-miss-wording.cr	divergence-case	corpus:3824-numeric-attribute-miss-wording	pending	-	-	-	-	-
 test/integration/divergence_cases/3825-contains-dict-keys.cr	divergence-case	corpus:3825-contains-dict-keys	pending	-	-	-	-	-
 test/integration/divergence_cases/3826-contains-string-needle-typeerror.cr	divergence-case	corpus:3826-contains-string-needle-typeerror	pending	-	-	-	-	-
 test/integration/divergence_cases/3827-contains-non-iterable.cr	divergence-case	corpus:3827-contains-non-iterable	pending	-	-	-	-	-

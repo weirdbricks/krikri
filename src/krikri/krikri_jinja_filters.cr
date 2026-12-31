@@ -3208,9 +3208,25 @@ module Krikri
           # INTEGER index, so ansible's marker hint names that miss
           # unquoted ("object of type 'list' has no attribute 1") while
           # an attribute name keeps its quotes (live-verified vs 2.21.6).
+          # The hint is built for a TRUTHY name only: the falsy 0 index
+          # reaches jinja's own "has no element" wording naming the
+          # owner's runtime class, and the index prints as its int repr
+          # ('01' -> 1) (live-verified vs 2.21.6, issue #3824).
           if missing_part.matches?(/\A\d+\z/)
-            hint = Krikri::AttributeMissWording.attribute_miss_repr_wording(
-              KrikriJinja.type_label(owner), missing_part)
+            if index = missing_part.to_i64?
+              hint = if index.zero?
+                       Krikri::AttributeMissWording.integer_index_miss_element_wording(
+                         KrikriJinja.type_label(owner))
+                     else
+                       Krikri::AttributeMissWording.attribute_miss_repr_wording(
+                         KrikriJinja.type_label(owner), index.to_s)
+                     end
+            else
+              # An index past Int64 stays truthy; Python's bignum repr is
+              # the segment's own digits.
+              hint = Krikri::AttributeMissWording.attribute_miss_repr_wording(
+                KrikriJinja.type_label(owner), missing_part)
+            end
             context.undefined_named(missing_part, hint)
           else
             context.missing_attribute(owner, missing_part)
@@ -3509,11 +3525,17 @@ module Krikri
           found = if (index = integer_attr) && item.raw.is_a?(Hash)
                     # A dict handed to the filter is ansible's lazy container,
                     # and its integer lookup missing is Jinja's getitem
-                    # fallback: the marker names the CONTAINER's internal
-                    # class and says "has no element N" (live-verified vs
-                    # 2.21.6, issue #2805).
-                    context.undefined_named(index.to_s,
-                      "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element #{index}")
+                    # fallback: the marker's "has no attribute" hint is only
+                    # built for a TRUTHY index, so the falsy 0 names the
+                    # CONTAINER's internal class with "has no element 0"
+                    # while a truthy index keeps the attribute wording
+                    # (live-verified vs 2.21.6, issues #2805 and #3824).
+                    hint = if index.zero?
+                             Krikri::AttributeMissWording.integer_index_miss_element_wording("dict")
+                           else
+                             Krikri::AttributeMissWording.attribute_miss_repr_wording("dict", index.to_s)
+                           end
+                    context.undefined_named(index.to_s, hint)
                   elsif integer_attr.nil? && !attribute.raw.is_a?(String)
                     # A non-string attribute (a list, say) is ONE getitem
                     # segment whose own repr goes into the miss hint unquoted:

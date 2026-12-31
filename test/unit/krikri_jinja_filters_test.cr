@@ -80,6 +80,64 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ [[2,3],[1,4]] | sort(attribute='1,0') | list }}").must_equal("[[2, 3], [1, 4]]")
   end
 
+  # issue #3824: the all-digit segment is an INTEGER index, and ansible's
+  # Marker builds its "has no attribute" hint only for a TRUTHY name - the
+  # falsy 0 index falls through to jinja's own "has no element" wording,
+  # which names the owner's runtime class (the lazy containers for the
+  # dict/list owners). Live-verified vs ansible-core 2.21.6.
+  it "words a falsy numeric attribute miss as a missing element" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object has no element 0") do
+      render("{{ [{'0':'x'}] | map(attribute='0') | list }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_LIST_TYPE} object has no element 0") do
+      render("{{ [[]] | map(attribute='0') | list }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object has no element 0") do
+      render("{{ [{'0':'x'}] | sum(attribute='0') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object has no element 0") do
+      render("{{ [{'a':{'0':'x'}}] | map(attribute='a.0') | list }}")
+    end
+    # A truthy index keeps the attribute wording, and the index prints as
+    # its int repr ('01' -> 1, live-verified vs 2.21.6).
+    assert_raises_message(KrikriJinja::TemplateError,
+      "object of type 'dict' has no attribute 1") do
+      render("{{ [{'0':'x'}] | map(attribute='1') | list }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "object of type 'dict' has no attribute 1") do
+      render("{{ [{'0':'x'}] | map(attribute='01') | list }}")
+    end
+    # The untagged-scalar owners keep jinja's own element wording too.
+    assert_raises_message(KrikriJinja::TemplateError,
+      "str object has no element 0") do
+      render("{{ [''] | map(attribute='0') | list }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "None has no element 0") do
+      render("{{ [None] | map(attribute='0') | list }}")
+    end
+    # Non-numeric misses and the working integer index are untouched.
+    assert_raises_message(KrikriJinja::TemplateError,
+      "has no attribute 'n'") do
+      render("{{ [{'a':1}] | map(attribute='n') | list }}")
+    end
+    render("{{ [[1,2]] | map(attribute='0') | list }}").must_equal("[1]")
+    # groupby's INTEGER attribute over a dict misses the same way.
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object has no element 0") do
+      render("{{ [{'0':'x'}] | groupby(0) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "object of type 'dict' has no attribute 1") do
+      render("{{ [{'0':'x'}] | groupby(1) }}")
+    end
+  end
+
   # issue #3821: jinja's sync_do_sum(environment, iterable, attribute=None,
   # start=0) binds positionals left-to-right, so sum('a') sums the 'a'
   # attribute and sum('a', 5) starts at 5.
