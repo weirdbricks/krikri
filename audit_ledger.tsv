@@ -2332,6 +2332,7 @@ test/fixtures/divergence/3651-path-test-lstat-semantics/	divergence-case	corpus:
 test/fixtures/divergence/3652-dict2items-unhashable-key-name/	divergence-case	corpus:3652-dict2items-unhashable-key-name	pending	-	-	-	-	-
 test/fixtures/divergence/3653-crypto-filter-type-message/	divergence-case	corpus:3653-crypto-filter-type-message	pending	-	-	-	-	-
 test/fixtures/divergence/3654-openssl-privatekey-info-args/	divergence-case	corpus:3654-openssl-privatekey-info-args	pending	-	-	-	-	-
+test/fixtures/divergence/3656-truthy-falsy-convert-bool/	divergence-case	corpus:3656-truthy-falsy-convert-bool	pending	-	-	-	-	-
 test/fixtures/divergence/3659-regex-match-type-ignored/	divergence-case	corpus:3659-regex-match-type-ignored	pending	-	-	-	-	-
 test/fixtures/divergence/3663-sort-multi-attribute/	divergence-case	corpus:3663-sort-multi-attribute	pending	-	-	-	-	-
 test/fixtures/divergence/3677-mountpoint-shellout-rescue/	divergence-case	corpus:3677-mountpoint-shellout-rescue	pending	-	-	-	-	-
@@ -4341,6 +4342,7 @@ test/integration/divergence_cases/3651-path-test-lstat-semantics.cr	divergence-c
 test/integration/divergence_cases/3652-dict2items-unhashable-key-name.cr	divergence-case	corpus:3652-dict2items-unhashable-key-name	pending	-	-	-	-	-
 test/integration/divergence_cases/3653-crypto-filter-type-message.cr	divergence-case	corpus:3653-crypto-filter-type-message	pending	-	-	-	-	-
 test/integration/divergence_cases/3654-openssl-privatekey-info-args.cr	divergence-case	corpus:3654-openssl-privatekey-info-args	pending	-	-	-	-	-
+test/integration/divergence_cases/3656-truthy-falsy-convert-bool.cr	divergence-case	corpus:3656-truthy-falsy-convert-bool	pending	-	-	-	-	-
 test/integration/divergence_cases/3659-regex-match-type-ignored.cr	divergence-case	corpus:3659-regex-match-type-ignored	pending	-	-	-	-	-
 test/integration/divergence_cases/3663-sort-multi-attribute.cr	divergence-case	corpus:3663-sort-multi-attribute	pending	-	-	-	-	-
 test/integration/divergence_cases/3677-mountpoint-shellout-rescue.cr	divergence-case	corpus:3677-mountpoint-shellout-rescue	pending	-	-	-	-	-

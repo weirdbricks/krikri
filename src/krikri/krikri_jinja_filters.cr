@@ -6,6 +6,7 @@ require "./filter_signatures"
 require "./python_repr"
 require "./no_else_undefined"
 require "./plugin_failure"
+require "./plugin_helpers/bool_conversion"
 require "./variable_substitutor/filter_core"
 require "./ipaddr_core"
 require "./crypto_filter_core"
@@ -562,6 +563,26 @@ module Krikri
           kwargs.transform_values { |arg| jsonify_deferred(arg) }
         )
       end
+    end
+
+    # test/core.py truthy(value, convert_bool=False) takes the flag either
+    # positionally or as the convert_bool keyword.
+    private def self.convert_bool_argument?(args : Array(JSON::Any), kwargs : Hash(String, JSON::Any)) : Bool
+      arg = args[0]? || kwargs["convert_bool"]?
+      arg ? py_truthy(arg) : false
+    end
+
+    # Real truthy() runs convert_bool.boolean() first when asked, catching its
+    # TypeError and falling back to plain Python truthiness, so an unparsed
+    # spelling like "maybe" stays truthy while "false"/"off"/"0" are false.
+    # boolean() only changes the verdict for recognized string spellings;
+    # numbers (0/1), bools, None and containers already match bool().
+    private def self.truthy_test(value : JSON::Any, convert_bool : Bool) : Bool
+      if convert_bool && (raw = value.raw).is_a?(String)
+        converted = PluginHelpers::BoolConversion.strict_string_value(raw)
+        return converted unless converted.nil?
+      end
+      py_truthy(value)
     end
 
     # Real Python/Jinja2 truthiness over JSON values: `false`, `0`, null,
@@ -1825,8 +1846,8 @@ module Krikri
 
       KrikriJinjaFilters.register_json_test("any") { |value, _args, _kwargs| (value.as_a? || [] of JSON::Any).any? { |item| py_truthy(item) } }
       KrikriJinjaFilters.register_json_test("all") { |value, _args, _kwargs| (value.as_a? || [] of JSON::Any).all? { |item| py_truthy(item) } }
-      KrikriJinjaFilters.register_json_test("truthy") { |value, _args, _kwargs| py_truthy(value) }
-      KrikriJinjaFilters.register_json_test("falsy") { |value, _args, _kwargs| !py_truthy(value) }
+      KrikriJinjaFilters.register_json_test("truthy") { |value, args, kwargs| truthy_test(value, convert_bool_argument?(args, kwargs)) }
+      KrikriJinjaFilters.register_json_test("falsy") { |value, args, kwargs| !truthy_test(value, convert_bool_argument?(args, kwargs)) }
 
       {"subset", "issubset"}.each do |test_name|
         KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
