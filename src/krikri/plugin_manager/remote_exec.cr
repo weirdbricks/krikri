@@ -315,7 +315,7 @@ module Krikri
       simple_names = plugin_names.map { |name| simple_plugin_name(name) }.uniq!
 
       drop_stale_plugin_beliefs(conn, simple_names)
-      upload_plugins_to_host(host, simple_names, conn)
+      upload_plugins_to_host(host, simple_names, conn, vars)
     end
 
     private def self.recover_missing_plugin!(host : Host, plugin_name : String, vars : Hash(String, JSON::Any)) : Nil
@@ -384,7 +384,7 @@ module Krikri
 
       return if @@uploaded_plugins[host_key]?.try(&.includes?(simple_name))
 
-      upload_plugins_to_host(host, [simple_name], conn)
+      upload_plugins_to_host(host, [simple_name], conn, vars)
     end
   end
 end

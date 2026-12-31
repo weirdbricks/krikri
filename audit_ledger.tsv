@@ -5686,6 +5686,7 @@ test/unit/redis_plugin_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/release_extract_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/release_workflow_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/remote_staging_owner_check_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/remote_staging_tmp_path_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/remote_term_forwarding_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/reserved_warning_collection_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/result_display_test.cr	test-unit	-	pending	-	-	-	-	-
@@ -5731,6 +5732,7 @@ test/unit/spawn_failure_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/sql_quoting_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/ssh_common_args_transport_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/ssh_connection_failure_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/ssh_manager_staging_failure_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/ssh_manager_timeout_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/ssh_pub_keys_facts_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/ssh_retries_daemon_test.cr	test-unit	-	pending	-	-	-	-	-

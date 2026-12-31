@@ -926,6 +926,10 @@ module Krikri
         detail.strip.starts_with?(PREFIX)
       end
 
+      def initialize(command : String, exit_code : Int32)
+        super("#{PREFIX}#{ADVICE} Failed command was: #{command}, exited with result #{exit_code}")
+      end
+
       def initialize(detail : String)
         super("#{PREFIX}#{ADVICE} Failed command was: #{detail}, exited with result 1")
       end
