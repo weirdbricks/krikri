@@ -1,18 +1,16 @@
 require "../minitest_helper"
+require "../support/zip_fixtures"
 require "file_utils"
 
 describe "unarchive zip inspection batching (#3454)" do
   it "batches member stat and destination md5sum checks across a zip" do
     dir = PluginSpecHelper.tmp_path("unarchive-zip-batch-3454")
     FileUtils.rm_rf(dir)
-    src_dir = File.join(dir, "src")
-    Dir.mkdir_p(src_dir)
+    Dir.mkdir_p(dir)
     names = ["a.txt", "b.txt", "c.txt"]
-    names.each { |name| File.write(File.join(src_dir, name), "content #{name}\n") }
     src = File.join(dir, "batch.zip")
-    zipped = Process.run("zip", ["-q", src, "a.txt", "b.txt", "c.txt"], chdir: src_dir,
-      output: Process::Redirect::Close, error: Process::Redirect::Close)
-    zipped.success?.must_equal(true)
+    fixture_time = Time.utc(2024, 1, 2, 3, 4, 6)
+    ZipFixtures.build(src, names.map { |name| ZipFixtures.file(name, "content #{name}\n", fixture_time) })
     dest = File.join(dir, "dest")
     Dir.mkdir_p(dest)
     first = PluginSpecHelper.run("unarchive", {"src" => src, "dest" => dest, "remote_src" => "true"})
@@ -44,14 +42,11 @@ describe "unarchive zip inspection batching (#3454)" do
   it "chunks inspection commands below the argument length limit for a large zip (#3777)" do
     dir = PluginSpecHelper.tmp_path("unarchive-zip-chunk-3777")
     FileUtils.rm_rf(dir)
-    src_dir = File.join(dir, "src")
-    Dir.mkdir_p(src_dir)
+    Dir.mkdir_p(dir)
     names = (0...250).map { |i| "component_#{i}.txt" }
-    names.each { |name| File.write(File.join(src_dir, name), "content #{name}\n") }
     src = File.join(dir, "big.zip")
-    zipped = Process.run("zip", ["-q", src] + names, chdir: src_dir,
-      output: Process::Redirect::Close, error: Process::Redirect::Close)
-    zipped.success?.must_equal(true)
+    fixture_time = Time.utc(2024, 1, 2, 3, 4, 6)
+    ZipFixtures.build(src, names.map { |name| ZipFixtures.file(name, "content #{name}\n", fixture_time) })
     dest = File.join(dir, "dest")
     Dir.mkdir_p(dest)
     first = PluginSpecHelper.run("unarchive", {"src" => src, "dest" => dest, "remote_src" => "true"})
