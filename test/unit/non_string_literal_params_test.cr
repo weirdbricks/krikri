@@ -86,11 +86,30 @@ describe "non-string YAML literal param marker" do
   end
 
   it "names the Python types Ansible's crashes report for tagged literals" do
-    Krikri.python_scalar_type_name(JSON::Any.new(89_i64)).must_equal("_AnsibleTaggedInt")
-    Krikri.python_scalar_type_name(JSON::Any.new(1.5)).must_equal("_AnsibleTaggedFloat")
-    Krikri.python_scalar_type_name(JSON::Any.new(true)).must_equal("bool")
-    Krikri.python_scalar_type_name(JSON::Any.new("[]")).must_equal("str")
+    Krikri.python_value_type_name(JSON::Any.new(89_i64)).must_equal("_AnsibleTaggedInt")
+    Krikri.python_value_type_name(JSON::Any.new(1.5)).must_equal("_AnsibleTaggedFloat")
+    Krikri.python_value_type_name(JSON::Any.new(true)).must_equal("bool")
+    Krikri.python_value_type_name(JSON::Any.new("[]")).must_equal("str")
     Krikri.python_join_type_name(JSON::Any.new("[]")).must_equal("str")
+  end
+
+  it "names scalars, containers and temporal markers from one shared helper" do
+    date_marker = Krikri.temporal_wire_marker("date", "2026-01-01", "2026-01-01", "datetime.date(2026, 1, 1)")
+    datetime_marker = Krikri.datetime_wire_marker("2026-01-01T00:00:00", "2026-01-01 00:00:00", "datetime.datetime(2026, 1, 1, 0, 0)")
+    cases = {
+      JSON::Any.new(89_i64)          => "_AnsibleTaggedInt",
+      JSON::Any.new(1.5)             => "_AnsibleTaggedFloat",
+      JSON::Any.new(true)            => "bool",
+      JSON::Any.new(nil)             => "NoneType",
+      JSON.parse("{}")               => "_AnsibleTaggedDict",
+      JSON.parse("[]")               => "_AnsibleTaggedList",
+      JSON::Any.new("plain")         => "str",
+      JSON::Any.new(date_marker)     => "_AnsibleTaggedDate",
+      JSON::Any.new(datetime_marker) => "_AnsibleTaggedDateTime",
+    }
+    cases.each do |native, expected|
+      Krikri.python_value_type_name(native).must_equal(expected)
+    end
   end
 
   # issue #3633: a whole-span template rendering the STRING "[]" also rides

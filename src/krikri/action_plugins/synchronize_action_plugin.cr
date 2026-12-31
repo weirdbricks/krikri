@@ -150,9 +150,9 @@ module Krikri
 
     private def literal_munging_crash(native : JSON::Any, remote_qualified : Bool) : ActionResult
       bare = if remote_qualified
-               "'#{Krikri.python_scalar_type_name(native)}' object has no attribute 'startswith'"
+               "'#{Krikri.python_value_type_name(native)}' object has no attribute 'startswith'"
              else
-               "argument of type '#{Krikri.python_scalar_type_name(native)}' is not iterable"
+               "argument of type '#{Krikri.python_value_type_name(native)}' is not iterable"
              end
       ActionResult.crash_failure(bare)
     end

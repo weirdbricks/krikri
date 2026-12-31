@@ -1903,7 +1903,7 @@ module Krikri
             end
             marked_parents = items.map(&.as_s)
           else
-            return {literal_crash_result("'#{Krikri.python_scalar_type_name(native)}' object is not iterable"), nil}
+            return {literal_crash_result("'#{Krikri.python_value_type_name(native)}' object is not iterable"), nil}
           end
         end
         # A LIST parents arg whose MEMBERS aren't all strings crashes the
@@ -5715,7 +5715,7 @@ module Krikri
     end
 
     private def literal_attribute_crash_result(native : JSON::Any, attribute : String) : JSON::Any
-      literal_crash_result("'#{Krikri.python_scalar_type_name(native)}' object has no attribute '#{attribute}'")
+      literal_crash_result("'#{Krikri.python_value_type_name(native)}' object has no attribute '#{attribute}'")
     end
 
     # Ansible's assemble action plugin, on the branch that assembles the
@@ -5748,7 +5748,7 @@ module Krikri
     # hits on a non-string src with remote_src falsy (unarchive.py, live-
     # verified vs 2.21.6, issue #940).
     private def literal_iterable_crash_result(native : JSON::Any) : JSON::Any
-      literal_crash_result("argument of type '#{Krikri.python_scalar_type_name(native)}' is not iterable")
+      literal_crash_result("argument of type '#{Krikri.python_value_type_name(native)}' is not iterable")
     end
 
     # The shared shape every literal-crash builder above returns: a
@@ -5871,7 +5871,7 @@ module Krikri
           if Krikri.python_param_truthy?(params["src"]?)
             return literal_attribute_crash_result(native, "split")
           end
-          return literal_crash_result("join() argument must be str, bytes, or os.PathLike object, not '#{Krikri.python_scalar_type_name(native)}'")
+          return literal_crash_result("join() argument must be str, bytes, or os.PathLike object, not '#{Krikri.python_value_type_name(native)}'")
         end
       end
       nil

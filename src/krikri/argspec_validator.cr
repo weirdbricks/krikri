@@ -2075,7 +2075,7 @@ module Krikri
         reqs = requirement.as_a?.try(&.map(&.as_s)) || [requirement.as_s]
         missing = reqs.reject { |needed| (value = params[needed]?) && !value.raw.nil? }
         unless missing.empty?
-          return "missing parameter(s) required by '#{key}': #{missing.join(", ")} found in #{context.join(" -> ")}"
+          return Krikri.required_by_message(key, missing, context.join(" -> "))
         end
       end
       nil

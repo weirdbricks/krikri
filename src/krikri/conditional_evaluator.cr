@@ -4143,7 +4143,7 @@ module Krikri
       if (resolved = VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(container_expr))
         case raw = resolved.raw
         when Nil, Bool, Int64, Float64
-          return Krikri.python_scalar_type_name(JSON::Any.new(raw))
+          return Krikri.python_value_type_name(JSON::Any.new(raw))
         end
       end
       case container
