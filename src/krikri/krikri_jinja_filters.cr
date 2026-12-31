@@ -1815,6 +1815,25 @@ module Krikri
         offending: offending)
     end
 
+    # Python's `item in dict` matches the dict's keys natively, never their
+    # string form: an int key 1 is not the string key "1" (and `none` is not
+    # the string "None"), while True/1 and 1/1.0 hash equal. Wire keys carry
+    # the engine's type-preserving markers (ParamSentinels::KEY_MARKER), so
+    # the needle is looked up by the same candidate encodings the engine's
+    # `in` operator uses (issue #3825); an unhashable needle matches nothing
+    # here the way stringifying it would have.
+    private def self.dict_member?(raw : Hash(String, JSON::Any), other : JSON::Any) : Bool
+      needle = KrikriJinja.from_json_any(other)
+      candidates = [KrikriJinja.dict_key(needle)]
+      if alternate = KrikriJinja.dict_key_alt(needle)
+        candidates << alternate
+      end
+      if string_alt = KrikriJinja.dict_key_string_alt(needle)
+        candidates << string_alt
+      end
+      candidates.any? { |candidate| raw.has_key?(candidate) }
+    end
+
     # Ansible's own tests (ansible.builtin), which Jinja2 does not ship.
     def self.register_tests : Nil
       KrikriJinja.register_default_test("divisibleby") do |raw_value, raw_args, raw_kwargs, _ctx|
@@ -1991,7 +2010,7 @@ module Krikri
         other = args[0]? || JSON::Any.new(nil)
         case raw = value.raw
         when Array  then raw.includes?(other)
-        when Hash   then raw.has_key?(py_str(other))
+        when Hash   then dict_member?(raw, other)
         when String then raw.includes?(py_str(other))
         else             false
         end
