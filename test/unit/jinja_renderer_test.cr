@@ -200,6 +200,13 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     renderer.render("{{ virtualbox_package }}").must_equal("virtualbox-7.2")
   end
 
+  it "reads a method call inside a whole-value sequence through its requested key (issue #3712)" do
+    v = Hash(String, JSON::Any).new
+    v["d"] = JSON.parse(%({"a": "ok", "b": "unused"}))
+    reads = Krikri::VariableSubstitutor::ExpressionReadPaths.new("[d.get('a')]", v).read_accesses
+    reads["d"]?.must_equal([["a"]] of Array(String))
+  end
+
   it "repeats a string by an Int64 count, not just Int32 (the '| int' filter's own output type)" do
     # jtyr.motd's `{{ ' ' * (motd_initial_spaces | int) }}`: the `| int`
     # filter produces an Int64, so the string-repeat branch must accept

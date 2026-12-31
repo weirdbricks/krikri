@@ -1,0 +1,13 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [a method call inside a whole-value sequence reads only its requested key] ***
+ok: [localhost] => {
+    "msg": [
+        "ok"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
