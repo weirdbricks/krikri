@@ -611,10 +611,12 @@ module Krikri
       # contains shlex's safe characters, single-quoted otherwise - the
       # same quoting real's _clean_args applies when it renders the cmd
       # string into the failure result (observed: '{{ json . }}' quoted,
-      # paths and --host values bare).
+      # paths and --host values bare). The safe class is ASCII-only,
+      # like shlex.quote's `re.ASCII` flag - a bare `\w` would compile
+      # with PCRE2's UCP and leave Unicode letters/digits bare (#3729).
       def self.shlex_quote(value : String) : String
         return "''" if value.empty?
-        return value unless value.matches?(/[^\w@%+=:,.\/-]/)
+        return value unless value.matches?(/[^A-Za-z0-9_@%+=:,.\/-]/)
 
         "'#{value.gsub("'", "'\\''")}'"
       end

@@ -15,26 +15,33 @@ module Krikri
       "'" + str.gsub("'", "'\\''") + "'"
     end
 
-    # Like single_quote, but leaves already-shell-safe tokens (bare words,
-    # IPs/CIDRs, port lists, multi-word values such as iptables'
-    # set_counters "10 20") untouched, so command strings built from
-    # well-formed input stay byte-identical to their unquoted form.
-    # Anything containing a shell metacharacter (including an embedded
-    # apostrophe) is single-quoted with the correct `'\''` escape, so a
-    # task param can never terminate the quoting and append commands.
+    # Like single_quote, but leaves tokens Python's shlex.quote
+    # considers safe (bare words, IPs/CIDRs, port lists) untouched, so
+    # command strings built from well-formed input stay byte-identical
+    # to their unquoted form. The safe set is shlex.quote's own: it
+    # compiles its safe class `[\w@%+=:,./-]` with `re.ASCII`, and
+    # Crystal's PCRE2 compiles `\w` with UCP - so the class is spelled
+    # out ASCII here; with UCP `\w` a value like `é` was emitted bare
+    # where shlex.quote reports `'é'` (#3729). Whitespace and the empty
+    # string are NOT safe either: shlex.quote has no such exemption,
+    # and the old "space/tab stay bare" behavior let a value word-split
+    # into extra argv elements at call sites embedding it as one flag
+    # value (firewalld's `--zone=`). Both predicates now answer every
+    # input the way shlex.quote does, modulo single_quote's POSIX
+    # `'\''` apostrophe spelling, which is shell-equivalent to shlex's
+    # `'"'"'`.
     def self.quote_if_needed(str : String) : String
-      return str if str.matches?(/\A[\w@%+=:,.\-\/ \t]*\z/)
-      single_quote(str)
+      quote_arg(str)
     end
 
-    # One argv element: like quote_if_needed, but whitespace is NOT a
-    # safe character here - a value that Ansible hands to
-    # run_command as a single argv element (an executable, an image
+    # One argv element, shlex.quote-quoted: a value that Ansible hands
+    # to run_command as a single argv element (an executable, an image
     # reference, a path, a package name) must never word-split into
-    # extra arguments. Well-formed tokens stay byte-identical; an empty
-    # value becomes `''` so it survives as its own (empty) argument.
+    # extra arguments. Well-formed tokens (the ASCII safe set above)
+    # stay byte-identical; an empty value becomes `''` so it survives
+    # as its own (empty) argument, exactly like shlex.quote.
     def self.quote_arg(str : String) : String
-      return str if str.matches?(/\A[\w@%+=:,.\-\/]+\z/)
+      return str if str.matches?(/\A[A-Za-z0-9_@%+=:,.\-\/]+\z/)
       single_quote(str)
     end
 

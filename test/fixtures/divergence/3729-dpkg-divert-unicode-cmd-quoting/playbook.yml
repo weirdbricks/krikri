@@ -1,0 +1,16 @@
+---
+# Issue #3729's minimal repro, verbatim: the dpkg-divert probe of a
+# Unicode path fails (dpkg-divert rejects the non-absolute filename),
+# and the failure result's `cmd` field is rendered the way
+# run_command's _clean_args renders it - each argv word through
+# shlex.quote, which is ASCII-only. Krikri's Shell.quote_arg compiled
+# \w with PCRE2's UCP flag, so `é` stayed bare there while real
+# ansible reported it quoted.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: probe divert with unicode path
+      community.general.dpkg_divert:
+        path: "é"
+        state: present

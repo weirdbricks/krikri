@@ -70,7 +70,7 @@ module Krikri
       # editor (`firewall-offline-cmd`, no daemon needed) - the flags
       # after the binary are identical between the two.
       def self.query_command(zone : String, thing : String, value : String, binary : String = "firewall-offline-cmd") : String
-        "#{binary} --zone=#{Shell.quote_if_needed(zone)} --query-#{flag_name(thing)}#{value_suffix(thing, value)}"
+        "#{binary} --zone=#{Shell.quote_arg(zone)} --query-#{flag_name(thing)}#{value_suffix(thing, value)}"
       end
 
       # The things whose Ansible transaction asks the daemon for the
@@ -115,7 +115,7 @@ module Krikri
       end
 
       def self.list_command(zone : String, thing : String, binary : String = "firewall-cmd") : String
-        "#{binary} --zone=#{Shell.quote_if_needed(zone)} --list-#{flag_name(thing)}s"
+        "#{binary} --zone=#{Shell.quote_arg(zone)} --list-#{flag_name(thing)}s"
       end
 
       def self.thing_list(stdout : String) : Array(String)
@@ -123,12 +123,12 @@ module Krikri
       end
 
       def self.add_command(zone : String, thing : String, value : String, binary : String = "firewall-offline-cmd") : String
-        "#{binary} --zone=#{Shell.quote_if_needed(zone)} --add-#{flag_name(thing)}#{value_suffix(thing, value)}"
+        "#{binary} --zone=#{Shell.quote_arg(zone)} --add-#{flag_name(thing)}#{value_suffix(thing, value)}"
       end
 
       def self.remove_command(zone : String, thing : String, value : String, binary : String = "firewall-offline-cmd") : String
         flag = thing == "service" && binary != "firewall-cmd" ? "remove-service-from-zone" : "remove-#{flag_name(thing)}"
-        "#{binary} --zone=#{Shell.quote_if_needed(zone)} --#{flag}#{value_suffix(thing, value)}"
+        "#{binary} --zone=#{Shell.quote_arg(zone)} --#{flag}#{value_suffix(thing, value)}"
       end
 
       # Single-quoted (not double-quoted) since a rich_rule value
@@ -172,15 +172,15 @@ module Krikri
       end
 
       def self.forward_port_query_command(zone : String, value : String, binary : String = "firewall-offline-cmd") : String
-        "#{binary} --zone=#{Shell.quote_if_needed(zone)} --query-forward-port=#{Shell.single_quote(value)}"
+        "#{binary} --zone=#{Shell.quote_arg(zone)} --query-forward-port=#{Shell.single_quote(value)}"
       end
 
       def self.forward_port_add_command(zone : String, value : String, binary : String = "firewall-offline-cmd") : String
-        "#{binary} --zone=#{Shell.quote_if_needed(zone)} --add-forward-port=#{Shell.single_quote(value)}"
+        "#{binary} --zone=#{Shell.quote_arg(zone)} --add-forward-port=#{Shell.single_quote(value)}"
       end
 
       def self.forward_port_remove_command(zone : String, value : String, binary : String = "firewall-offline-cmd") : String
-        "#{binary} --zone=#{Shell.quote_if_needed(zone)} --remove-forward-port=#{Shell.single_quote(value)}"
+        "#{binary} --zone=#{Shell.quote_arg(zone)} --remove-forward-port=#{Shell.single_quote(value)}"
       end
 
       # --- ZoneXml: direct zone-config-file (offline) backend ---
