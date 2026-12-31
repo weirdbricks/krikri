@@ -111,6 +111,21 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
         Krikri::ConditionalEvaluator.evaluate("#{name} is urn", vars).must_equal(false)
       end
     end
+
+    it "tests a mapping schemes argument by key membership (issue #3842)" do
+      # Real ansible evaluates `x.scheme in schemes`, so a mapping argument
+      # tests the parsed (lowercased) scheme among the keys, values ignored.
+      # Only the Jinja-engine path takes test arguments; live-verified vs
+      # ansible-core 2.21.6.
+      jinja_render(%({{ 'http://x' is uri({'http': 1}) }})).must_equal("True")
+      jinja_render(%({{ 'http://x' is uri({'https': 1}) }})).must_equal("False")
+      jinja_render(%({{ 'ftp://x' is uri({'http': 1, 'ftp': 0}) }})).must_equal("True")
+      jinja_render(%({{ 'HTTP://x' is uri({'http': 1}) }})).must_equal("True")
+      jinja_render(%({{ 'http://x' is uri({}) }})).must_equal("False")
+      # A marked (non-string) key stands for a non-string value, which never
+      # equals the scheme - same as Python's `in` on a dict with int keys.
+      jinja_render(%({{ '1' is uri({1: 'a'}) }})).must_equal("False")
+    end
   end
 
   describe "abs / isnan / nan tests (P2.6)" do
