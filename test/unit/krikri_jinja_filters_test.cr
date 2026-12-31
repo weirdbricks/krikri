@@ -472,6 +472,29 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ '192.168.1.0/24' | ansible.utils.nthhost(query=5) }}").must_equal("192.168.1.5")
   end
 
+  it "rejects unknown keyword arguments like ansible.utils' argspec validator (issue #3799)" do
+    {
+      {"ipaddr", "192.168.1.1", "bogus=1", "['bogus. Supported parameters include: alias, query, value, version.']"},
+      {"ipmath", "192.168.1.1", "5, bogus=1", "['bogus. Supported parameters include: amount, value.']"},
+      {"ip4_hex", "192.168.1.5", "bogus='x'", "['bogus. Supported parameters include: arg, delimiter.']"},
+      {"ipv4", "192.168.1.1", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+      {"ipv6", "2001:db8::1", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+      {"ipsubnet", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: index, query, value.']"},
+      {"next_nth_usable", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: offset, value.']"},
+      {"previous_nth_usable", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: offset, value.']"},
+      {"network_in_network", "192.168.0.0/16", "bogus=1", "['bogus. Supported parameters include: test, value.']"},
+      {"network_in_usable", "192.168.0.0/16", "bogus=1", "['bogus. Supported parameters include: test, value.']"},
+      {"nthhost", "192.168.1.0/24", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+      {"ipwrap", "2001:db8::1", "bogus=1", "['bogus. Supported parameters include: query, value.']"},
+    }.each do |(name, value, call, detail)|
+      ex = assert_raises(KrikriJinja::TemplateError) do
+        render("{{ '#{value}' | ansible.utils.#{name}(#{call}) }}")
+      end
+      ex.raw_message.must_equal("The filter plugin 'ansible.utils.#{name}' failed: #{detail}")
+    end
+    render("{{ '192.168.1.1' | ansible.utils.ipaddr(query='address') }}").must_equal("192.168.1.1")
+  end
+
   it "parses from_json nested beyond Crystal's default 512-level cap" do
     nested = "[" * 513 + "]" * 513
     render("{{ value | from_json | length }}", {"value" => JSON::Any.new(nested)}).must_equal("1")
