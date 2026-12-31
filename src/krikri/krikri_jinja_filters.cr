@@ -1683,6 +1683,28 @@ module Krikri
       end
     end
 
+    # Python's %-formatting scan over a str operand: '%%' is an escaped
+    # literal percent that consumes no argument, so the divisor is only
+    # consumed by a '%' outside any '%%' pair ('%%%s' formats to '%s').
+    # A trailing lone '%' keeps the no-conversion outcome (incomplete
+    # formats are tracked separately in #3836).
+    private def self.divisibleby_format_conversion?(text : String) : Bool
+      i = 0
+      while i < text.size
+        if text[i] != '%'
+          i += 1
+          next
+        end
+        return false if i + 1 >= text.size
+        if text[i + 1] == '%'
+          i += 2
+          next
+        end
+        return true
+      end
+      false
+    end
+
     private def self.divisibleby_truthy?(raw_value : KrikriJinja::AnyValue,
                                          raw_args : Array(KrikriJinja::AnyValue),
                                          raw_kwargs : Hash(String, KrikriJinja::AnyValue)) : Bool
@@ -1691,7 +1713,7 @@ module Krikri
       value = raw_value.raw
       if value.is_a?(String) || value.is_a?(KrikriJinja::Markup)
         text = value.is_a?(KrikriJinja::Markup) ? value.value : value.as(String)
-        if text.scan(/(?<!%)%(?!%)/).empty?
+        unless divisibleby_format_conversion?(text)
           raise KrikriJinja::TemplateError.new("not all arguments converted during string formatting", 0)
         end
         return false
