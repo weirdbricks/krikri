@@ -1244,6 +1244,66 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate("str_1 is subset(list_1)", v).must_equal(true)
     end
 
+    it "resolves literal operands of the subset/superset/contains family as values (issue #3862)" do
+      # A bare when: reaches the hand-rolled resolver with LITERAL operands:
+      # `5 is subset([1])` must fail Python's own set() TypeError under the
+      # test name the condition wrote, not answer from the empty-collection
+      # coercion a variable-name reading of the text produces. The literal
+      # keywords and container literals resolve to real values too, so the
+      # False verdicts are real's, not the vacuous True a nil operand's
+      # coercion gave.
+      v = Hash(String, JSON::Any).new
+
+      [
+        {"5 is subset([1])", "subset", "'int' object is not iterable"},
+        {"5 is superset([1])", "superset", "'int' object is not iterable"},
+        # The written spelling names the plugin even for the aliases.
+        {"5 is issubset([1])", "issubset", "'int' object is not iterable"},
+        {"1.5 is subset([1])", "subset", "'float' object is not iterable"},
+        {"true is subset([1])", "subset", "'bool' object is not iterable"},
+        {"none is subset([1])", "subset", "'NoneType' object is not iterable"},
+        {"123456789012345678901234567890 is subset([1])", "subset", "'int' object is not iterable"},
+      ].each do |condition, test_name, detail|
+        ex = assert_raises(Krikri::TestPluginError) do
+          Krikri::ConditionalEvaluator.evaluate(condition, v)
+        end
+        ex.message.to_s.must_equal(
+          "The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
+      end
+
+      Krikri::ConditionalEvaluator.evaluate("[1] is subset([2])", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("[1, 2] is subset([2, 1])", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("{'a': 1} is superset({'a': 2})", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("{'a': 1} is superset([1])", v).must_equal(false)
+    end
+
+    it "fails an undefined bare-name operand of the subset family with the undefined wording (issue #3862)" do
+      # Real evaluates a test's operand before the test runs, so an
+      # undefined bare name fails the condition with its own wording instead
+      # of the empty-collection verdict the nil lookup's coercion produced.
+      # The tested value (left) is blamed first, as real's set(a) <= set(b)
+      # evaluates a before b.
+      v = Hash(String, JSON::Any).new
+      v["list_1"] = JSON.parse(%([1]))
+
+      [
+        "no_such_var is subset(list_1)",
+        "no_such_var is superset(list_1)",
+        "no_such_var is issubset(list_1)",
+        "no_such_var is contains('x')",
+        "[1] is subset(no_such_var)",
+        "no_such_var is contains(nothere)",
+      ].each do |condition|
+        ex = assert_raises(Krikri::ConditionalEvaluator::UndefinedVariableError) do
+          Krikri::ConditionalEvaluator.evaluate(condition, v)
+        end
+        ex.message.to_s.must_equal("'no_such_var' is undefined")
+      end
+      # A defined variable keeps its verdict; the null-valued variable is
+      # defined, so it reaches the test's own NoneType failure (#3829).
+      Krikri::ConditionalEvaluator.evaluate("list_1 is subset(list_1)", v).must_equal(true)
+    end
+
     it "raises unhashable type for subset/superset container elements (issue #3831)" do
       v = Hash(String, JSON::Any).new
       v["list_elem"] = JSON.parse(%([[1]]))

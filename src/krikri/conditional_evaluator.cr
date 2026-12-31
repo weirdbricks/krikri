@@ -1620,8 +1620,8 @@ module Krikri
         test_name = {"issubset" => "subset", "issuperset" => "superset"}.fetch(written_name, written_name)
         arg_expr = test_match[4].strip
 
-        left = resolve_test_operand(var_expr, vars)
-        right = resolve_test_operand(arg_expr, vars)
+        left = resolve_test_operand_or_undefined(var_expr, vars)
+        right = resolve_test_operand_or_undefined(arg_expr, vars)
 
         result = begin
                    case test_name
@@ -3049,6 +3049,15 @@ module Krikri
         return JSON::Any.new(decode_jinja_escapes(content))
       end
 
+      # A literal operand - a number, bool, None or a container - reaches
+      # the test as its VALUE (issue #3862): the engine evaluates it, so
+      # `5 is subset([1])` hands the test the int 5 and fails Python's own
+      # set() TypeError, instead of the text being read as a variable name
+      # that resolves to nothing and coerces to the empty collection.
+      if literal_operand?(expr)
+        return structured_operand_value(vars, expr)
+      end
+
       if expr.includes?("|")
         rendered = VariableSubstitutor::ExpressionEvaluator.new(vars, true).evaluate(expr)
         return Krikri.parse_json_or_python_literal(rendered)
@@ -3060,6 +3069,21 @@ module Krikri
                 vars[expr]?
               end
       rerender_if_templated(vars, value, expr)
+    end
+
+    # #resolve_test_operand with real's undefined-operand semantics for the
+    # subset/superset/contains family (issue #3862): real evaluates a test's
+    # operand before the test runs, so a bare-name operand no var resolves
+    # fails the condition with the undefined wording - not the empty-
+    # collection verdict a nil lookup's coercion produces here. The tested
+    # value (the left operand) is checked first, as real's `set(a) <= set(b)`
+    # evaluates a before b.
+    private def self.resolve_test_operand_or_undefined(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
+      expr = expr.strip
+      if !literal_operand?(expr) && expr.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) && !defined?(vars, expr)
+        raise UndefinedVariableError.new("'#{expr}' is undefined", expr)
+      end
+      resolve_test_operand(expr, vars)
     end
 
     # 'is exists'/'is file'/'is directory'/'is link'/'is link_exists' -
