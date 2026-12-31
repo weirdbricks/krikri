@@ -736,9 +736,6 @@ module Krikri
         # issue #2537).
         @non_string_params[key] = value
         value.to_json
-      elsif (text = value.as_s?) && (quoted = Krikri.quoted_string_scalar(text))
-        @quoted_string_params << key
-        Krikri.unescape_user_markers(quoted)
       elsif (text = value.as_s?) && (members = Krikri.list_param_members(text))
         # A literal flat list rides the lossless list marker (issue #3623):
         # keep the native member types for plugins that ask, and demote to the

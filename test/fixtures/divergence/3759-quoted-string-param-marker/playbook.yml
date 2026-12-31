@@ -1,0 +1,12 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: literal quoted JSON-looking string
+      find:
+        paths: '["/tmp"]'
+        patterns: krikri-issue-3759-no-such-file
+      register: found
+      ignore_errors: true
+    - debug:
+        msg: "matched={{ found.matched | default('ERR') }} msg={{ found.msg | default('') }}"
