@@ -1,0 +1,7 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ ' http://x' is url }}"
+    - debug:
+        msg: "{{ ' urn:x' is urn }}"
