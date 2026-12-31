@@ -1,0 +1,29 @@
+
+PLAY [Krikri: openssh_keypair dest mode bits #3792] ****************************
+
+TASK [Create the work directory] ***********************************************
+changed: [localhost]
+
+TASK [Seed the private key copy] ***********************************************
+changed: [localhost]
+
+TASK [Seed the public key copy] ************************************************
+changed: [localhost]
+
+TASK [Put a setuid bit on the public key] **************************************
+changed: [localhost]
+
+TASK [Regenerate the existing keypair] *****************************************
+changed: [localhost]
+
+TASK [Show mode of public key] *************************************************
+ok: [localhost]
+
+TASK [Dump mode and changed] ***************************************************
+ok: [localhost] => {
+    "msg": "mode=4755 changed=True"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

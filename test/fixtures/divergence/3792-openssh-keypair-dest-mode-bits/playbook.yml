@@ -1,0 +1,66 @@
+# krikri's divergence on community.crypto.openssh_keypair (issue #3792,
+# split from #3757): force-regenerating an existing keypair whose .pub
+# carries a setuid bit. krikri preserved only the 0o777 permission bits of
+# the existing dest - Crystal's File::Info#permissions carries just those -
+# so a 4755 .pub came back 0755. Real's AnsibleModule.atomic_move
+# keep_dest_attrs block shutil.copystats the dest's FULL st_mode onto the
+# staged file before the rename (chown first, then copystat - a chown after
+# a chmod would clear the setuid bit again), so 4755 survives.
+#
+# The issue's repro staged on another filesystem; the same drop reproduces
+# with staging on the destination's own filesystem (move_into_place was the
+# first loss point), which is the path this case pins. The cross-device
+# ladder's own full-mode carry is pinned by
+# test/unit/base_plugin_atomic_move_test.cr.
+#
+# The keypair is seeded with copy + file tasks rather than a fresh
+# openssh_keypair generation: the issue's repro started from an EXISTING
+# keypair, and on the capture scratch (tmpfs) the real module's fresh-
+# generation preserved_copy -> set_attributes_if_different -> chattr path
+# dies with ENOTSUP (lsattr's flags on the staged source), which would
+# record an environment artifact instead of the mode bug. Both destinations
+# existing sends _safe_secure_move down the atomic_move branch the issue
+# hit.
+- name: 'Krikri: openssh_keypair dest mode bits #3792'
+  hosts: krikri_targets
+  gather_facts: false
+  tasks:
+    - name: Create the work directory
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/work'
+        state: directory
+        mode: '0700'
+
+    - name: Seed the private key copy
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/fixture-ed25519'
+        dest: '{{ playbook_dir }}/work/id_test'
+        mode: '0600'
+
+    - name: Seed the public key copy
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/fixture-ed25519.pub'
+        dest: '{{ playbook_dir }}/work/id_test.pub'
+        mode: '0644'
+
+    - name: Put a setuid bit on the public key
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/work/id_test.pub'
+        mode: '4755'
+
+    - name: Regenerate the existing keypair
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/id_test'
+        type: ed25519
+        force: true
+        comment: test
+      register: r
+
+    - name: Show mode of public key
+      ansible.builtin.stat:
+        path: '{{ playbook_dir }}/work/id_test.pub'
+      register: st
+
+    - name: Dump mode and changed
+      ansible.builtin.debug:
+        msg: "mode={{ st.stat.mode }} changed={{ r.changed }}"

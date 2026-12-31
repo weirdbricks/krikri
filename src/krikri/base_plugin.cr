@@ -1811,6 +1811,33 @@ module Krikri
       umask.to_i32
     end
 
+    # basic.py's keep_dest_attrs block (its default True): when dest
+    # exists, dest's owner/group and FULL st_mode go onto src BEFORE
+    # the rename, so the moved file keeps them on both the optimistic
+    # and the fallback path. The mode comes from a raw lstat -
+    # File::Info#permissions carries only the 0o777 bits and would
+    # drop a 4755 dest's setuid bit (issue #3792) - and chown precedes
+    # chmod the way basic.py orders chown/copystat, because Linux
+    # clears the setuid/setgid bits of a group/other-executable file
+    # on ANY chown, even a no-op one. A symlink dest is skipped: the
+    # final rename replaces the link itself (#3791), so the link's
+    # own lstat mode (0777) is never what a kept-dest overwrite
+    # carries - the same guard staging_temp_mode uses.
+    private def keep_dest_attrs(src : String, dest : String) : Nil
+      return unless File.exists?(dest) && !File.symlink?(dest)
+      begin
+        dest_info = File.info(dest)
+        File.chown(src, uid: dest_info.owner_id.to_i, gid: dest_info.group_id.to_i)
+        if mode_bits = lstat_mode_bits(dest)
+          File.chmod(src, mode_bits)
+        end
+      rescue ex : File::Error
+        # basic.py swallows EPERM here (a non-root chown onto a dest
+        # owned by someone else) and lets anything else propagate.
+        raise ex unless ex.os_error.try(&.value) == Errno::EPERM.value
+      end
+    end
+
     # atomic_move's fallback errnos (module_utils/basic.py): an EXDEV
     # rename across mounts, plus the EPERM/EACCES/ETXTBSY/EBUSY ladder
     # basic.py retries through the same sibling-stage path.
@@ -1836,6 +1863,8 @@ module Krikri
     # way the Python `raise ... from ex` does. Other OSError kinds
     # still propagate.
     protected def atomic_move(src : String, dest : String) : Nil
+      keep_dest_attrs(src, dest)
+
       begin
         File.rename(src, dest)
         return
@@ -1854,13 +1883,17 @@ module Krikri
             IO.copy(in_file, out_file)
           end
         end
-        File.chmod(stage, src_info.permissions)
+        # The stage carries src's owner and FULL mode - the kept-dest
+        # bits keep_dest_attrs applied included (issue #3792); chown
+        # first, because a chown after the chmod would clear the
+        # setuid bit again.
         begin
           File.chown(stage, uid: src_info.owner_id.to_i, gid: src_info.group_id.to_i)
         rescue File::Error
           # Best-effort, matching the copy plugin's own chown stance:
           # non-root can't chown; the copy still lands correct-mode.
         end
+        File.chmod(stage, lstat_mode_bits(src) || src_info.permissions.value.to_i)
         begin
           File.rename(stage, dest)
         rescue ex : File::Error
