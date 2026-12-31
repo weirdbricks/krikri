@@ -1935,55 +1935,79 @@ module Krikri
       end
     end
 
-    # Python's %-formatting scan over a str operand: '%%' is an escaped
+    private def self.divisibleby_integer_arg?(raw) : Bool
+      raw.is_a?(Int64) || raw.is_a?(Bool) || raw.is_a?(KrikriJinja::BigIntValue)
+    end
+
+    # CPython's %-formatting scan over a str operand: '%%' is an escaped
     # literal percent that consumes no argument, so the divisor is only
     # consumed by a '%' outside any '%%' pair ('%%%s' formats to '%s').
     # A '%' that opens a conversion the string never completes - a
     # trailing lone '%', or flags/width/precision digits running out of
     # string - is CPython's "incomplete format" (issue #3836), raised
-    # before the divisor is ever looked at. A mapping key ('%(...)') is
-    # skipped over: whether the divisor is a mapping is a separate
-    # question from whether a conversion exists. A conversion character
-    # CPython does not implement (issue #3837) is returned as
-    # {char, index} - the character and its codepoint index - for the
-    # caller to raise CPython's "unsupported format character" wording.
-    # A '*' width/precision consumes the single divisor before CPython
-    # reaches that check (its argument fetch fails with "not enough
-    # arguments for format string" first), so those specs keep the plain
-    # :conversion outcome; argument consumption is a separate root cause.
-    # The scan indexes codepoints, which is exactly the index CPython
-    # reports (its format string is a sequence of codepoints).
-    private def self.divisibleby_format_scan(text : String) : Symbol | NamedTuple(char: Char, index: Int32)
+    # before the divisor is ever looked at. A mapping key ('%(...)') needs
+    # a mapping divisor (issue #3864), and each conversion prefix consumes
+    # arguments left to right: '*' wants an integer, a missing operand is
+    # "not enough arguments for format string", and %d/%i/%u want a real
+    # number (not a str). The conversion character itself must be one
+    # CPython implements (issue #3837), checked once its arguments are
+    # consumed but before the %d/%i/%u numeric-type check, matching
+    # CPython's switch order. The scan indexes codepoints, exactly the
+    # index CPython reports for an unsupported character. The formatted
+    # string is never equal to 0, so once every check passes the test
+    # answers false.
+    private def self.divisibleby_check_format!(text : String, divisor) : Nil
       i = 0
+      conversions = 0
+      positional_used = 0
+      mapping = divisor.is_a?(Hash)
+      keyed_conversion = false
       while i < text.size
         if text[i] != '%'
           i += 1
           next
         end
         i += 1
-        return :incomplete if i >= text.size
+        raise KrikriJinja::TemplateError.new("incomplete format", 0) if i >= text.size
         if text[i] == '%'
           i += 1
           next
         end
-        return :conversion if text[i] == '('
+        conversions += 1
+        keyed = false
+        if text[i] == '('
+          # CPython checks for a mapping before it parses the key.
+          unless mapping
+            raise KrikriJinja::TemplateError.new("format requires a mapping", 0)
+          end
+          keyed = true
+          keyed_conversion = true
+          i += 1
+          while i < text.size && text[i] != ')'
+            i += 1
+          end
+          if i >= text.size
+            raise KrikriJinja::TemplateError.new("incomplete format key", 0)
+          end
+          i += 1
+        end
         while i < text.size && "#0- +".includes?(text[i])
           i += 1
         end
-        star = false
-        if i < text.size && text[i] == '*'
+        width_star = i < text.size && text[i] == '*'
+        if width_star
           i += 1
-          star = true
         else
           while i < text.size && text[i].ascii_number?
             i += 1
           end
         end
+        precision_star = false
         if i < text.size && text[i] == '.'
           i += 1
           if i < text.size && text[i] == '*'
+            precision_star = true
             i += 1
-            star = true
           else
             while i < text.size && text[i].ascii_number?
               i += 1
@@ -1991,14 +2015,46 @@ module Krikri
           end
         end
         i += 1 if i < text.size && "hlL".includes?(text[i])
-        return :incomplete if i >= text.size
-        return :conversion if star
+        raise KrikriJinja::TemplateError.new("incomplete format", 0) if i >= text.size
+        conversion = text[i]
+        conversion_index = i
+        i += 1
+
+        {width_star, precision_star}.each do |star|
+          next unless star
+          if positional_used >= 1
+            raise KrikriJinja::TemplateError.new("not enough arguments for format string", 0)
+          end
+          positional_used += 1
+          unless divisibleby_integer_arg?(divisor)
+            raise KrikriJinja::TemplateError.new("* wants int", 0)
+          end
+        end
+        unless keyed
+          if positional_used >= 1
+            raise KrikriJinja::TemplateError.new("not enough arguments for format string", 0)
+          end
+          positional_used += 1
+        end
         # CPython's implemented conversion characters: the switch in
-        # Objects/unicodeobject.c's unicode_format_arg_format.
-        return {char: text[i], index: i} unless "diouxXeEfFgGcrsa".includes?(text[i])
-        return :conversion
+        # Objects/unicodeobject.c's unicode_format_arg_format, whose
+        # default case raises unsupported format character.
+        unless "diouxXeEfFgGcrsa".includes?(conversion)
+          raise KrikriJinja::TemplateError.new(
+            divisibleby_unsupported_format_message(conversion, conversion_index), 0)
+        end
+        next if keyed
+        if "diu".includes?(conversion) && !divisibleby_number?(divisor)
+          raise KrikriJinja::TemplateError.new(
+            "%#{conversion} format: a real number is required, not #{divisibleby_type_name(divisor)}", 0)
+        end
       end
-      :none
+      if conversions == 0
+        raise KrikriJinja::TemplateError.new("not all arguments converted during string formatting", 0)
+      end
+      if positional_used < 1 && !keyed_conversion
+        raise KrikriJinja::TemplateError.new("not all arguments converted during string formatting", 0)
+      end
     end
 
     # CPython's wording for a conversion character it does not implement
@@ -2021,18 +2077,7 @@ module Krikri
       value = raw_value.raw
       if value.is_a?(String) || value.is_a?(KrikriJinja::Markup)
         text = value.is_a?(KrikriJinja::Markup) ? value.value : value.as(String)
-        scan = divisibleby_format_scan(text)
-        if scan.is_a?(NamedTuple(char: Char, index: Int32))
-          unsupported = scan.as(NamedTuple(char: Char, index: Int32))
-          raise KrikriJinja::TemplateError.new(
-            divisibleby_unsupported_format_message(unsupported[:char], unsupported[:index]), 0)
-        end
-        case scan
-        when :incomplete
-          raise KrikriJinja::TemplateError.new("incomplete format", 0)
-        when :none
-          raise KrikriJinja::TemplateError.new("not all arguments converted during string formatting", 0)
-        end
+        divisibleby_check_format!(text, divisor)
         return false
       end
       left_int = divisibleby_int_text(value)

@@ -24,8 +24,18 @@ module Krikri
 
     record Failure, kind : String, plugin : String, detail : String
 
-    FILTER_CALL_RE = /\|\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)/
-    TEST_CALL_RE   = /(?<![A-Za-z0-9_])is\s+(?:not\s+)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)/
+    FILTER_CALL_RE            = /\|\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)/
+    TEST_CALL_RE              = /(?<![A-Za-z0-9_])is\s+(?:not\s+)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)/
+    DIVISIBLEBY_FORMAT_ERRORS = [
+      "not all arguments converted during string formatting",
+      "incomplete format",
+      "incomplete format key",
+      "format requires a mapping",
+      "not enough arguments for format string",
+      "* wants int",
+      "integer modulo by zero",
+      "float modulo by zero",
+    ]
 
     @@filter_funcs : Hash(String, Array(String))?
     @@test_funcs : Hash(String, Array(String))?
@@ -94,7 +104,7 @@ module Krikri
       if raw.starts_with?("random ")
         return Failure.new("filter", fqcn("random"), raw) if filters.any? { |name| short_name(name) == "random" }
       end
-      if divisibleby_string_format_failure?(raw) &&
+      if divisibleby_format_error?(raw) &&
          test_calls(source).any? { |name| short_name(name) == "divisibleby" }
         return Failure.new("test", fqcn("divisibleby"), raw)
       end
@@ -102,14 +112,13 @@ module Krikri
     end
 
     # The divisibleby test's own failure wordings: Python's %-formatting
-    # and modulo raise these for a string operand (issues #3835/#3836/
-    # #3837), and the raw message is the test plugin's failure detail.
-    private def self.divisibleby_string_format_failure?(raw : String) : Bool
-      raw == "not all arguments converted during string formatting" ||
-        raw == "incomplete format" ||
+    # and modulo raise these for an operand (issues #3835/#3836/#3837/
+    # #3864), and the raw message is the test plugin's failure detail.
+    private def self.divisibleby_format_error?(raw : String) : Bool
+      DIVISIBLEBY_FORMAT_ERRORS.includes?(raw) ||
         raw.starts_with?("unsupported format character") ||
-        raw == "integer modulo by zero" || raw == "float modulo by zero" ||
-        raw.starts_with?("unsupported operand type(s) for %:")
+        raw.starts_with?("unsupported operand type(s) for %:") ||
+        raw.matches?(/\A%[diu] format: a real number is required, not /)
     end
 
     # The engine names `default`'s function `do_default`; ansible's own
