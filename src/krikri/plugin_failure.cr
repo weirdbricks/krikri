@@ -1,3 +1,5 @@
+require "./json_surrogate_refusal"
+
 module Krikri
   # ansible-core's one wording for a FILTER or TEST plugin that was loaded
   # and ran but raised: "The <kind> plugin '<name>' failed: <cause>". It
@@ -56,14 +58,19 @@ module Krikri
     # inside `except KeyError` on `type_map[version_type]`, so Display
     # chains it as its own record - unlike the directly-raised invalid
     # operator / strict+version_type conflict, which stay inline
-    # (live-verified vs 2.21.6, issue #3549).
+    # (live-verified vs 2.21.6, issue #3549). The from_json filter's UTF-8
+    # refusal is the one member that is no bare Python exception at all:
+    # ansible raises it as an AnsibleRuntimeError, whose help text Display
+    # folds onto the cause record (split_chain does the folding; issue
+    # #3801).
     def self.chained_cause?(cause : String) : Bool
       cause.starts_with?("Version comparison failed: ") ||
         cause.starts_with?("Invalid version type (") ||
         cause.starts_with?("unsupported hash type ") ||
         cause.starts_with?("Invalid value for epoch value (") ||
         cause.starts_with?("items2dict requires a list of dictionaries") ||
-        cause.starts_with?("Invalid match_type specified. ")
+        cause.starts_with?("Invalid match_type specified. ") ||
+        cause.starts_with?(Krikri::JsonSurrogateRefusal::PREFIX)
     end
 
     JSON_QUERY_PREFIX = "JMESPathError in json_query filter plugin:\n"
@@ -125,6 +132,13 @@ module Krikri
         return {text, inner}
       end
       return {text, nil} unless chained_cause?(cause)
+      if cause.starts_with?(Krikri::JsonSurrogateRefusal::PREFIX)
+        # The refusal's AnsibleRuntimeError carries single-line help text,
+        # which Display folds onto the cause record - the same folding
+        # value_record gives a nil-obj error (live-verified vs 2.21.6,
+        # issue #3801).
+        return {"#{match[1]}.", value_record(cause, nil, Krikri::JsonSurrogateRefusal::HELP)}
+      end
       {"#{match[1]}.", cause}
     end
 

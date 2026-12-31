@@ -10,6 +10,7 @@ require "../oneline_output"
 # stderr_lines the way real's TaskResult.as_result_dict does, so it splits
 # on the same Python str.splitlines() boundaries the registered copy uses.
 require "../plugin_helpers/ansible_splitlines"
+require "../json_surrogate_refusal"
 require "../interpreter_not_found"
 require "../shell_type_setting"
 require "../variable_substitutor/filter_core"
@@ -4377,9 +4378,11 @@ module Krikri
     # The controller's invalid-UTF8 refusal text (ansible-core 2.21's
     # profile JSON deserializer) and the help paragraph its
     # AnsibleRuntimeError carries; slurp's armor=false reports the former as
-    # the block text through _ansible_error_detail.
-    UTF8_REFUSAL_PREFIX = "Refusing to deserialize an invalid UTF8 string value: "
-    UTF8_REFUSAL_HELP   = "This check can be disabled with the `MODULE_STRICT_UTF8_RESPONSE` setting."
+    # the block text through _ansible_error_detail. The wording lives in
+    # Krikri::JsonSurrogateRefusal, shared with the from_json filter's own
+    # refusal (issue #3801).
+    UTF8_REFUSAL_PREFIX = Krikri::JsonSurrogateRefusal::PREFIX
+    UTF8_REFUSAL_HELP   = Krikri::JsonSurrogateRefusal::HELP
 
     # TemplateTrustCheckFailedError's _default_help_text, printed after
     # the assert-that chain's Origin block (see emit_assert_that_chain).

@@ -1,4 +1,5 @@
 require "json"
+require "./json_surrogate_refusal"
 
 module Krikri
   # The failure text of Python's json.loads, for callers whose own JSON
@@ -25,14 +26,14 @@ module Krikri
     # The short escapes CPython's scanner accepts after a backslash.
     private ESCAPE_CHARS = "\"\\/bfnrt"
 
+    # json.loads rejects a leading BOM before scanning at all (the str
+    # branch of its decode), so that text never reaches the parser.
+    BOM_MESSAGE = "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
+
     # Python's JSONDecodeError message for the first syntax error in
     # *text*. Callers only reach this after their own parse failed.
     def self.error_message(text : String) : String
-      # json.loads rejects a leading BOM before scanning at all (the str
-      # branch of its decode), so that text never reaches the parser.
-      if text.starts_with?('\ufeff')
-        return "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
-      end
+      return BOM_MESSAGE if text.starts_with?('\ufeff')
       chars = text.chars
       begin
         idx = skip_whitespace(chars, 0)
@@ -44,6 +45,42 @@ module Krikri
       end
       # Unreachable for callers (they parse first); an error-message
       # helper must still never raise.
+      format_message(chars, "Expecting value", 0)
+    end
+
+    # The failure text ansible's from_json filter surfaces for *text*
+    # whose parse failed, in the order CPython's json.loads and ansible's
+    # profile decoder produce their errors (live-verified vs
+    # ansible-core 2.21.6): the C scanner's own syntax-error wording
+    # first - scanstring ACCEPTS lone-surrogate escapes, so a syntax
+    # error anywhere in the first value always beats the decoder's
+    # checks - then, when the scanner accepts the first value, the UTF-8
+    # refusal for that value's lone-surrogate escapes (Crystal's JSON
+    # parser refuses those escapes itself with "Unterminated UTF-16
+    # sequence", which is not the failure ansible reports - issue
+    # #3801), then the trailing-data check json.loads' decode() runs
+    # AFTER the decoder stage (so the refusal beats "Extra data", while
+    # a surrogate in the trailing data itself never decodes and does
+    # not), then error_message's scan-clean fallback.
+    #
+    # *value_end*'s byte length bounds the refusal scan to the first
+    # value: ansible's decoder only checks the value scan_once returned.
+    def self.from_json_error(text : String) : String
+      return BOM_MESSAGE if text.starts_with?('\ufeff')
+      chars = text.chars
+      begin
+        idx = skip_whitespace(chars, 0)
+        value_end = scan_once(chars, idx)
+      rescue ex : ScanError
+        return format_message(chars, ex.reason, ex.position)
+      end
+      if refusal = Krikri::JsonSurrogateRefusal.refusal_detail(text, chars.first(value_end).join.bytesize)
+        return refusal
+      end
+      idx = skip_whitespace(chars, value_end)
+      return format_message(chars, "Extra data", idx) if idx != chars.size
+      # Scan-clean fallback: the caller's parser was stricter than
+      # CPython's for some reason the refusal scan does not cover.
       format_message(chars, "Expecting value", 0)
     end
 

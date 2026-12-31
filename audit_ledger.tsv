@@ -267,6 +267,7 @@ src/krikri/jinja_datetime.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jinja_host_context.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jinja_syntax_text.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jmespath.cr	engine	-	pending	-	-	-	-	-
+src/krikri/json_surrogate_refusal.cr	engine	-	pending	-	-	-	-	-
 src/krikri/keyword_message.cr	engine	-	pending	-	-	-	-	-
 src/krikri/krikri_jinja_filters.cr	engine	-	stale	0.9.4293	1fd61998a5	d9dcc0ce513f1a28d21af6d5f4a3a4cab7a4c8004a1e55c4b967685187ded781	#3641,#3642,#3643,#3644,#3645,#3646,#3647,#3648,#3649,#3650,#3651,#3652,#3653,#3654,#3655,#3656,#3657,#3658,#3659,#3660,#3661,#3662,#3663,#3664,#3665,#3666,#3667,#3668,#3669,#3670,#3671,#3672,#3673,#3674,#3675,#3676,#3677	36 parity divergences + 1 quality finding; see issues #3641-#3677
 src/krikri/krikri_jinja_lookups.cr	engine	-	pending	-	-	-	-	-
@@ -2433,6 +2434,7 @@ test/fixtures/divergence/3783-inline-conditional-soft-frame/	divergence-case	cor
 test/fixtures/divergence/3788-subelements-integer-field-index/	divergence-case	corpus:3788-subelements-integer-field-index	pending	-	-	-	-	-
 test/fixtures/divergence/3791-atomic-move-exdev-symlink/	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
 test/fixtures/divergence/3800-from-json-nesting-depth/	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
+test/fixtures/divergence/3801-from-json-lone-surrogate/	divergence-case	corpus:3801-from-json-lone-surrogate	pending	-	-	-	-	-
 test/fixtures/divergence/3816-comment-filter-extra-args/	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
 test/fixtures/divergence/3823-sort-numeric-path-index/	divergence-case	corpus:3823-sort-numeric-path-index	pending	-	-	-	-	-
 test/fixtures/divergence/3834-any-all-non-iterable-typeerror/	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
@@ -4464,6 +4466,7 @@ test/integration/divergence_cases/3783-inline-conditional-soft-frame.cr	divergen
 test/integration/divergence_cases/3788-subelements-integer-field-index.cr	divergence-case	corpus:3788-subelements-integer-field-index	pending	-	-	-	-	-
 test/integration/divergence_cases/3791-atomic-move-exdev-symlink.cr	divergence-case	corpus:3791-atomic-move-exdev-symlink	pending	-	-	-	-	-
 test/integration/divergence_cases/3800-from-json-nesting-depth.cr	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
+test/integration/divergence_cases/3801-from-json-lone-surrogate.cr	divergence-case	corpus:3801-from-json-lone-surrogate	pending	-	-	-	-	-
 test/integration/divergence_cases/3816-comment-filter-extra-args.cr	divergence-case	corpus:3816-comment-filter-extra-args	pending	-	-	-	-	-
 test/integration/divergence_cases/3823-sort-numeric-path-index.cr	divergence-case	corpus:3823-sort-numeric-path-index	pending	-	-	-	-	-
 test/integration/divergence_cases/3834-any-all-non-iterable-typeerror.cr	divergence-case	corpus:3834-any-all-non-iterable-typeerror	pending	-	-	-	-	-
@@ -5506,6 +5509,7 @@ test/unit/jinja_datetime_output_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/jinja_renderer_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/jinja_var_resolver_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/jmespath_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/json_surrogate_refusal_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/kernel_blacklist_file_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/keyword_message_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/known_hosts_key_test.cr	test-unit	-	pending	-	-	-	-	-

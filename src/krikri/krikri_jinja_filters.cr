@@ -4522,11 +4522,13 @@ module Krikri
             PluginFailure.message("filter", "ansible.builtin.from_json",
               ex.message || "JSON nesting too deep"), 0)
         rescue JSON::ParseException
-          # json.loads' own wording, so the failure reads the same as
-          # ansible's from_json filter (see Krikri::PyJson).
+          # The failure text ansible's from_json filter surfaces for the
+          # input (see Krikri::PyJson): json.loads' own wording for a
+          # syntax error, else the UTF-8 refusal for lone-surrogate
+          # escapes (issue #3801).
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.from_json",
-              Krikri::PyJson.error_message(text)), 0)
+              Krikri::PyJson.from_json_error(text)), 0)
         end
       end
 

@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: from_json lone surrogate escape
+      debug:
+        msg: ran
+      when: "'\"\\ud800\"' | from_json == 'x'"

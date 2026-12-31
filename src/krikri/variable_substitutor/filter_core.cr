@@ -1539,13 +1539,16 @@ module Krikri
       # raises on invalid input (Ansible does too). The bigint-aware
       # parse keeps an integer too wide for Int64 a number (sentinel-
       # carried), where plain JSON.parse would raise - Python's
-      # json.loads has no such limit. The failure text is json.loads'
-      # own (PyJson), because ansible's from_json filter puts that
-      # message straight into the task error.
+      # json.loads has no such limit. The failure text is the one
+      # ansible's from_json filter surfaces for the input (PyJson):
+      # json.loads' own wording for a syntax error, else the UTF-8
+      # refusal for lone-surrogate escapes Crystal's parser chokes on
+      # (issue #3801), because ansible's decoder - not its scanner -
+      # is what rejects those.
       def self.from_json(s : String) : JSON::Any
         Krikri::BigJson.parse(s)
       rescue JSON::ParseException
-        raise Krikri::PyJson.error_message(s)
+        raise Krikri::PyJson.from_json_error(s)
       end
 
       # from_yaml() - Ansible only calls yaml.safe_load when the
