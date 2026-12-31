@@ -1,0 +1,14 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: sort by comma-separated attributes
+      debug:
+        msg: "{{ [{'age':2,'name':'b'},{'age':1,'name':'c'}] | sort(attribute='age,name') | map(attribute='name') | list }}"
+
+    - name: sort by dotted path and attribute
+      debug:
+        msg: "{{ [{'a':{'b':2},'n':'x'},{'a':{'b':1},'n':'y'}] | sort(attribute='a.b,n') | map(attribute='n') | list }}"
+
+    - name: case-insensitive multi-attribute sort
+      debug:
+        msg: "{{ [{'age':1,'name':'B'},{'age':1,'name':'a'}] | sort(attribute='age,name') | map(attribute='name') | list }}"

@@ -49,6 +49,17 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ none | ternary('yes', 'no') }}").must_equal("no")
   end
 
+  # issue #3663: jinja's make_multi_attrgetter splits attribute on commas and
+  # compares a list of each component, with ignore_case applied per component.
+  it "sorts by comma-separated attributes and dotted paths" do
+    render("{{ [{'age':2,'name':'b'},{'age':1,'name':'c'}] | sort(attribute='age,name') | map(attribute='name') | list }}")
+      .must_equal("['c', 'b']")
+    render("{{ [{'a':{'b':2},'n':'x'},{'a':{'b':1},'n':'y'}] | sort(attribute='a.b,n') | map(attribute='n') | list }}")
+      .must_equal("['y', 'x']")
+    render("{{ [{'age':1,'name':'B'},{'age':1,'name':'a'}] | sort(attribute='age,name') | map(attribute='name') | list }}")
+      .must_equal("['a', 'B']")
+  end
+
   it "registers comment with the plain style default" do
     render("{{ 'managed' | comment }}").must_equal("#\n# managed\n#")
     render("{{ 'managed' | comment('c') }}").must_equal("//\n// managed\n//")

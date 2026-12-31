@@ -2240,6 +2240,16 @@ module Krikri
       value ? KrikriJinja.truthy?(value) : false
     end
 
+    # Jinja's ignore_case postprocess runs on each extracted attribute component
+    # before the comma-separated components form the comparison key.
+    private def self.sort_key_value(value : KrikriJinja::AnyValue, case_sensitive : Bool) : KrikriJinja::AnyValue
+      if !case_sensitive && (text = value.raw.as?(String))
+        KrikriJinja::AnyValue.new(text.downcase)
+      else
+        value
+      end
+    end
+
     # Python str() of a non-string sort attribute, for make_attrgetter's per-item miss (issue #3529,
     # live-verified vs 2.21.6): a wide int prints its bare digits, never the sentinel bytes or a class name.
     private def self.sort_attribute_wording(value : KrikriJinja::AnyValue) : String
@@ -3527,12 +3537,22 @@ module Krikri
         end
         raise iterable_filter_failure("sort", value) unless iterable_filter_operand?(value)
         items = KrikriJinja.to_iterable(value)
+        attribute_parts = attribute.try(&.split(','))
         keys = items.map do |item|
-          key = attribute ? (item_or_attr_path(item, attribute) || KrikriJinja::AnyValue.new(ctx.undefined)) : item
-          if !case_sensitive && (text = key.raw.as?(String))
-            KrikriJinja::AnyValue.new(text.downcase)
+          parts = attribute_parts
+          if parts && parts.size > 1
+            values = parts.map do |part|
+              value = item_or_attr_path(item, part) || KrikriJinja::AnyValue.new(ctx.undefined)
+              sort_key_value(value, case_sensitive)
+            end
+            KrikriJinja::AnyValue.new(values)
           else
-            key
+            key = if part = parts.try(&.first?)
+                    item_or_attr_path(item, part) || KrikriJinja::AnyValue.new(ctx.undefined)
+                  else
+                    item
+                  end
+            sort_key_value(key, case_sensitive)
           end
         end
         decorated = items.map_with_index { |item, index| {keys[index], item, index} }
