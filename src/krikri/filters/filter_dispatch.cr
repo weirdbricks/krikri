@@ -853,10 +853,12 @@ module Krikri
           # the role's own data bug) lives in the registration, enforced by
           # test/unit/lists_mergeby_test.cr through this delegated path.
           recursive_arg, list_merge_arg, positional_args = parse_combine_kwargs(filter_args)
-          # Ansible fails the task on a missing merge key
-          # (TypeError/KeyError from the Python side) - not silently an
-          # empty list, which would hide the role's own data bug.
-          raise "lists_mergeby: missing merge key argument" if positional_args.empty?
+          # Upstream raises AnsibleFilterError("At least one list and
+          # index are needed.") when len(terms) < 2 (community.general
+          # lists_mergeby.py): the piped list alone is one term with no
+          # merge key, and the task fails on that wording rather than
+          # silently merging nothing (issue #3804).
+          raise "At least one list and index are needed." if positional_args.empty?
           merge_key = as_string(resolve_expression(positional_args.pop))
           jinja_kwargs = Hash(String, JSON::Any).new
           jinja_kwargs["recursive"] = JSON::Any.new(recursive_arg)
