@@ -2594,13 +2594,13 @@ module Krikri
         include_ansible_managed: !@vars.has_key?("ansible_managed"),
         dest_path: metadata_dest)
 
-      # Real ansible's observed behaviour (issue #727): delegate_to
-      # re-points @host (and ansible_host/template_host) at the
-      # delegated-to machine, but inventory_hostname stays the play's
-      # own host - a template rendered on localhost for a remote host
-      # still sees the remote host's inventory name.
+      # Real ansible's template action copies task_vars untouched and only
+      # adds generate_ansible_template_vars metadata, so ansible_host keeps
+      # the origin host's inventory value even under delegate_to: (live-
+      # verified vs 2.21.6: web1 ansible_host=127.0.0.1 delegated to helper
+      # ansible_host=127.0.0.2 still renders 127.0.0.1). Only
+      # inventory_hostname is pinned to the play's own host here.
       vars["inventory_hostname"] = JSON::Any.new(host_name)
-      vars["ansible_host"] = JSON::Any.new(@host.name)
       vars["template_host"] = JSON::Any.new(metadata.host)
       vars["template_path"] = JSON::Any.new(metadata.path)
       vars["template_fullpath"] = JSON::Any.new(metadata.fullpath)
@@ -2618,7 +2618,7 @@ module Krikri
       # magic value (issue #3733).
       vars["vars"] = JSON::Any.new(vars.dup)
       return TemplateRenderScope.new(vars, vars) if unread_names.empty?
-      {"inventory_hostname", "ansible_host", "ansible_managed", "template_host",
+      {"inventory_hostname", "ansible_managed", "template_host",
        "template_path", "template_fullpath", "template_uid", "template_mtime",
        "template_run_date", "template_destpath"}.each do |key|
         if value = vars[key]?
