@@ -1,0 +1,25 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [right-associative ternary chain] *****************************************
+ok: [localhost] => {
+    "msg": "b"
+}
+
+TASK [number grammar forms] ****************************************************
+ok: [localhost] => {
+    "msg": [
+        10000000000.0,
+        1000,
+        31
+    ]
+}
+
+TASK [bool arithmetic] *********************************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

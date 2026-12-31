@@ -2212,16 +2212,26 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     err.template_text.must_equal("Error rendering template: integer division or modulo by zero")
   end
 
-  it "keeps the hand-rolled value for a numeric literal the engine rejects" do
-    # Issue #3460: the engine-first fallback is narrowed to TemplateError,
-    # so a form the engine's stricter number grammar rejects (scientific
-    # notation, verified vs ansible-core 2.21.6: `{{ 1e10 }}` renders
-    # 10000000000.0 and `{{ 1_000 }}` renders 1000) still reaches the
-    # hand-rolled literal with the same value it had before.
+  it "renders Jinja number literals with exponents, underscores, and radix prefixes" do
+    # Issue #3460's engine-first path accepts the full Jinja2 number
+    # grammar; verified vs ansible-core 2.21.6: `{{ 1e10 }}` renders
+    # 10000000000.0, `{{ 1_000 }}` renders 1000, and 0x/0o/0b radix
+    # prefixes render their decimal values.
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     evaluator.evaluate("1e10").must_equal("10000000000.0")
     evaluator.evaluate("1_000").must_equal("1000")
+    evaluator.evaluate("0x1F").must_equal("31")
+    evaluator.evaluate("0o17").must_equal("15")
+    evaluator.evaluate("0b101").must_equal("5")
+  end
+
+  it "splits chained ternaries at the first else after if (right-associative)" do
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    evaluator.evaluate("'a' if false else 'b' if true else 'c'").must_equal("b")
+    evaluator.evaluate("'a' if true else 'b' if false else 'c'").must_equal("a")
+    evaluator.evaluate("'a' if false else 'b' if false else 'c'").must_equal("c")
   end
 
   it "reports a string minus int as an operand error instead of answering from the fallback" do

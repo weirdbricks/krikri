@@ -770,13 +770,12 @@ module Krikri
         # digit text itself, always undefined - e.g. a literal float/int
         # piped straight into a filter (`{{ 256.0 | int }}`).
         if literal = numeric_literal(expr)
-          # Engine-first, same pattern as above. The engine's number-literal grammar is
-          # stricter than Crystal's `to_i64?`/`to_f64?` (rejects
-          # scientific notation like `1e10`, underscore separators like
-          # `1_000`, hex like `0x1F` - all of which Crystal's own parse
-          # happily accepts) - a hard template syntax error, not
-          # a silent misrender, so those forms safely fall back to the
-          # exact previous behavior via the rescue below.
+          # Engine-first, same pattern as above: the engine's lexer
+          # accepts the full Jinja2 number grammar (decimal and float
+          # literals, scientific notation like `1e10`, `_` separators
+          # like `1_000`, and 0x/0o/0b radix prefixes), rendering the
+          # same values Ansible does. A genuine engine TemplateError
+          # falls back to the already-parsed literal value.
           return begin
             render_via_jinja_text(expr)
           rescue KrikriJinja::TemplateError
@@ -1656,9 +1655,11 @@ module Krikri
       # Splits *expr* on a top-level ` if ` ... ` else ` (outside
       # quotes/brackets), returning {truthy, condition, falsy} or nil if
       # the expression isn't a ternary at all. Only the first top-level
-      # ` if ` and the last top-level ` else ` are used as delimiters, so
-      # a condition that itself contains " if "/" else " inside quotes or
-      # nested parens/brackets is left intact.
+      # ` if ` and the first top-level ` else ` after it are used as
+      # delimiters, so a condition that itself contains " if "/" else "
+      # inside quotes or nested parens/brackets is left intact, and a
+      # chained ternary like `a if b else c if d else e` parses as
+      # `a if b else (c if d else e)` (right-associative, like Jinja2).
       private def split_ternary(expr : String) : {String, String, String}?
         return @@split_ternary_cache[expr] if @@split_ternary_cache.has_key?(expr)
 
@@ -2252,11 +2253,12 @@ module Krikri
       # Python-equivalent numeric value of *value* for the +/- arithmetic
       # combines: a Bool coerces to its int subclass value (True == 1,
       # False == 0), an Int64/Float64 passes through, anything else is
-      # nil (not arithmetic at all).       # first task, `(galaxy_manage_clone + galaxy_manage_download +
+      # nil (not arithmetic at all). This matches galaxyproject.galaxy's
+      # first task, `(galaxy_manage_clone + galaxy_manage_download +
       # galaxy_manage_existing) <= 1` with three boolean defaults -
-      # Python sums those to 1 and the assert passes; here the Bools
-      # fell through to the string-concat fallback ("TrueFalseFalse")
-      # and the assert failed where Ansible's succeeds.
+      # Python sums those to 1 and the assert passes; before the coercion
+      # the Bools fell through to the string-concat fallback
+      # ("TrueFalseFalse") and the assert failed where Ansible's succeeds.
       private def python_number(value : JSON::Any) : Int64 | Float64 | Nil
         case raw = value.raw
         when Bool    then raw ? 1_i64 : 0_i64
@@ -2375,7 +2377,8 @@ module Krikri
       # Jinja/Python evaluates `+`/`-` operands left to right, but a
       # bare-undefined operand only errors when the operator itself is
       # applied - so a LATER operand whose own evaluation already fails
-      # raises first.       # `moodle_instance: "{{ moodle_web_domain + ('' if moodle_web_path
+      # raises first. geerlingguy.moodle's
+      # `moodle_instance: "{{ moodle_web_domain + ('' if moodle_web_path
       # == '' else '-' + moodle_web_path) }}"` with both vars undefined:
       # Ansible fails with "'moodle_web_path' is undefined" while the
       # old first-raise-wins map named `moodle_web_domain` (issue #512).
