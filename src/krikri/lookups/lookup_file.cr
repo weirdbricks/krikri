@@ -1,6 +1,9 @@
 require "json"
 require "../python_repr"
 require "../plugin_helpers/ansible_splitlines"
+require "../plugin_helpers/template_directives"
+require "../plugin_helpers/template_metadata"
+require "../template_syntax_error_text"
 require "./fileglob_resolver"
 require "../template_lookup_recursion"
 require "../template_search_path_loader"
@@ -239,7 +242,11 @@ module Krikri
           # right after this lookup (its own get_vars.j2 opens with
           # `#jinja2: lstrip_blocks: True`), which saw that line
           # prepended to the real JSON and raised "invalid JSON input".
-          directive_options, template_content = LookupPlugins.extract_template_directive(template_content)
+          directive, template_content = begin
+            PluginHelpers::TemplateDirectives.parse(template_content)
+          rescue ex : PluginHelpers::TemplateDirectives::Error
+            raise PythonLookupRunner::LookupError.new(TemplateSyntaxErrorText.wrap(ex.message || ""))
+          end
           # Escape marker-namespace characters in the looked-up source so the
           # caller's one wire/display unescape restores them verbatim; without
           # it literal sentinel bytes in the file would decode into control
@@ -259,14 +266,18 @@ module Krikri
               option_texts[key] = raw
             end
           end
-          lexer_options = LookupPlugins.template_lexer_options(option_texts, directive_options)
+          lexer_options = begin
+            PluginHelpers::TemplateDirectives.lexer_options(option_texts, directive)
+          rescue ex : PluginHelpers::TemplateDirectives::Error
+            raise PythonLookupRunner::LookupError.new(TemplateSyntaxErrorText.wrap(ex.message || ""))
+          end
 
           # Metadata vars generate_ansible_template_vars adds for the
           # looked-up file (path/fullpath/host/uid/mtime/run_date/destpath and
           # ansible_managed when not already defined); template_vars= layers
           # on top and wins, as in real's vars.update(metadata).update(
           # template_vars) (issue #3610).
-          metadata = LookupPlugins.template_metadata(path, resolved_path,
+          metadata = PluginHelpers::TemplateMetadata.generate(path, resolved_path,
             !@vars.has_key?("ansible_managed"))
           render_vars = @vars.dup
           metadata.to_json_vars.each { |key, value| render_vars[key] = value }

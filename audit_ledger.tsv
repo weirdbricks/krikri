@@ -473,6 +473,8 @@ src/krikri/plugin_helpers/systemd_enabled_state.cr	helper	module:systemd	pending
 src/krikri/plugin_helpers/systemd_glob_pattern.cr	helper	module:systemd	pending	-	-	-	-	-
 src/krikri/plugin_helpers/systemd_unit_found.cr	helper	module:systemd	pending	-	-	-	-	-
 src/krikri/plugin_helpers/sysvinit_module.cr	helper	module:sysvinit	pending	-	-	-	-	-
+src/krikri/plugin_helpers/template_directives.cr	helper	module:template	pending	-	-	-	-	-
+src/krikri/plugin_helpers/template_metadata.cr	helper	module:template	pending	-	-	-	-	-
 src/krikri/plugin_helpers/text_file_io.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/tls_backend.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/ufw_command.cr	helper	module:ufw	pending	-	-	-	-	-
@@ -2378,6 +2380,7 @@ test/fixtures/divergence/3740-template-output-encoding-encode/	divergence-case	c
 test/fixtures/divergence/3741-template-boolean-parsing/	divergence-case	corpus:3741-template-boolean-parsing	pending	-	-	-	-	-
 test/fixtures/divergence/3742-template-marker-unescape/	divergence-case	corpus:3742-template-marker-unescape	pending	-	-	-	-	-
 test/fixtures/divergence/3743-template-ansible-search-path/	divergence-case	corpus:3743-template-ansible-search-path	pending	-	-	-	-	-
+test/fixtures/divergence/3744-template-metadata-shared/	divergence-case	corpus:3744-template-metadata-shared	pending	-	-	-	-	-
 test/fixtures/divergence/3746-file-symbolic-x-directory/	divergence-case	corpus:3746-file-symbolic-x-directory	pending	-	-	-	-	-
 test/fixtures/divergence/3747-file-attributes-diff-equals/	divergence-case	corpus:3747-file-attributes-diff-equals	pending	-	-	-	-	-
 test/fixtures/divergence/3748-base-plugin-true-strip/	divergence-case	corpus:3748-base-plugin-true-strip	pending	-	-	-	-	-
@@ -4373,6 +4376,7 @@ test/integration/divergence_cases/3740-template-output-encoding-encode.cr	diverg
 test/integration/divergence_cases/3741-template-boolean-parsing.cr	divergence-case	corpus:3741-template-boolean-parsing	pending	-	-	-	-	-
 test/integration/divergence_cases/3742-template-marker-unescape.cr	divergence-case	corpus:3742-template-marker-unescape	pending	-	-	-	-	-
 test/integration/divergence_cases/3743-template-ansible-search-path.cr	divergence-case	corpus:3743-template-ansible-search-path	pending	-	-	-	-	-
+test/integration/divergence_cases/3744-template-metadata-shared.cr	divergence-case	corpus:3744-template-metadata-shared	pending	-	-	-	-	-
 test/integration/divergence_cases/3746-file-symbolic-x-directory.cr	divergence-case	corpus:3746-file-symbolic-x-directory	pending	-	-	-	-	-
 test/integration/divergence_cases/3747-file-attributes-diff-equals.cr	divergence-case	corpus:3747-file-attributes-diff-equals	pending	-	-	-	-	-
 test/integration/divergence_cases/3748-base-plugin-true-strip.cr	divergence-case	corpus:3748-base-plugin-true-strip	pending	-	-	-	-	-
@@ -5685,6 +5689,7 @@ test/unit/template_diff_before_utf8_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/template_diff_binary_source_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/template_engine_canary_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/template_lookup_missing_file_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/template_metadata_directives_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/template_quoting_error_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/template_recursion_cycle_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/template_render_failure_test.cr	test-unit	-	pending	-	-	-	-	-

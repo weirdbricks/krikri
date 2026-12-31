@@ -1,0 +1,17 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_managed: "MYMANAGED"
+  tasks:
+    - name: template metadata vars
+      ansible.builtin.template:
+        src: templates/meta.j2
+        dest: "{{ playbook_dir }}/out-meta.txt"
+    - name: cat rendered metadata
+      ansible.builtin.command: cat "{{ playbook_dir }}/out-meta.txt"
+      register: rendered
+    - name: show rendered metadata
+      ansible.builtin.debug:
+        var: rendered.stdout

@@ -10,6 +10,9 @@ require "./lookups/subelements_lookup"
 require "./lookups/merge_variables_lookup"
 require "./lookups/lookup_errors_option"
 require "./plugin_helpers/ansible_splitlines"
+require "./plugin_helpers/template_directives"
+require "./plugin_helpers/template_metadata"
+require "./template_syntax_error_text"
 require "./engine_plugin_argument_error"
 require "./lookup_plugins"
 require "./aws_secret_lookup"
@@ -1304,12 +1307,16 @@ module Krikri
       # it is stripped before rendering. Lookup kwargs are the base overlay
       # and the header overlay wins for keys it names, matching ansible's
       # TemplateOverrides._extract_template_overrides on top of kwargs.
-      directive_options, content = LookupPlugins.extract_template_directive(content)
+      directive, content = begin
+        PluginHelpers::TemplateDirectives.parse(content)
+      rescue ex : PluginHelpers::TemplateDirectives::Error
+        raise Krikri::PythonLookupRunner::LookupError.new(TemplateSyntaxErrorText.wrap(ex.message || ""))
+      end
       # Escape marker-namespace characters in the looked-up source so the
       # caller's one wire/display unescape restores them verbatim; without it
       # literal sentinel bytes in the file would decode into control chars.
       content = Krikri.escape_user_markers(content)
-      lexer_options = template_lexer_options(kwargs, directive_options)
+      lexer_options = template_lexer_options(kwargs, directive)
       template_vars = kwargs["template_vars"]?.try(&.raw.as?(Hash(String, AnyValue))) || {} of String => AnyValue
       extra = template_metadata_vars(ctx, path, resolved)
       template_vars.each { |key, value| extra[key] = value }
@@ -1411,10 +1418,10 @@ module Krikri
     # The TemplateOverrides-equivalent LexerOptions for lookup('template'):
     # kwargs form the base overlay (variable/comment delimiters, trim_blocks
     # defaulting true), then a `#jinja2:` header's directive overlay replaces
-    # the keys it names. Shared with the hand-rolled evaluator path through
-    # LookupPlugins.template_lexer_options (issue #3610).
+    # the keys it names. Shared with the hand-rolled evaluator through
+    # PluginHelpers::TemplateDirectives (issues #3610, #3744).
     private def self.template_lexer_options(kwargs : Hash(String, AnyValue),
-                                            directive_options : Hash(String, String)) : KrikriJinja::LexerOptions
+                                            directive : PluginHelpers::TemplateDirectives::Directive) : KrikriJinja::LexerOptions
       option_texts = {} of String => String
       {"variable_start_string", "variable_end_string", "comment_start_string",
        "comment_end_string", "block_start_string", "block_end_string"}.each do |key|
@@ -1422,7 +1429,11 @@ module Krikri
       end
       option_texts["trim_blocks"] = kwarg_bool(kwargs, "trim_blocks", true).to_s if kwargs.has_key?("trim_blocks")
       option_texts["lstrip_blocks"] = kwarg_bool(kwargs, "lstrip_blocks", false).to_s if kwargs.has_key?("lstrip_blocks")
-      LookupPlugins.template_lexer_options(option_texts, directive_options)
+      begin
+        PluginHelpers::TemplateDirectives.lexer_options(option_texts, directive)
+      rescue ex : PluginHelpers::TemplateDirectives::Error
+        raise Krikri::PythonLookupRunner::LookupError.new(TemplateSyntaxErrorText.wrap(ex.message || ""))
+      end
     end
 
     # Ansible's generate_ansible_template_vars for lookup('template'):
@@ -1430,10 +1441,10 @@ module Krikri
     # run_date/destpath) plus the default ansible_managed, the latter only
     # when the calling vars do not already define it. template_vars= is
     # layered over these by the caller and wins. Shared through
-    # LookupPlugins.template_metadata (issue #3610).
+    # PluginHelpers::TemplateMetadata (issues #3610, #3744).
     private def self.template_metadata_vars(ctx : KrikriJinja::Context, path : String,
                                             resolved : String) : Hash(String, AnyValue)
-      meta = LookupPlugins.template_metadata(path, resolved, !calling_vars_define?(ctx, "ansible_managed"))
+      meta = PluginHelpers::TemplateMetadata.generate(path, resolved, !calling_vars_define?(ctx, "ansible_managed"))
       vars = {} of String => AnyValue
       vars["template_path"] = AnyValue.new(meta.path)
       vars["template_fullpath"] = AnyValue.new(meta.fullpath)
