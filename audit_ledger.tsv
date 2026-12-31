@@ -2580,6 +2580,7 @@ test/fixtures/divergence/live/cases.txt#3630	divergence-case	corpus:live:3630	pe
 test/fixtures/divergence/live/cases.txt#3720	divergence-case	corpus:live:3720	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#3758	divergence-case	corpus:live:3758	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#3772	divergence-case	corpus:live:3772	pending	-	-	-	-	-
+test/fixtures/divergence/live/cases.txt#3794	divergence-case	corpus:live:3794	pending	-	-	-	-	-
 test/integration/action_failure_console_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/action_failure_key_order_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/action_mapping_deprecation_test.cr	test-integration	-	pending	-	-	-	-	-

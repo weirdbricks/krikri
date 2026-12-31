@@ -62,6 +62,13 @@ module Krikri
   # the lazy-upload paths can book the host UNREACHABLE instead of letting
   # a plain Exception end the run with a Crystal backtrace.
   class PluginStagingRefusalError < Exception
+    PREFIX = "Refusing to use plugin staging dir "
+
+    # The refusal is krikri's own hardening verdict from a host that answered,
+    # not a transport error - callers surfacing it must not add ssh's lead.
+    def self.refusal_text?(detail : String) : Bool
+      detail.strip.starts_with?(PREFIX)
+    end
   end
 
   # Plugin Manager - Handles plugin execution locally or remotely
@@ -75,11 +82,11 @@ module Krikri
     # Unreachable result shape for a staging-dir refusal on a lazy upload:
     # the pre-upload pass already books any exception as UNREACHABLE, and
     # per-task/loop paths must produce the same result so other hosts go on.
-    def self.staging_refusal_unreachable_result(ex : Exception, vars : Hash(String, JSON::Any)?, host : Host) : JSON::Any
+    def self.staging_refusal_unreachable_result(ex : Exception, _vars : Hash(String, JSON::Any)?, _host : Host) : JSON::Any
       detail = ex.message.to_s.strip
       JSON.parse({
         "changed"     => false,
-        "msg"         => SSHUnreachableMsg.unreachable_msg(detail, vars, host),
+        "msg"         => "Task failed: #{detail}",
         "stderr"      => detail,
         "unreachable" => true,
       }.to_json)

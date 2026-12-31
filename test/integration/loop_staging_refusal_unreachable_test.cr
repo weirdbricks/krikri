@@ -78,6 +78,8 @@ describe "loop staging dir refusal books UNREACHABLE and keeps other hosts (issu
       Dir.children(planted_target).empty?.must_equal(true, "staged into a planted tree: #{text}")
       text.wont_include("Unhandled exception")
       text.must_include("Refusing to use plugin staging dir #{staging_base} on stubhost")
+      text.wont_include("Failed to connect to the host via ssh")
+      text.wont_include("Data could not be sent to remote host")
       text.must_include("UNREACHABLE")
       text.must_include("unreachable=1")
       # The local host's looped command ran, so the refusing host did not
