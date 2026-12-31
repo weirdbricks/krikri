@@ -2833,13 +2833,14 @@ module Krikri
       # (ansible_facts.q through a registered result list). The attribute
       # form is intercepted (see attr_path_lookup for why the miss carries
       # the marker); a filter/test/none form keeps krikri-jinja's own
-      # implementation.
+      # implementation, except that a positional filter argument alongside
+      # attribute= follows Jinja's prepare_map precedence (issue #3819).
       original_map = KrikriJinja::BUILTIN_FILTERS["map"]
       KrikriJinja.default_engine.register_filter("map") do |value, args, kwargs, context|
         attr = kwargs["attribute"]?
         if shortcut = non_iterable_generator_result("map", value)
           shortcut
-        elsif attr
+        elsif attr && args.empty?
           attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
           default = kwargs["default"]? || KrikriJinja::AnyValue.new(nil)
           has_default = !default.raw.nil? && !default.raw.is_a?(KrikriJinja::Undefined)
@@ -2850,6 +2851,23 @@ module Krikri
             else
               found
             end
+          end
+          KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(items))
+        elsif attr
+          # Jinja's prepare_map gives the positional filter argument
+          # precedence over the attribute kwarg (`if not args and
+          # "attribute" in kwargs`): the filter named by args[0] runs per
+          # item and the kwargs - the stray attribute included - go to it
+          # untouched, so a filter that does not take it fails with its own
+          # CPython-style binding error (map('upper', attribute='a') is
+          # real's do_upper() TypeError, issue #3819).
+          fname = args[0].raw.as?(String) || KrikriJinja.stringify(args[0])
+          inner = context.filter(fname)
+          raise KrikriJinja::TemplateError.new("No filter named '#{fname}'.", 0) unless inner
+          rest = args[1..]
+          KrikriJinja::ArgValidation.validate_filter(fname, rest, kwargs)
+          items = KrikriJinja.to_iterable(value).map do |item|
+            inner.call(item, rest, kwargs, context)
           end
           KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(items))
         else
