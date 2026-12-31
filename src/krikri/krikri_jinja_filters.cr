@@ -1686,23 +1686,51 @@ module Krikri
     # Python's %-formatting scan over a str operand: '%%' is an escaped
     # literal percent that consumes no argument, so the divisor is only
     # consumed by a '%' outside any '%%' pair ('%%%s' formats to '%s').
-    # A trailing lone '%' keeps the no-conversion outcome (incomplete
-    # formats are tracked separately in #3836).
-    private def self.divisibleby_format_conversion?(text : String) : Bool
+    # A '%' that opens a conversion the string never completes - a
+    # trailing lone '%', or flags/width/precision digits running out of
+    # string - is CPython's "incomplete format" (issue #3836), raised
+    # before the divisor is ever looked at. A mapping key ('%(...)') is
+    # skipped over: whether the divisor is a mapping is a separate
+    # question from whether a conversion exists.
+    private def self.divisibleby_format_scan(text : String) : Symbol
       i = 0
       while i < text.size
         if text[i] != '%'
           i += 1
           next
         end
-        return false if i + 1 >= text.size
-        if text[i + 1] == '%'
-          i += 2
+        i += 1
+        return :incomplete if i >= text.size
+        if text[i] == '%'
+          i += 1
           next
         end
-        return true
+        return :conversion if text[i] == '('
+        while i < text.size && "#0- +".includes?(text[i])
+          i += 1
+        end
+        if i < text.size && text[i] == '*'
+          i += 1
+        else
+          while i < text.size && text[i].ascii_number?
+            i += 1
+          end
+        end
+        if i < text.size && text[i] == '.'
+          i += 1
+          if i < text.size && text[i] == '*'
+            i += 1
+          else
+            while i < text.size && text[i].ascii_number?
+              i += 1
+            end
+          end
+        end
+        i += 1 if i < text.size && "hlL".includes?(text[i])
+        return :incomplete if i >= text.size
+        return :conversion
       end
-      false
+      :none
     end
 
     private def self.divisibleby_truthy?(raw_value : KrikriJinja::AnyValue,
@@ -1713,7 +1741,10 @@ module Krikri
       value = raw_value.raw
       if value.is_a?(String) || value.is_a?(KrikriJinja::Markup)
         text = value.is_a?(KrikriJinja::Markup) ? value.value : value.as(String)
-        unless divisibleby_format_conversion?(text)
+        case divisibleby_format_scan(text)
+        when :incomplete
+          raise KrikriJinja::TemplateError.new("incomplete format", 0)
+        when :none
           raise KrikriJinja::TemplateError.new("not all arguments converted during string formatting", 0)
         end
         return false

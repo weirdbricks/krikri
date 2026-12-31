@@ -95,6 +95,7 @@ module Krikri
         return Failure.new("filter", fqcn("random"), raw) if filters.any? { |name| short_name(name) == "random" }
       end
       if raw == "not all arguments converted during string formatting" ||
+         raw == "incomplete format" ||
          raw == "integer modulo by zero" || raw == "float modulo by zero" ||
          raw.starts_with?("unsupported operand type(s) for %:")
         if test_calls(source).any? { |name| short_name(name) == "divisibleby" }
