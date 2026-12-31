@@ -3601,7 +3601,7 @@ module Krikri
       # computed) is a plain Python int/float. Only a chain whose FIRST
       # filter is the length test qualifies: any filter before it replaces
       # the value, so the rejected input is no longer the head's own.
-      private def len_type_name(py_class : String, expr : String) : String
+      private def self.len_type_name(py_class : String, expr : String) : String
         segments = FilterEngine.split_chain(expr)
         head = segments[0]?.try(&.strip) || ""
         first_filter = segments[1]?.try(&.strip).try(&.lchop("ansible.builtin."))
@@ -3611,6 +3611,18 @@ module Krikri
         root = head[/\A[A-Za-z_][A-Za-z0-9_]*/] || ""
         return py_class if root.starts_with?("ansible_")
         py_class == "float" ? "_AnsibleTaggedFloat" : "_AnsibleTaggedInt"
+      end
+
+      # Python's own TypeError text for len() on a non-sized value.
+      def self.length_filter_failure_cause(raw : String, expr : String) : String
+        raw
+          .sub(/\Aline \d+: /, "")
+          .sub("object of type Nil", "object of type 'NoneType'")
+          .sub("object of type 'float'", "object of type '#{self.len_type_name("float", expr)}'")
+          .sub("object of type 'int'", "object of type '#{self.len_type_name("int", expr)}'")
+          .sub("object of type Float64", "object of type '#{self.len_type_name("float", expr)}'")
+          .sub("object of type Int64", "object of type '#{self.len_type_name("int", expr)}'")
+          .sub(" has no length", " has no len()")
       end
 
       # Evaluate expression with a (possibly chained) filter pipeline.
@@ -3735,14 +3747,7 @@ module Krikri
           # live-verified against 2.21.6: `when: my_float | length` on a
           # play var says '_AnsibleTaggedFloat' while `when: 2.5 | length`
           # says 'float'.
-          cause = raw
-            .sub(/\Aline \d+: /, "")
-            .sub("object of type Nil", "object of type 'NoneType'")
-            .sub("object of type 'float'", "object of type '#{len_type_name("float", expr)}'")
-            .sub("object of type 'int'", "object of type '#{len_type_name("int", expr)}'")
-            .sub("object of type Float64", "object of type '#{len_type_name("float", expr)}'")
-            .sub("object of type Int64", "object of type '#{len_type_name("int", expr)}'")
-            .sub(" has no length", " has no len()")
+          cause = ExpressionEvaluator.length_filter_failure_cause(raw, expr)
           raise Krikri::FilterPluginError.new(
             PluginFailure.message("filter", "ansible.builtin.length", cause), cause)
         end
