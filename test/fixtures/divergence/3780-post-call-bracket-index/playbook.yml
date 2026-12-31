@@ -1,0 +1,7 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: post-call bracket index under is-test
+      debug:
+        msg: hit
+      when: '"a.b".split(".")[1] is string'

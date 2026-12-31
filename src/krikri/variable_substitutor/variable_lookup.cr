@@ -141,17 +141,14 @@ module Krikri
       private def resolve_scoped(expr : String) : JSON::Any?
         expr = expr.strip
         top_level_bracket = top_level_char_index(expr, '[')
-        top_level_paren = top_level_char_index(expr, '(')
         top_level_dot = top_level_char_index(expr, '.')
 
-        # Only a TOP-LEVEL `[` before any top-level `(` is an index
-        # access: a bracket inside a call argument (`d.get(a['k'])`,
-        # prometheus.prometheus.node_exporter) belongs to the call, not
-        # the outer expression. A genuine indexed expression with a
-        # dotted base (`ansible_facts.getent_passwd[item][4]`) still
-        # routes here; resolve_indexed delegates its dotted prefix to
-        # resolve_nested.
-        if top_level_bracket && (!top_level_paren || top_level_bracket < top_level_paren)
+        # Any TOP-LEVEL `[` is an index access, even after a call/method
+        # paren (`"a.b".split(".")[1]`): the bracket is depth-0 only when
+        # it is not inside a call argument, and resolve_indexed delegates
+        # its dotted/call prefix to resolve_nested, whose dotted walker
+        # cannot parse a bracket suffix at all.
+        if top_level_bracket
           resolve_indexed(expr)
         elsif top_level_dot
           resolve_nested(expr)
@@ -596,8 +593,8 @@ module Krikri
         end
       end
 
-      # Splits a dotted path on top-level "." only - outside quotes and
-      # parens - so `distribution_version.split('.')[0]` keeps
+      # Splits a dotted path on top-level "." only - outside quotes,
+      # parens and brackets - so `distribution_version.split('.')[0]` keeps
       # "split('.')" whole for string_method_call.
       private def split_dotted_parts(expr : String) : Array(String)
         parts = [] of String
@@ -616,10 +613,10 @@ module Krikri
           when '\'', '"'
             quote_char = char
             current << char
-          when '('
+          when '(', '['
             depth += 1
             current << char
-          when ')'
+          when ')', ']'
             depth -= 1
             current << char
           when '.'
@@ -916,7 +913,7 @@ module Krikri
       # `ansible_facts.getent_passwd[item][4]`, `results[0].stat.exists`.
       # Delegates to `walk` for everything after the base.
       private def resolve_indexed(expr : String) : JSON::Any?
-        base_end = expr.index('[')
+        base_end = top_level_char_index(expr, '[')
         return nil unless base_end
 
         base_expr = expr[0...base_end].strip

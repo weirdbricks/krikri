@@ -124,6 +124,15 @@ describe Krikri::VariableSubstitutor::VariableLookup do
     lookup.indexed("ansible_facts.distribution_version.split('.')[1]").must_equal("04")
   end
 
+  it "routes a post-call bracket index through resolve instead of the dotted walker" do
+    # Issue #3780: `"a.b".split(".")[1]` under an `is` test reaches
+    # VariableLookup.resolve directly; routing it to resolve_nested left
+    # the bracket suffix unparsed and made `is string` evaluate false.
+    lookup = Krikri::VariableSubstitutor::VariableLookup.new(Hash(String, JSON::Any).new)
+    (lookup.resolve(%("a.b".split(".")[1])) || raise "unexpected nil").as_s.must_equal("b")
+    (lookup.resolve(%("a[b.c".split(".")[1])) || raise "unexpected nil").as_s.must_equal("c")
+  end
+
   it "re-renders a vars: value that is a {{ }} span PLUS trailing literal text before a method call" do
     # Real bug found benchmarking Oefenweb.nginx's own vars/main.yml:
     # `nginx_conf_file: "{{ nginx_conf_path }}/nginx.conf"` - a template
