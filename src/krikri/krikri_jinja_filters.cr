@@ -625,6 +625,8 @@ module Krikri
       when Float64
         raise_plugin_failure("test", "ansible.builtin.#{test_name}",
           "'float' object is not iterable")
+      when String
+        value.as_s.chars.map { |char| JSON::Any.new(char.to_s) }
       else
         [] of JSON::Any
       end
