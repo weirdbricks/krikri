@@ -4261,7 +4261,11 @@ module Krikri
 
       {"lists_mergeby", "list_mergeby"}.each do |filter_name|
         KrikriJinjaFilters.register_json_filter(filter_name) do |value, args, kwargs|
-          raise KrikriJinja::TemplateError.new("lists_mergeby: missing merge key argument", 0) if args.empty?
+          # Upstream (community.general lists_mergeby.py) raises
+          # AnsibleFilterError("At least one list and index are needed.")
+          # when len(terms) < 2 - the piped list alone is one term with
+          # no merge key (issue #3804).
+          raise KrikriJinja::TemplateError.new("At least one list and index are needed.", 0) if args.empty?
           VariableSubstitutor::FilterCore.lists_mergeby(
             [value] + args[0..-2], py_str(args[-1]),
             py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
