@@ -3623,7 +3623,7 @@ module Krikri
         results = [] of JSON::Any
         element_list.each do |element|
           values = element
-          subelement = ""
+          subelement = nil
           missing_break = false
           fields.each do |field|
             subelement = field
@@ -3643,9 +3643,15 @@ module Krikri
             end
           end
           next if missing_break
-          items = values.as_a? ||
-                  subelements_failure(
-                    "the key #{ResultDisplay.python_repr(JSON::Any.new(subelement))} should point to a list, got #{ResultDisplay.python_repr(values)}")
+          items = values.as_a? || begin
+            if field = subelement
+              subelements_failure(
+                "the key #{ResultDisplay.python_repr(JSON::Any.new(field))} should point to a list, got #{ResultDisplay.python_repr(values)}")
+            end
+            # Real ansible leaves `subelement` unbound when the field list is
+            # empty, so the final list check's %r raises UnboundLocalError.
+            subelements_failure("cannot access local variable 'subelement' where it is not associated with a value")
+          end
           items.each { |item| results << JSON::Any.new([element, item]) }
         end
         JSON::Any.new(results)

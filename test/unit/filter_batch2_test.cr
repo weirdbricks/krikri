@@ -142,6 +142,13 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
       partial = {"users" => JSON.parse(%([{"name": "keyless"}]))}
       filter_batch2_jinja_render("{{ users | subelements('keys') }}", partial).must_include("ERR")
     end
+
+    # Real ansible leaves `subelement` unbound when the field list is empty, so
+    # the final list-type check raises UnboundLocalError (issue #3767).
+    it "reports the unbound subelement for an empty field list" do
+      result = filter_batch2_jinja_render("{{ [{'a': [1]}] | subelements([]) }}")
+      result.must_include("cannot access local variable 'subelement' where it is not associated with a value")
+    end
   end
 
   describe "trivial aliases (P2.13)" do
