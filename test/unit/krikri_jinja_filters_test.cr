@@ -696,6 +696,31 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ 'ab' is issuperset('abc') }}").must_equal("False")
   end
 
+  it "raises the missing-second-argument test plugin failure for subset/superset (issue #3830)" do
+    # mathstuff.py's issubset(a, b) / issuperset(a, b) take the second operand
+    # as a required positional argument, so omitting it makes CPython raise
+    # "missing 1 required positional argument: 'b'" at call time, before either
+    # set() runs (issue #3830). krikri used to default the missing operand to []
+    # and answer a boolean. Live-verified against ansible-core 2.21.6.
+    [
+      {"subset", "{{ [1] is subset }}", "issubset() missing 1 required positional argument: 'b'"},
+      {"issubset", "{{ [1] is issubset }}", "issubset() missing 1 required positional argument: 'b'"},
+      {"superset", "{{ [1] is superset }}", "issuperset() missing 1 required positional argument: 'b'"},
+      {"issuperset", "{{ [1] is issuperset }}", "issuperset() missing 1 required positional argument: 'b'"},
+      {"subset", "{{ [1] is subset() }}", "issubset() missing 1 required positional argument: 'b'"},
+      {"superset", "{{ [1] is superset() }}", "issuperset() missing 1 required positional argument: 'b'"},
+      {"subset", "{{ [1] is not subset }}", "issubset() missing 1 required positional argument: 'b'"},
+    ].each do |test_name, template, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
+    end
+    # The second operand may also arrive as the `b` keyword, which Python binds
+    # identically to the positional; that is not "missing".
+    render("{{ [1] is subset(b=[1, 2, 3]) }}").must_equal("True")
+    render("{{ [1, 2] is superset(b=[1]) }}").must_equal("True")
+    render("{{ [1] is subset(b=[2]) }}").must_equal("False")
+  end
+
   it "raises the any/all test plugin failure for non-iterable operands" do
     render("{{ [1, 2] is any }} {{ [false, 0, ''] is any }} {{ [] is any }} {{ [] is all }} {{ [1, ''] is all }}")
       .must_equal("True False False True False")

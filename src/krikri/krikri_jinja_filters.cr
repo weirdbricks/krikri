@@ -2130,17 +2130,30 @@ module Krikri
       KrikriJinjaFilters.register_json_test("falsy") { |value, args, kwargs| !truthy_test(value, convert_bool_argument?(args, kwargs)) }
 
       {"subset", "issubset"}.each do |test_name|
-        KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
-          first = args[0]?
-          other = first ? VariableSubstitutor::FilterCore.test_operand_items(first) : [] of JSON::Any
+        KrikriJinjaFilters.register_json_test(test_name) do |value, args, kwargs|
+          # mathstuff.py's `issubset(a, b)` (`set(a) <= set(b)`) takes the
+          # second operand as a required positional, so omitting it makes
+          # CPython raise at call time, before either set() runs; krikri
+          # used to default it to [] and answer a boolean instead
+          # (issue #3830). Python binds it as the `b` keyword too.
+          first = args[0]? || kwargs["b"]?
+          if first.nil?
+            raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+              "issubset() missing 1 required positional argument: 'b'")
+          end
+          other = VariableSubstitutor::FilterCore.test_operand_items(first)
           VariableSubstitutor::FilterCore.test_operand_items(value).all? { |item| other.includes?(item) }
         end
       end
       {"superset", "issuperset"}.each do |test_name|
-        KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
+        KrikriJinjaFilters.register_json_test(test_name) do |value, args, kwargs|
+          first = args[0]? || kwargs["b"]?
+          if first.nil?
+            raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+              "issuperset() missing 1 required positional argument: 'b'")
+          end
           target = VariableSubstitutor::FilterCore.test_operand_items(value)
-          first = args[0]?
-          arg = first ? VariableSubstitutor::FilterCore.test_operand_items(first) : [] of JSON::Any
+          arg = VariableSubstitutor::FilterCore.test_operand_items(first)
           arg.all? { |item| target.includes?(item) }
         end
       end
