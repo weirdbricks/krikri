@@ -212,8 +212,8 @@ src/krikri/async_status_file.cr	engine	-	pending	-	-	-	-	-
 src/krikri/attribute_miss_wording.cr	engine	-	pending	-	-	-	-	-
 src/krikri/aws_profile_credentials.cr	engine	-	pending	-	-	-	-	-
 src/krikri/aws_secret_lookup.cr	engine	-	pending	-	-	-	-	-
-src/krikri/base_action_plugin.cr	engine	-	pending	-	-	-	-	-
-src/krikri/base_plugin.cr	engine	-	stale	0.9.4293	57062b9fa5	4f03d47ba9d6d05ca4bbe5cc31a248cae688775a1dae983a9469bff3efbd3c3f	#3746,#3747,#3748,#3749,#3750,#3751,#3752,#3753,#3754,#3755,#3756,#3757,#3758,#3759,#3760,#3761	11 divergences (symbolic X dir, attributes = diff, bool strip, staged_src_echo remote_tmp, owner chown failures, chdir errno, bytes repr, shake_*, remote_tmp makedirs, lsattr sbin, preserved special mode bits), 5 audit findings (atomic_move atomicity/errno ladder, remote_exec chdir SSH, dead quoted branch, quoted alias metadata, remote_file_exists semantics)
+src/krikri/base_action_plugin.cr	engine	-	audited	0.9.4485	adb908bd27a	8231bdb3d215fb03a27c25b6e472587015e1b07e2347bd676639ca394674ff3b	-	clean: delta-empty; upstream claims verified (async opt-ins, failed-key order)
+src/krikri/base_plugin.cr	engine	-	findings	0.9.4485	adb908bd27a	374da28d42ec69510fc334bef91c6e89ebc1f7db7da4d627c94bd49ba2907a7c	#3868,#3869,#3870,#3871,#3872,#3873,#3874,#3875,#3876,#3877,#3925,#3926,#3927	atomic_move (symlink attrs, creating block, crash wordings), mode grammar, symbolic +x and dir X, owner lookup/order, chdir errno confirmed vs real; file_attrs sites; quality: blanket rescues, duplicate ladder
 src/krikri/batch_script.cr	engine	-	pending	-	-	-	-	-
 src/krikri/become_messages.cr	engine	-	pending	-	-	-	-	-
 src/krikri/bigint_json.cr	engine	-	pending	-	-	-	-	-
@@ -269,7 +269,7 @@ src/krikri/jinja_syntax_text.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jmespath.cr	engine	-	pending	-	-	-	-	-
 src/krikri/json_surrogate_refusal.cr	engine	-	pending	-	-	-	-	-
 src/krikri/keyword_message.cr	engine	-	pending	-	-	-	-	-
-src/krikri/krikri_jinja_filters.cr	engine	-	stale	0.9.4293	1fd61998a5	d9dcc0ce513f1a28d21af6d5f4a3a4cab7a4c8004a1e55c4b967685187ded781	#3641,#3642,#3643,#3644,#3645,#3646,#3647,#3648,#3649,#3650,#3651,#3652,#3653,#3654,#3655,#3656,#3657,#3658,#3659,#3660,#3661,#3662,#3663,#3664,#3665,#3666,#3667,#3668,#3669,#3670,#3671,#3672,#3673,#3674,#3675,#3676,#3677	36 parity divergences + 1 quality finding; see issues #3641-#3677
+src/krikri/krikri_jinja_filters.cr	engine	-	findings	0.9.4485	adb908bd27a	f8f24977d701de4dc5e611153ae184d6d389494443695210fee6162bd0decdc0	#3878,#3879,#3880,#3881,#3882,#3883,#3884,#3885,#3886,#3887,#3888,#3889,#3890,#3893,#3921	delta re-audit: 14 filter/test arg-binding and semantics divergences confirmed vs real 2.21.6; quality: test-failure Origin record discarded
 src/krikri/krikri_jinja_lookups.cr	engine	-	pending	-	-	-	-	-
 src/krikri/local_executor.cr	engine	-	pending	-	-	-	-	-
 src/krikri/local_plugin_daemon.cr	engine	-	pending	-	-	-	-	-
@@ -297,7 +297,7 @@ src/krikri/lookups/subelements_lookup.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/lookups/text_decoding.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/loop_item_keys.cr	engine	-	pending	-	-	-	-	-
 src/krikri/loop_resolver.cr	engine	-	pending	-	-	-	-	-
-src/krikri/module_registry.cr	engine	-	stale	0.9.4293	5dc8f387c6	ed8afbb59646f7cb52b2a973caeabcfe4dc291fece97633248eea48aafc2ff6a	#3638,#3639,#3640	parity: dotted redirect deprecations lost (#3638), bare collection names resolve vs real refusal (#3639); quality: tombstone count drift (#3640); rest clean vs 2.21.6
+src/krikri/module_registry.cr	engine	-	findings	0.9.4485	adb908bd27a	a6f4f024679f34d6c3c084508b0c681345f5b8d9ce3d6a6003a02f74b38e4e62	#3920,#3929	redirect-deprecation scope order confirmed vs real (proxmox_kvm probe); quality: stale comments, missing tombstone artifact
 src/krikri/module_utils_deprecations.cr	engine	-	pending	-	-	-	-	-
 src/krikri/needle_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/no_else_undefined.cr	engine	-	pending	-	-	-	-	-
@@ -305,7 +305,7 @@ src/krikri/oneline_output.cr	engine	-	pending	-	-	-	-	-
 src/krikri/onepassword_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/output_banner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/own_process_group.cr	engine	-	pending	-	-	-	-	-
-src/krikri/param_sentinels.cr	engine	-	stale	0.9.4293	82dfe40530	2bfdfec89804c3f2ba9906b61caea63644fe1b2acfd9a631f669f4557cef6544	#3631,#3632,#3633,#3634,#3635,#3636,#3637	omit/None wire core parity-clean vs pinned 2.21.6; findings: template content skip, float 1e15 text, "String" type name, int() unicode digits, stale ""->[] claim, NUL escape gap, doc drift
+src/krikri/param_sentinels.cr	engine	-	findings	0.9.4485	adb908bd27a	c39163a7ef7562678707c20513a6165847b0cdf2b639ea3cacbe85e9c96a7934	#3919,#3922,#3928	security: user-forgeable escape tokens; parity: tagged/bigint params skip crash checks and naming; quality: comment drift, dead float branches
 src/krikri/passwords.cr	engine	-	pending	-	-	-	-	-
 src/krikri/play_keywords.cr	engine	-	pending	-	-	-	-	-
 src/krikri/playbook_deadline.cr	engine	-	pending	-	-	-	-	-
@@ -329,7 +329,7 @@ src/krikri/playbook_parser/task.cr	parser	engine:playbook_parser	pending	-	-	-	-
 src/krikri/playbook_parser/task_keywords.cr	parser	engine:playbook_parser	pending	-	-	-	-	-
 src/krikri/playbook_parser/task_parsing.cr	parser	engine:playbook_parser	pending	-	-	-	-	-
 src/krikri/playbook_parser/warnings.cr	parser	engine:playbook_parser	pending	-	-	-	-	-
-src/krikri/plugin_daemon.cr	engine	-	pending	-	-	-	-	-
+src/krikri/plugin_daemon.cr	engine	-	findings	0.9.4485	adb908bd27a	d948577bd6dd92ddd35a310a06aabc07145c0586d9e9ed04b109b5b355bf510c	#3924	quality: comment claims same crash shape; dict differs, dead exception_class key
 src/krikri/plugin_failure.cr	engine	-	pending	-	-	-	-	-
 src/krikri/plugin_helpers/acl_command.cr	helper	module:acl	pending	-	-	-	-	-
 src/krikri/plugin_helpers/ansible_arg_validation.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
@@ -499,7 +499,7 @@ src/krikri/plugin_helpers/zfs_commands.cr	helper	module:zfs	pending	-	-	-	-	-
 src/krikri/plugin_helpers/zypper_package.cr	helper	module:zypper	pending	-	-	-	-	-
 src/krikri/plugin_helpers/zypper_repository.cr	helper	module:zypper_repository	pending	-	-	-	-	-
 src/krikri/plugin_load_warning.cr	engine	-	pending	-	-	-	-	-
-src/krikri/plugin_manager.cr	engine	-	stale	0.9.4293	84304f5fa9	74254560422fb8f77de0d13dacec29eaf0e9ed36ed89a787a0a22d54f50b753b	#3720,#3721,#3722,#3723,#3724,#3725	get_connection_host ignores ansible_ssh_host; unreachable msg lacks Task failed prefix; stale comment; clear_cache skips staged_local_plugins; duplicated unreachable builder; staging refusal uses ssh wording
+src/krikri/plugin_manager.cr	engine	-	findings	0.9.4485	adb908bd27a	2c8740a95d43ee23a62a2a85d9dc812175b7fbfced4517a3653445c345acfe37	#3867,#3923	unreachable result shape (exception key, Task failed wrap, stderr key) confirmed vs real; quality: PREFIX literal duplication
 src/krikri/plugin_manager/become_helpers.cr	engine	engine:plugin_manager	pending	-	-	-	-	-
 src/krikri/plugin_manager/daemon_dispatch.cr	engine	engine:plugin_manager	pending	-	-	-	-	-
 src/krikri/plugin_manager/execute_dispatch.cr	engine	engine:plugin_manager	pending	-	-	-	-	-
@@ -544,7 +544,7 @@ src/krikri/rsync_upload.cr	engine	-	pending	-	-	-	-	-
 src/krikri/run_options.cr	engine	-	pending	-	-	-	-	-
 src/krikri/runtime_plugin_registry.cr	engine	-	pending	-	-	-	-	-
 src/krikri/serial_batches.cr	engine	-	pending	-	-	-	-	-
-src/krikri/shell.cr	engine	-	stale	0.9.4293	78f812e484	54e1418d9d85bcf075cc0e67ea62e035f32efaa3eb47526edd2894cbfe4777fd	#3726,#3727,#3728,#3729	4 findings: shlex dquote escapes, malformed quoting, Unicode whitespace, quote safe-set divergence
+src/krikri/shell.cr	engine	-	audited	0.9.4485	adb908bd27a	7e578530efa4e63394a7767071fbe3394d45c4ce08b18ae86518f7e0c7bed5a5	#3726,#3727,#3728,#3729	clean: delta re-audit; shlex quoting/split verified byte-for-byte vs CPython shlex.py
 src/krikri/shell_env_state.cr	engine	-	pending	-	-	-	-	-
 src/krikri/shell_type_setting.cr	engine	-	pending	-	-	-	-	-
 src/krikri/spawn_error.cr	engine	-	pending	-	-	-	-	-
@@ -600,7 +600,7 @@ src/krikri/task_executor/vars_context/param_substitution.cr	executor	engine:vars
 src/krikri/task_executor/vars_context/task_errors.cr	executor	engine:vars_context	pending	-	-	-	-	-
 src/krikri/task_executor/vars_context/task_var_rendering.cr	executor	engine:vars_context	pending	-	-	-	-	-
 src/krikri/task_lister.cr	engine	-	pending	-	-	-	-	-
-src/krikri/template_action_plugin.cr	engine	-	stale	0.9.4293	9694017c33	52f5ffbeefa77192a21ca561a67ac604bca216d2c9f9dae2ac0de06574a97c24	#3730,#3731,#3732,#3733,#3734,#3735,#3736,#3737,#3738,#3739,#3740,#3741,#3742,#3743,#3744,#3745	16 findings: content+src, mode preserve, metadata vars, environment ENV leak, vault decrypt, read error, empty src, #jinja2 header, newline_sequence x2, output_encoding, boolean parse, marker unescape, search path, duplicated helpers, stale comments; content+missing src covered by #3631
+src/krikri/template_action_plugin.cr	engine	-	findings	0.9.4485	adb908bd27a	91d713fef64ced719927587cbd53be155adf5bfa1ddb9a2efcf4e3e88e7adff5	#3909,#3910,#3911,#3912,#3913,#3914,#3915,#3916,#3917,#3918,#3934,#3935	template action + argspec/directives/metadata sites: option order, empty dest, internal params, ansible_managed, newline-mark/literal-newline, line statements, header literal_eval, equal/empty delimiters; quality: dead branch, swallowed stat and rescues
 src/krikri/template_do_scanner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/template_lookup_recursion.cr	engine	-	pending	-	-	-	-	-
 src/krikri/template_render_failure.cr	engine	-	pending	-	-	-	-	-
@@ -617,20 +617,20 @@ src/krikri/unsafe_values.cr	engine	-	pending	-	-	-	-	-
 src/krikri/value_origin_chain.cr	engine	-	pending	-	-	-	-	-
 src/krikri/var_origin.cr	engine	-	pending	-	-	-	-	-
 src/krikri/variable_substitutor.cr	engine	-	pending	-	-	-	-	-
-src/krikri/variable_substitutor/array_slicer.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	5f72296821fb2e9f35594e1757f5975b065056e593ceb33e71bafc1393a87727	-	clean: audited with variable_substitutor group; no confirmed findings
-src/krikri/variable_substitutor/comparison_evaluator.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	451c3c8c6e35c3c6a02c73104d43a5c75d8dd7676322d50dbf7e9577ea9396f7	#3703,#3717,#3718	NaN ordering returns true; quality: split_outside_quotes escapes, bare rescue in evaluate_structured
-src/krikri/variable_substitutor/expression_evaluator.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	2a0742145492aa9fce2febee59667243f00b5fd7bf2d3af4ddcc8488fcb42a62	#3678,#3679,#3680,#3681,#3704,#3705	26 parity + 16 quality across variable_substitutor group; expression_evaluator: ternary double eval, probe side effects, lookup chained method retag, literal-array slice, side_effecting_call dup, stale/mangled comments
-src/krikri/variable_substitutor/expression_read_paths.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	086d428e063768c769c495fd0d22849c0986fa47511088cb2fd35d12ab93652c	#3700,#3701,#3702,#3711,#3712,#3713	lazy narrowing: with_scope shapes, truthiness not object-only, FQCN object_only_test; quality: broad rescue, dead branch, record drops bare-name reads
-src/krikri/variable_substitutor/filter_core.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	166188b5e5e0bfee1acb543f7d0ef60cb4b00a278954794d528406eed06fa5dc	#3682,#3683,#3684,#3685,#3686,#3687,#3688,#3689,#3690,#3691,#3692,#3693,#3694,#3695,#3696,#3697,#3706,#3707	filter_core parity: realpath, urlsplit (4), commonpath, expandvars, hash, to_uuid, set filters (2), human_to_bytes, relpath, pow, rekey_on_member, version regexes; quality: from_json rescue, to_yaml drift
-src/krikri/variable_substitutor/filter_engine.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	6f3ea70f8b59358280030538b8c8ff11d4794f0837335494aa286b368bb8bc92	-	clean: audited with variable_substitutor group; no confirmed findings
-src/krikri/variable_substitutor/hostvars_context.cr	engine	engine:variable_substitutor	findings	0.9.4293	2de9d00544	8a5f95ed3dcd2e82771f36c230732b9a5a4bf5c06d2a45d1a162d727557c6e93	#3719	quality: broad rescue in resolve_key_expr swallows evaluator errors
-src/krikri/variable_substitutor/jinja_renderer.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	8f9dd8366acafb6fa11c75f60114974028b35b3ed0b8301bb7f97006c277414b	#3698,#3708,#3709,#3710	environment global exposes controller os.environ; quality: unused _defer_unresolved, bare rescue, captured_chunks comment drift
-src/krikri/variable_substitutor/jinja_var_resolver.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	ef2e5071f2f4c3695e2637bfc23c56066f712ad1d73347b0f598290c01da445b	#3699	omit is plain string sentinel, not Omit object (tilde/concat diverge)
-src/krikri/variable_substitutor/omit_value.cr	engine	engine:variable_substitutor	pending	-	-	-	-	-
-src/krikri/variable_substitutor/quote_scan_state.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	586dfcf18e2bcee37fa5ac84d4025b2953525ec4ffc56039dc8fe93ce3392604	-	clean: audited with variable_substitutor group; no confirmed findings
-src/krikri/variable_substitutor/templated_origin_span.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	aa8c6cbae1c67d030173a3e067fe3496bd4482efcbc46f4f360c1c7f73fd99c9	-	clean: audited with variable_substitutor group; no confirmed findings
-src/krikri/variable_substitutor/undefined.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	8ffd0791ee4b357f7c2efbaca4f68ef6038765c1214bf83f50a8651ca2f1ae02	-	clean: audited with variable_substitutor group; no confirmed findings
-src/krikri/variable_substitutor/variable_lookup.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	131345ad9f07a3936ff5983a0f8c2074ceb6a3519690eb50024d881345e32f9f	#3714,#3715,#3716	quality: split_dotted_parts scanner, bare rescues swallow plugin/recursion, dead python_repr_string
+src/krikri/variable_substitutor/array_slicer.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	5f72296821fb2e9f35594e1757f5975b065056e593ceb33e71bafc1393a87727	#3905,#3906	slice literal bounds and quote-blind colon detection confirmed vs real; unescape candidate refuted
+src/krikri/variable_substitutor/comparison_evaluator.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	e5eed62b978c0f253435cf8dafeb5a06d461eecb39768df6d070212cdede6142	#3907	structured re-type probe lacks the side-effect guard (shared root-cause site)
+src/krikri/variable_substitutor/expression_evaluator.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	484911cbb1cc35bf8ba72d92364dd9f3d568e76753c7031ae409bcff718e2645	#3907,#3930	delta re-audit: ternary-None candidate refuted by real (renders empty); probe side-effect guard gaps; quality: comment drift cluster
+src/krikri/variable_substitutor/expression_read_paths.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	2fedb044a0ac777dda038411feaf914340c25ffdb63b93d19262566797354e8f	#3902,#3903	parenthesized operator gate and chain dict-membership narrowing gaps confirmed vs real
+src/krikri/variable_substitutor/filter_core.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	e1223833fb11eb8e21435298179c06a17b0c198869b870bc3b5c11324f9dceed	#3894,#3895,#3896,#3897,#3898,#3899,#3900,#3901,#3931	delta re-audit: union operand wordings, tagged names, log/pow NaN and inf, to_uuid namespace, urlsplit repr, rekey bool/int collision confirmed vs real; quality: dead to_set_items
+src/krikri/variable_substitutor/filter_engine.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	6f3ea70f8b59358280030538b8c8ff11d4794f0837335494aa286b368bb8bc92	#3904,#3933	join missing from STRINGIFYING_FILTERS (deferred member leak) confirmed vs real; quality: stale constructor comment
+src/krikri/variable_substitutor/hostvars_context.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	8a5f95ed3dcd2e82771f36c230732b9a5a4bf5c06d2a45d1a162d727557c6e93	#3719	re-audit: quoted-literal unescape candidate refuted (real keeps escapes verbatim in subscript literals); #3719 still open
+src/krikri/variable_substitutor/jinja_renderer.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	0ea2b46cdcf4242ca157824ea81cc7d7b995dc02d45c3de988a9760f9bf119cd	#3932	delta re-audit behaviorally clean (omit model, unknown-test wording verified vs real); quality: stale comments
+src/krikri/variable_substitutor/jinja_var_resolver.cr	engine	engine:variable_substitutor	audited	0.9.4485	adb908bd27a	a40a651b7f1bf2c796a3f26f8d2460cefb1e61077dec8558f2a67d6ac2bdbb59	#3699	clean: delta re-audit; omit object model and datatag type names verified vs real
+src/krikri/variable_substitutor/omit_value.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	89640a86800f4b1d50186cbf9bc973683ec7a31354bb62a1006d311c9123e420	#3891,#3892,#3893	first audit: binary-op wordings and % intercept, sameas identity (engine shard), serialization refusal confirmed vs real
+src/krikri/variable_substitutor/quote_scan_state.cr	engine	engine:variable_substitutor	audited	0.9.4485	adb908bd27a	586dfcf18e2bcee37fa5ac84d4025b2953525ec4ffc56039dc8fe93ce3392604	-	clean: re-verified; escape rule matches jinja2 lexer
+src/krikri/variable_substitutor/templated_origin_span.cr	engine	engine:variable_substitutor	audited	0.9.4485	adb908bd27a	aa8c6cbae1c67d030173a3e067fe3496bd4482efcbc46f4f360c1c7f73fd99c9	-	clean: re-verified
+src/krikri/variable_substitutor/undefined.cr	engine	engine:variable_substitutor	audited	0.9.4485	adb908bd27a	8ffd0791ee4b357f7c2efbaca4f68ef6038765c1214bf83f50a8651ca2f1ae02	-	clean: re-verified
+src/krikri/variable_substitutor/variable_lookup.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	023ac735330b4881c523cc0d2784de562e14cce60b79663cd2d60cabce6c28bd	#3907,#3908	drifting duplicate side-effect guard (shared root-cause site); bare rescue swallows lookup failures
 src/krikri/vars_prompt.cr	engine	-	pending	-	-	-	-	-
 src/krikri/vault.cr	engine	-	pending	-	-	-	-	-
 src/krikri/vault_cli.cr	engine	-	pending	-	-	-	-	-
