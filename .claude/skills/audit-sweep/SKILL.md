@@ -81,6 +81,14 @@ One issue per confirmed root cause — never an umbrella:
 - **quality / security**: label `audit` (create it with
   `gh label create audit` if missing), with `path:line` and concrete reasoning.
 
+Engine-shard findings — a lexer/semantics/hook bug in krikri-jinja itself,
+not in krikri's registrations around it (`src/krikri/krikri_jinja_filters.cr`,
+`krikri_jinja_lookups.cr`, `filter_core.cr` are krikri files and stay here) —
+are filed in **`weirdbricks/krikri-jinja`**, not krikri. File them with
+`gh issue create -R weirdbricks/krikri-jinja`, keep the same labels/workflow,
+and record the cross-repo reference in the ledger as
+`weirdbricks/krikri-jinja#N`.
+
 ## 5. Mark the ledger and commit
 
 Mark each row as soon as its unit is confirmed — never defer all marking to

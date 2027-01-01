@@ -31,7 +31,7 @@ path  kind  group  status  audited_version  audited_commit  content_hash  issues
 - **content_hash**: SHA-256 of the file (or, for a fixture directory, of its
   sorted relative paths + contents; for a `live/cases.txt` row, of that line)
   at the audit. This is the drift key; `VERSION` alone bumps constantly.
-- **issues**: comma-separated `#N`; **notes**: one line (`-` when absent).
+- **issues**: comma-separated `#N` (krikri repo) or `weirdbricks/krikri-jinja#N` (engine-shard issue); **notes**: one line (`-` when absent).
 
 Units: every hand-written production file, plus `scripts/*.{cr,py,sh}`,
 `testing/**/*.{cr,py,sh}`, `test/unit/*.cr`, `test/integration/*.cr`,
