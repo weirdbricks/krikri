@@ -1662,7 +1662,8 @@ module Krikri
     end
 
     # dict2items' key_name/value_name become dict keys in real; Python's
-    # json encoder stringifies a scalar non-string key (True -> "true").
+    # json encoder stringifies a scalar non-string key (True -> "true"),
+    # but a None key is str(None) -> "None" rather than JSON's "null".
     # Lists/dicts are unhashable, so building the result dict raises
     # TypeError naming the lazy container class (issue #3652).
     private def self.mapping_field_name(arg : JSON::Any) : String
@@ -1671,7 +1672,7 @@ module Krikri
       when Bool    then raw ? "true" : "false"
       when Int64   then raw.to_s
       when Float64 then PyDump.py_float_str(raw)
-      when Nil     then "null"
+      when Nil     then "None"
       when Array, Hash
         raise KrikriJinja::TemplateError.new(
           PluginFailure.message("filter", "ansible.builtin.dict2items",

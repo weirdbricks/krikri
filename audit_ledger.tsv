@@ -2550,6 +2550,7 @@ test/fixtures/divergence/3920-redirect-deprecation-scope-order/	divergence-case	
 test/fixtures/divergence/3921-test-failure-origin-block/	divergence-case	corpus:3921-test-failure-origin-block	pending	-	-	-	-	-
 test/fixtures/divergence/3936-looped-unreachable-register-aggregate/	divergence-case	corpus:3936-looped-unreachable-register-aggregate	pending	-	-	-	-	-
 test/fixtures/divergence/3937-unwritable-destination-dir/	divergence-case	corpus:3937-unwritable-destination-dir	pending	-	-	-	-	-
+test/fixtures/divergence/3939-dict2items-none-name/	divergence-case	corpus:3939-dict2items-none-name	pending	-	-	-	-	-
 test/fixtures/divergence/3942-chdir-eacces/	divergence-case	corpus:3942-chdir-eacces	pending	-	-	-	-	-
 test/fixtures/divergence/3944-root-nan/	divergence-case	corpus:3944-root-nan	pending	-	-	-	-	-
 test/fixtures/divergence/3945-to-uuid-namespace-cause/	divergence-case	corpus:3945-to-uuid-namespace-cause	pending	-	-	-	-	-
@@ -4694,6 +4695,7 @@ test/integration/divergence_cases/3920-redirect-deprecation-scope-order.cr	diver
 test/integration/divergence_cases/3921-test-failure-origin-block.cr	divergence-case	corpus:3921-test-failure-origin-block	pending	-	-	-	-	-
 test/integration/divergence_cases/3936-looped-unreachable-register-aggregate.cr	divergence-case	corpus:3936-looped-unreachable-register-aggregate	pending	-	-	-	-	-
 test/integration/divergence_cases/3937-unwritable-destination-dir.cr	divergence-case	corpus:3937-unwritable-destination-dir	pending	-	-	-	-	-
+test/integration/divergence_cases/3939-dict2items-none-name.cr	divergence-case	corpus:3939-dict2items-none-name	pending	-	-	-	-	-
 test/integration/divergence_cases/3942-chdir-eacces.cr	divergence-case	corpus:3942-chdir-eacces	pending	-	-	-	-	-
 test/integration/divergence_cases/3944-root-nan.cr	divergence-case	corpus:3944-root-nan	pending	-	-	-	-	-
 test/integration/divergence_cases/3945-to-uuid-namespace-cause.cr	divergence-case	corpus:3945-to-uuid-namespace-cause	pending	-	-	-	-	-

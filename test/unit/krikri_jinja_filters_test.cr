@@ -1123,6 +1123,13 @@ describe Krikri::KrikriJinjaFilters do
     )
   end
 
+  it "stringifies dict2items key_name/value_name None as Python's None" do
+    render("{{ {'a': 1} | dict2items(key_name=None) | first | tojson }}")
+      .must_equal(%({"None": "a", "value": 1}))
+    render("{{ {'a': 1} | dict2items(value_name=None) | first | tojson }}")
+      .must_equal(%({"None": 1, "key": "a"}))
+  end
+
   it "returns an empty list for dict2items on an empty dict even with unhashable names" do
     # Real evaluates key_name/value_name per item, so empty input produces
     # no result dict and never raises the TypeError (issue #3885).
