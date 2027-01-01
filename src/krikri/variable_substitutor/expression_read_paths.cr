@@ -1016,6 +1016,7 @@ module Krikri
         node.comparators.each_with_index do |comparator, index|
           op = node.ops[index]?
           if (op == "in" || op == "not in") && (target = hash_membership_name(comparator))
+            return false unless collect_membership_keys(comparator, paths, operands)
             record_structure_only(paths, target)
           elsif !collect_value(comparator, paths, operands)
             return false
@@ -1096,10 +1097,65 @@ module Krikri
         end
       end
 
+      # The root variable of a dictionary-membership target whose whole chain
+      # statically resolves to a Hash, or nil. ansible checks dict membership
+      # against keys only (_AnsibleLazyTemplateDict has no __contains__
+      # override), so no member of the target needs rendering - live-verified
+      # against 2.21.6: `'k' in d.a` and `'k' in d['a']` on a dict whose member
+      # is an undefined template both return true without rendering it (issue
+      # #3903).
       private def hash_membership_name(node : KrikriJinja::Nodes::ExprNode) : String?
-        return nil unless (name = node.as?(KrikriJinja::Nodes::NameNode))
-        raw = @vars[name.name]?.try(&.raw)
-        raw.is_a?(Hash(String, JSON::Any)) ? name.name : nil
+        root = nil
+        path = [] of String
+        current = node
+        loop do
+          case current
+          when KrikriJinja::Nodes::NameNode
+            root = current.name
+            break
+          when KrikriJinja::Nodes::GetattrNode
+            path << current.attr
+            current = current.obj
+          when KrikriJinja::Nodes::GetitemNode
+            component = subscript_key(current.key, @vars) || return nil
+            path << component
+            current = current.obj
+          else
+            return nil
+          end
+        end
+        name = root || return nil
+        value = @vars[name]? || return nil
+        path.reverse_each do |component|
+          value = membership_child(value, component) || return nil
+        end
+        value.raw.is_a?(Hash) ? name : nil
+      end
+
+      private def membership_child(value : JSON::Any, component : String) : JSON::Any?
+        case raw = value.raw
+        when Hash
+          raw[component]?
+        when Array
+          index = component.to_i?
+          index && index >= 0 && index < raw.size ? raw[index] : nil
+        end
+      end
+
+      # A membership target's subscript keys are value reads of their own;
+      # only the target's own members stay unrendered.
+      private def collect_membership_keys(node : KrikriJinja::Nodes::ExprNode,
+                                          paths : Hash(String, Array(Array(String))?),
+                                          operands : Set(String)) : Bool
+        case node
+        when KrikriJinja::Nodes::GetattrNode
+          collect_membership_keys(node.obj, paths, operands)
+        when KrikriJinja::Nodes::GetitemNode
+          return false unless collect(node.key, nil, paths, operands)
+          collect_membership_keys(node.obj, paths, operands)
+        else
+          true
+        end
       end
 
       # Only a container's truthiness is decided by its length without
