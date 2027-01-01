@@ -1586,6 +1586,17 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     )
   end
 
+  it "keeps the Origin context of a test plugin's offending argument" do
+    # issue #3921: a non-strict render (a template FILE) must carry the
+    # SourceContext block an offending argument attaches to the failure.
+    ex = assert_raises(Krikri::TestPluginTemplateError) do
+      render("{{ 'x' is regex('x', match_type='bogus') }}")
+    end
+    ex.cause_text.must_equal("Invalid match_type specified. Expected one of: search, match, fullmatch.")
+    ex.cause_record.must_equal("Invalid match_type specified. Expected one of: search, match, fullmatch.\nOrigin: <unknown>\n\nbogus")
+    ex.cause_origin.must_equal("Origin: <unknown>\n\nbogus")
+  end
+
   it "fails a pattern that does not compile as a test-plugin failure" do
     # issue #3854: a pattern PCRE2 refuses leaked FilterCore.cached_regex's
     # bare `raise String` Exception, which surfaced as "Action failed:" /

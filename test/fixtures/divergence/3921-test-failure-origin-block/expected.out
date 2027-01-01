@@ -1,0 +1,31 @@
+
+PLAY [local] *******************************************************************
+
+TASK [template bogus match_type] ***********************************************
+[ERROR]: Task failed: The test plugin 'ansible.builtin.regex' failed: Invalid match_type specified. Expected one of: search, match, fullmatch.
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: template bogus match_type
+        ^ column 7
+
+<<< caused by >>>
+
+The test plugin 'ansible.builtin.regex' failed.
+Origin: <WORK>/tpl.j2
+
+<<< caused by >>>
+
+Invalid match_type specified. Expected one of: search, match, fullmatch.
+Origin: <unknown>
+
+bogus
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The test plugin 'ansible.builtin.regex' failed: Invalid match_type specified. Expected one of: search, match, fullmatch."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
