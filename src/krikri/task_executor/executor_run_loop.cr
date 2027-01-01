@@ -4043,6 +4043,9 @@ module Krikri
       substituted_params = resolve_role_relative_src(task, substituted_params)
       # Same pre-inline copy src+content gate as execute_task_once (see
       # there) - the batched path must fail identically.
+      if violation = copy_internal_param_failure(task, substituted_params)
+        return apply_batch_build_changed_failed_when(task, violation, vars_context, host)
+      end
       if violation = copy_src_content_conflict(task, substituted_params)
         return apply_batch_build_changed_failed_when(task, violation, vars_context, host)
       end
@@ -4980,6 +4983,12 @@ module Krikri
         task.poll_seconds = resolved_poll
       end
 
+      # Ansible's copy action plugin rejects its internal parameters before
+      # any action-level argument validation.
+      if violation = copy_internal_param_failure(task, substituted_params)
+        return apply_changed_failed_when(task, violation, vars_context, host)
+      end
+
       # Action-only directives (debug/assert/fail/pause/script/... and
       # group_by) are validated by Ansible's ACTION PLUGIN, before any
       # action runs - this pre-action hook handles exactly those; the
@@ -5017,8 +5026,9 @@ module Krikri
       warn_markup_storage(task)
       substituted_params = resolve_role_relative_src(task, substituted_params)
       # Ansible's copy ACTION plugin rejects src+content together before
-      # anything else runs (even before the src file lookup) - live-
-      # verified ordering, see ArgspecValidator's module comment.
+      # the src file is looked up - live-verified ordering, see
+      # ArgspecValidator's module comment. copy's internal-parameter check
+      # already ran above, before its required chain.
       if violation = copy_src_content_conflict(task, substituted_params)
         return apply_changed_failed_when(task, violation, vars_context, host)
       end

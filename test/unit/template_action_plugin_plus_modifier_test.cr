@@ -379,6 +379,45 @@ describe Krikri::TemplateActionPlugin do
     FileUtils.rm_rf(dir) if dir
   end
 
+  # Issue #3911: the copy action real delegates to rejects its internal
+  # parameters before the required/mutex chain.
+  it "rejects copy internal params before the delegated mutex check" do
+    dir = PluginSpecHelper.tmp_path("template-internal-param")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "t.j2")
+    File.write(path, "FROM_SRC")
+    {"_original_basename", "_diff_peek"}.each do |key|
+      params = {"src" => path, "dest" => File.join(dir, "out.txt"), "content" => "ignored"} of String => String
+      params[key] = "z"
+      plugin = Krikri::TemplateActionPlugin.new(params, {} of String => JSON::Any, Krikri::Host.new("testhost"))
+      result = plugin.execute
+
+      result.success?.must_equal(false)
+      result.action_level?.must_equal(true)
+      result.error_message.must_equal(%(Invalid parameter specified: "#{key}"))
+    end
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it "treats an explicit null internal param as absent" do
+    dir = PluginSpecHelper.tmp_path("template-null-internal")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "t.j2")
+    File.write(path, "FROM_SRC")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "out.txt"), "_original_basename" => Krikri::NONE_SENTINEL} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(true)
+    result.modified_params.not_nil!["content"].must_equal("FROM_SRC")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
   # Issue #3734: DataLoader.get_text_file_contents decrypts a vault-armored
   # template source before the UTF-8 decode, so a vaulted t.j2 renders its
   # plaintext instead of copying the $ANSIBLE_VAULT armor to dest.

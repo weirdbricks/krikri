@@ -5678,6 +5678,21 @@ module Krikri
       !content.nil? && content != Krikri::NONE_SENTINEL
     end
 
+    # Ansible's copy action plugin rejects its internal parameters with a
+    # raised AnsibleActionFail before its required/mutex checks.
+    private def copy_internal_param_failure(task : Task, params : Hash(String, String)) : JSON::Any?
+      return nil unless task.module_name == "ansible.builtin.copy"
+      internal = Krikri.copy_internal_param_name(params)
+      return nil unless internal
+      result = JSON.parse({
+        "changed"               => false,
+        "failed"                => true,
+        "msg"                   => %(Invalid parameter specified: "#{internal}"),
+        "_ansible_action_level" => true,
+      }.to_json)
+      Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(result, Krikri::FAILED_KEY_ORDER_MSG_FIRST))
+    end
+
     # Ansible's copy action plugin rejects src+content together before the
     # src file is even looked at (live-verified: the mutual-exclusion
     # error wins over a MISSING src too, and an EMPTY src is simply
