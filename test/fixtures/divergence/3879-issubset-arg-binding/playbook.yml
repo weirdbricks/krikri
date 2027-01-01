@@ -1,0 +1,24 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: issubset rejects keyword a colliding with the tested value
+      debug:
+        msg: "{{ [1] is issubset(a=[1]) }}"
+      ignore_errors: true
+
+    - name: issubset rejects an extra positional argument
+      debug:
+        msg: "{{ [1] is issubset(1, 2) }}"
+      ignore_errors: true
+
+    - name: issuperset rejects keyword a colliding with the tested value
+      debug:
+        msg: "{{ [1] is issuperset(a=[1]) }}"
+      ignore_errors: true
+
+    - name: issuperset rejects an extra positional argument
+      debug:
+        msg: "{{ [1] is issuperset(1, 2) }}"
+      ignore_errors: true
