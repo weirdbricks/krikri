@@ -2492,6 +2492,7 @@ test/fixtures/divergence/3854-regex-test-plugin-wording/	divergence-case	corpus:
 test/fixtures/divergence/3856-remote-tmp-auth-failure/	divergence-case	corpus:3856-remote-tmp-auth-failure	pending	-	-	-	-	-
 test/fixtures/divergence/3856-remote-tmp-enospc/	divergence-case	corpus:3856-remote-tmp-enospc	pending	-	-	-	-	-
 test/fixtures/divergence/3856-remote-tmp-ssh-unknown-error/	divergence-case	corpus:3856-remote-tmp-ssh-unknown-error	pending	-	-	-	-	-
+test/fixtures/divergence/3859-when-contains-noniterable-and-dict-keys/	divergence-case	corpus:3859-when-contains-noniterable-and-dict-keys	pending	-	-	-	-	-
 test/fixtures/divergence/3860-contains-missing-argument/	divergence-case	corpus:3860-contains-missing-argument	pending	-	-	-	-	-
 test/fixtures/divergence/3861-when-contains-string-needle-typeerror/	divergence-case	corpus:3861-when-contains-string-needle-typeerror	pending	-	-	-	-	-
 test/fixtures/divergence/3862-when-operand-resolution/	divergence-case	corpus:3862-when-operand-resolution	pending	-	-	-	-	-
@@ -4582,6 +4583,7 @@ test/integration/divergence_cases/3854-regex-test-plugin-wording.cr	divergence-c
 test/integration/divergence_cases/3856-remote-tmp-auth-failure.cr	divergence-case	corpus:3856-remote-tmp-auth-failure	pending	-	-	-	-	-
 test/integration/divergence_cases/3856-remote-tmp-enospc.cr	divergence-case	corpus:3856-remote-tmp-enospc	pending	-	-	-	-	-
 test/integration/divergence_cases/3856-remote-tmp-ssh-unknown-error.cr	divergence-case	corpus:3856-remote-tmp-ssh-unknown-error	pending	-	-	-	-	-
+test/integration/divergence_cases/3859-when-contains-noniterable-and-dict-keys.cr	divergence-case	corpus:3859-when-contains-noniterable-and-dict-keys	pending	-	-	-	-	-
 test/integration/divergence_cases/3860-contains-missing-argument.cr	divergence-case	corpus:3860-contains-missing-argument	pending	-	-	-	-	-
 test/integration/divergence_cases/3861-when-contains-string-needle-typeerror.cr	divergence-case	corpus:3861-when-contains-string-needle-typeerror	pending	-	-	-	-	-
 test/integration/divergence_cases/3862-when-operand-resolution.cr	divergence-case	corpus:3862-when-operand-resolution	pending	-	-	-	-	-

@@ -1,0 +1,59 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.contains' failed: argument of type 'int' is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5     d: {1: 'x'}
+6   tasks:
+7     - debug: {msg: x}
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.contains' failed: argument of type 'int' is not iterable
+Origin: <WORK>/playbook.yml:8:13
+
+6   tasks:
+7     - debug: {msg: x}
+8       when: 5 is contains(1)
+              ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.contains' failed: argument of type 'int' is not iterable"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "x"
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.contains' failed: 'in <string>' requires string as left operand, not int
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       when: d is contains(1)
+12       ignore_errors: true
+13     - debug: {msg: x}
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.contains' failed: 'in <string>' requires string as left operand, not int
+Origin: <WORK>/playbook.yml:14:13
+
+12       ignore_errors: true
+13     - debug: {msg: x}
+14       when: "'abc' is contains(1)"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.contains' failed: 'in <string>' requires string as left operand, not int"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

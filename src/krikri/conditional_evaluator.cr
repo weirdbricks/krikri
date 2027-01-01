@@ -1634,21 +1634,16 @@ module Krikri
             right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right, right_tagged) : [] of JSON::Any
             right_items.all? { |item| left_items.includes?(item) }
           else # "contains" - Python's `b in a` for whichever container shape *a* (left) actually is
-            case left.try(&.raw)
-            when Array
-              if l = left
+            if l = left
+              case raw = l.raw
+              when Array
                 l.as_a.includes?(right || JSON::Any.new(nil))
-              else
-                false
-              end
-            when Hash
-              if h = left
-                right.try(&.as_s?).try { |key| h.as_h.has_key?(key) } || false
-              else
-                false
-              end
-            when String
-              if st = left
+              when Hash
+                KrikriJinjaFilters.dict_member?(l.as_h, right || JSON::Any.new(nil))
+              when String
+                if Krikri.bigint_digits(raw)
+                  raise_contains_not_iterable(written_name, contains_container_type(raw, left_tagged))
+                end
                 # Issue #3861 (mirrors the engine registration's
                 # #3826 fix): Python's `in` against a string requires
                 # a string as its left operand, so a non-string needle
@@ -1659,14 +1654,14 @@ module Krikri
                 # its ansible datatag class (#3863).
                 case (failure = contains_needle_failure(right, arg_expr, right_tagged))
                 when nil
-                  st.as_s.includes?(right.try(&.as_s?) || right.to_s)
+                  l.as_s.includes?(right.try(&.as_s?) || right.to_s)
                 else
                   raise TestPluginError.new(
                     PluginFailure.message("test", "ansible.builtin.#{written_name}",
                       "'in <string>' requires string as left operand, not #{failure}"), nil)
                 end
               else
-                false
+                raise_contains_not_iterable(written_name, contains_container_type(raw, left_tagged))
               end
             else
               false
@@ -1711,6 +1706,29 @@ module Krikri
 
       # Handle bare variable (truthiness check)
       evaluate_truthiness(condition, vars, strict, raise_undefined, python_truthiness)
+    end
+
+    # Python's `in` on a non-iterable haystack raises a TypeError that the
+    # test-plugin wrapper turns into the task failure (issue #3859,
+    # mirroring the engine registration's #3827 fix). YAML-loaded variable
+    # scalars print their ansible datatag class; clause literals print the
+    # plain Python name.
+    private def self.raise_contains_not_iterable(test_name : String, type_name : String) : NoReturn
+      raise TestPluginError.new(
+        PluginFailure.message("test", "ansible.builtin.#{test_name}",
+          "argument of type '#{type_name}' is not iterable"), nil)
+    end
+
+    private def self.contains_container_type(raw : String | Int64 | Float64 | Bool | Nil,
+                                             tagged : Bool) : String
+      case raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then tagged ? "_AnsibleTaggedInt" : "int"
+      when Float64 then tagged ? "_AnsibleTaggedFloat" : "float"
+      when String  then tagged ? "_AnsibleTaggedInt" : "int"
+      else              "int"
+      end
     end
 
     # The Python type name a `contains` needle fails with when the haystack

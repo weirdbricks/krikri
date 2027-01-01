@@ -1387,6 +1387,76 @@ describe Krikri::ConditionalEvaluator do
       ex.message.to_s.must_equal("'undef_var' is undefined")
     end
 
+    it "raises the contains test plugin failure for non-iterable left operands (issue #3859)" do
+      # Python's `item in seq` raises TypeError for a non-iterable haystack;
+      # the test-plugin wrapper turns it into the task failure (live-verified
+      # vs ansible-core 2.21.6). Literal scalars name the plain Python type,
+      # while YAML-loaded variable scalars name their ansible datatag class.
+      v = Hash(String, JSON::Any).new
+      v["num"] = JSON::Any.new(5_i64)
+      v["flag"] = JSON::Any.new(true)
+      v["frac"] = JSON::Any.new(1.5)
+      v["nothing"] = JSON.parse("null")
+      v["big"] = JSON::Any.new(Krikri.bigint_sentinel("123456789012345678901234567890"))
+
+      [
+        {"5 is contains(1)", "int"},
+        {"1.5 is contains(1)", "float"},
+        {"true is contains(1)", "bool"},
+        {"none is contains(1)", "NoneType"},
+        {"123456789012345678901234567890 is contains(1)", "int"},
+      ].each do |condition, type_name|
+        ex = assert_raises(Krikri::TestPluginError) do
+          Krikri::ConditionalEvaluator.evaluate(condition, v)
+        end
+        ex.message.to_s.must_equal(
+          "The test plugin 'ansible.builtin.contains' failed: " \
+          "argument of type '#{type_name}' is not iterable")
+      end
+
+      [
+        {"num is contains(1)", "_AnsibleTaggedInt"},
+        {"flag is contains(1)", "bool"},
+        {"frac is contains(1)", "_AnsibleTaggedFloat"},
+        {"nothing is contains(1)", "NoneType"},
+        {"big is contains(1)", "_AnsibleTaggedInt"},
+        {"num is not contains(1)", "_AnsibleTaggedInt"},
+      ].each do |condition, type_name|
+        ex = assert_raises(Krikri::TestPluginError) do
+          Krikri::ConditionalEvaluator.evaluate(condition, v)
+        end
+        ex.message.to_s.must_equal(
+          "The test plugin 'ansible.builtin.contains' failed: " \
+          "argument of type '#{type_name}' is not iterable")
+      end
+    end
+
+    it "compares contains dict keys natively on the hand-rolled branch (issue #3859)" do
+      # Python's `item in dict` matches keys by value/type, not string form
+      # (the engine twin is #3825): marked host-dict keys and literal dict
+      # keys both keep int/bool/float/None distinct from numeric strings.
+      marked = {} of String => JSON::Any
+      marked["\u0000i:1"] = JSON::Any.new("x")
+      marked["\u0000n"] = JSON::Any.new("y")
+      v = Hash(String, JSON::Any).new
+      v["d"] = JSON::Any.new(marked)
+
+      Krikri::ConditionalEvaluator.evaluate("d is contains(1)", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("d is contains('1')", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("d is contains(none)", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("d is contains('None')", v).must_equal(false)
+
+      Krikri::ConditionalEvaluator.evaluate("{1: 'x'} is contains(1)", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("{1: 'x'} is contains('1')", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("{1: 'x'} is contains(1.0)", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("{true: 'x'} is contains(1)", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("{1: 'x'} is contains(true)", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("{'1': 'x'} is contains(1)", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("{'1': 'x'} is contains('1')", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("{none: 'x'} is contains(none)", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("{'None': 'x'} is contains(none)", v).must_equal(false)
+    end
+
     it "evaluates 'is exists' / 'is file' / 'is directory' / 'is link' / 'is link_exists' against the CONTROLLER's filesystem" do
       file_path = PluginSpecHelper.tmp_path("conditional_path_test.txt")
       dir_path = PluginSpecHelper.tmp_path("conditional_path_test_dir")
