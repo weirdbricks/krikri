@@ -1,0 +1,108 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [percent d names tagged str] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not _AnsibleTaggedStr
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     z: null
+ 9   tasks:
+10     - name: percent d names tagged str
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   tasks:
+10     - name: percent d names tagged str
+11       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not _AnsibleTaggedStr
+Origin: <WORK>/playbook.yml:12:14
+
+10     - name: percent d names tagged str
+11       debug:
+12         msg: "{{ '%d' % s }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not _AnsibleTaggedStr"}
+...ignoring
+
+TASK [percent d names lazy list] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not _AnsibleLazyTemplateList
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         msg: "{{ '%d' % s }}"
+13       ignore_errors: true
+14     - name: percent d names lazy list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14     - name: percent d names lazy list
+15       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not _AnsibleLazyTemplateList
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: percent d names lazy list
+15       debug:
+16         msg: "{{ '%d' % l }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not _AnsibleLazyTemplateList"}
+...ignoring
+
+TASK [percent d keeps none plain] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not NoneType
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16         msg: "{{ '%d' % l }}"
+17       ignore_errors: true
+18     - name: percent d keeps none plain
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18     - name: percent d keeps none plain
+19       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not NoneType
+Origin: <WORK>/playbook.yml:20:14
+
+18     - name: percent d keeps none plain
+19       debug:
+20         msg: "{{ '%d' % z }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not NoneType"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

@@ -194,6 +194,26 @@ module KrikriJinja
   # whose message names the missing value (real ansible's int filter leaves
   # the marker for `%` to trip on). The base CondExprUndefined is not strict
   # and still formats as "".
+  @@percent_format_type_labels = {} of Fiber => Int32
+
+  def self.with_percent_format_type_labels(& : -> T) : T forall T
+    depth = (@@percent_format_type_labels[Fiber.current]? || 0) + 1
+    @@percent_format_type_labels[Fiber.current] = depth
+    begin
+      yield
+    ensure
+      if depth == 1
+        @@percent_format_type_labels.delete(Fiber.current)
+      else
+        @@percent_format_type_labels[Fiber.current] = depth - 1
+      end
+    end
+  end
+
+  def self.percent_format_type_labels? : Bool
+    (@@percent_format_type_labels[Fiber.current]? || 0) > 0
+  end
+
   def self.py_format(fmt : String, args : Array(AnyValue), tuple_arg : Bool = true, markup : Bool = false) : String
     args.each do |arg|
       items = arg.raw.is_a?(TupleValue) ? arg.raw.as(TupleValue).items : [arg]
@@ -203,7 +223,62 @@ module KrikriJinja
         end
       end
     end
+    with_percent_format_type_labels { previous_def }
+  end
+
+  # An ansible YAML/CLI variable reaches a filter as a tagged Python value
+  # (issue #3863), so %-format's "%d format: ... not X" must report the
+  # datatag class while literals stay plain. Scoped to py_format: other
+  # engine errors keep their existing type labels.
+  def self.type_label(value : AnyValue) : String
+    if percent_format_type_labels? && value.ansible_tagged?
+      case value.raw
+      when Int64, BigIntValue then return "_AnsibleTaggedInt"
+      when Float64            then return "_AnsibleTaggedFloat"
+      when String             then return "_AnsibleTaggedStr"
+      when Array              then return "_AnsibleLazyTemplateList"
+      when Hash               then return "_AnsibleLazyTemplateDict"
+      when TupleValue         then return "_AnsibleLazyAccessTuple"
+      end
+    end
     previous_def
+  end
+
+  class Evaluator
+    # The engine's `%` branch rebuilds a scalar right operand from its raw
+    # value, dropping AnyValue's ansible_tagged provenance before py_format
+    # names its type. Re-handle `%` here with the original boxed operands so
+    # a variable-sourced %-format failure keeps its datatag class (issue
+    # #3863); every other operator defers unchanged.
+    private def eval_binop(expr : Nodes::BinOpNode) : AnyValue
+      return previous_def unless expr.op == "%"
+      left_value = eval(expr.left)
+      right_value = eval(expr.right)
+      left = left_value.raw
+      right = right_value.raw
+      if left.is_a?(HostObject) || right.is_a?(HostObject)
+        result = left.as?(HostObject).try(&.binary_op(expr.op, right_value, false)) ||
+                 right.as?(HostObject).try(&.binary_op(expr.op, left_value, true))
+        return result if result
+        raise operand_error(left, right, expr.op, expr.line)
+      end
+      fmt_left : String? = if left.is_a?(Markup)
+        left.as(Markup).value
+      elsif left.is_a?(String)
+        left.as(String)
+      end
+      if f = fmt_left
+        tuple_arg = right.is_a?(TupleValue)
+        fmt_args = tuple_arg ? right.as(TupleValue).items : [right_value]
+        formatted = KrikriJinja.py_format(f, fmt_args, tuple_arg, left.is_a?(Markup))
+        return AnyValue.new(left.is_a?(Markup) ? Markup.new(formatted) : formatted)
+      end
+      if left.is_a?(Undefined) || right.is_a?(Undefined)
+        offending = left.is_a?(Undefined) ? left : right.as(Undefined)
+        raise undefined_operand_error(offending, expr.line)
+      end
+      AnyValue.wrap(modulo(left, right, expr.line))
+    end
   end
 
   # ansible-core's AnsibleEnvironment is built WITH its None->'' finalize, so
@@ -628,31 +703,20 @@ module Krikri
       end
     end
 
-    private def self.any_all_items(test_name : String, value : JSON::Any) : Array(JSON::Any)
+    private def self.any_all_items(test_name : String, value : JSON::Any, tagged : Bool = false) : Array(JSON::Any)
       if (items = value.as_a?)
         return items
       end
       if (hash = value.as_h?)
         return hash.keys.map { |key| JSON::Any.new(key) }
       end
-      if !Krikri.bigint_digits(value).nil?
+      if !Krikri.bigint_digits(value).nil? ||
+         value.raw.nil? || value.raw.is_a?(Bool) || value.raw.is_a?(Int64) ||
+         value.raw.is_a?(Int32) || value.raw.is_a?(Float64)
         raise_plugin_failure("test", "ansible.builtin.#{test_name}",
-          "'int' object is not iterable")
+          "'#{py_type_name(value, tagged)}' object is not iterable")
       end
-      case value.raw
-      when Nil
-        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
-          "'NoneType' object is not iterable")
-      when Bool
-        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
-          "'bool' object is not iterable")
-      when Int64, Int32
-        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
-          "'int' object is not iterable")
-      when Float64
-        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
-          "'float' object is not iterable")
-      when String
+      if value.raw.is_a?(String)
         value.as_s.chars.map { |char| JSON::Any.new(char.to_s) }
       else
         [] of JSON::Any
@@ -666,8 +730,8 @@ module Krikri
     # under the test name the template asked for - `is issubset` reports
     # ansible.builtin.issubset - so the failure is wrapped here with the
     # registration's own name.
-    private def self.set_test_items(test_name : String, value : JSON::Any) : Array(JSON::Any)
-      VariableSubstitutor::FilterCore.test_operand_items(value)
+    private def self.set_test_items(test_name : String, value : JSON::Any, tagged : Bool = false) : Array(JSON::Any)
+      VariableSubstitutor::FilterCore.test_operand_items(value, tagged)
     rescue ex : VariableSubstitutor::FilterCore::SetOperandError
       raise_plugin_failure("test", "ansible.builtin.#{test_name}",
         ex.message || "test failed")
@@ -953,16 +1017,22 @@ module Krikri
     end
 
     # Python's type name for a JSON value, as Ansible's error messages
-    # report it.
-    def self.py_type_name(value : JSON::Any) : String
+    # report it. A value read from an ansible variable carries a datatag
+    # subclass (issue #3863); literals and computed values keep plain names.
+    def self.py_type_name(value : JSON::Any, tagged : Bool = false) : String
       case raw = value.raw
       when Nil     then "NoneType"
       when Bool    then "bool"
-      when Int64   then "int"
-      when Float64 then "float"
-      when String  then Krikri.bigint_digits(raw) ? "int" : "str"
-      when Array   then "list"
-      else              "dict"
+      when Int64   then tagged ? "_AnsibleTaggedInt" : "int"
+      when Float64 then tagged ? "_AnsibleTaggedFloat" : "float"
+      when String
+        if Krikri.bigint_digits(raw)
+          tagged ? "_AnsibleTaggedInt" : "int"
+        else
+          tagged ? "_AnsibleTaggedStr" : "str"
+        end
+      when Array then tagged ? "_AnsibleLazyTemplateList" : "list"
+      else            tagged ? "_AnsibleLazyTemplateDict" : "dict"
       end
     end
 
@@ -971,11 +1041,11 @@ module Krikri
     # class where krikri's JSON model has only the plain collection:
     # `[1] | dict2items` reports _AnsibleLazyTemplateList in 2.21.6, never
     # list (issue #2731). Scalars keep their plain Python type name.
-    private def self.lazy_container_simple_name(value : JSON::Any) : String
+    private def self.lazy_container_simple_name(value : JSON::Any, tagged : Bool = false) : String
       case value.raw
       when Array then "_AnsibleLazyTemplateList"
       when Hash  then "_AnsibleLazyTemplateDict"
-      else            py_type_name(value)
+      else            py_type_name(value, tagged)
       end
     end
 
@@ -2427,8 +2497,8 @@ module Krikri
       end
 
       {"any", "all"}.each do |test_name|
-        KrikriJinjaFilters.register_json_test(test_name) do |value, _args, _kwargs|
-          items = any_all_items(test_name, value)
+        KrikriJinja.register_default_test(test_name) do |value, _args, _kwargs, _ctx|
+          items = any_all_items(test_name, jsonify_test_operand(value), value.ansible_tagged?)
           test_name == "any" ? items.any? { |item| py_truthy(item) } : items.all? { |item| py_truthy(item) }
         end
       end
@@ -2436,7 +2506,7 @@ module Krikri
       KrikriJinjaFilters.register_json_test("falsy") { |value, args, kwargs| !truthy_test(value, convert_bool_argument?(args, kwargs)) }
 
       {"subset", "issubset"}.each do |test_name|
-        KrikriJinjaFilters.register_json_test(test_name) do |value, args, kwargs|
+        KrikriJinja.register_default_test(test_name) do |value, args, kwargs, _ctx|
           # mathstuff.py's `issubset(a, b)` (`set(a) <= set(b)`) takes the
           # second operand as a required positional, so omitting it makes
           # CPython raise at call time, before either set() runs; Python
@@ -2449,20 +2519,20 @@ module Krikri
           # Python evaluates set(a) before set(b) in `set(a) <= set(b)`,
           # so the tested value is iterated first: when both operands are
           # non-iterable, real reports the value's own TypeError.
-          left_items = set_test_items(test_name, value)
-          other = set_test_items(test_name, first)
+          left_items = set_test_items(test_name, jsonify_test_operand(value), value.ansible_tagged?)
+          other = set_test_items(test_name, jsonify_test_operand(first), first.ansible_tagged?)
           left_items.all? { |item| other.includes?(item) }
         end
       end
       {"superset", "issuperset"}.each do |test_name|
-        KrikriJinjaFilters.register_json_test(test_name) do |value, args, kwargs|
+        KrikriJinja.register_default_test(test_name) do |value, args, kwargs, _ctx|
           first = args[0]? || kwargs["b"]?
           if first.nil?
             raise_plugin_failure("test", "ansible.builtin.#{test_name}",
               "issuperset() missing 1 required positional argument: 'b'")
           end
-          target = set_test_items(test_name, value)
-          arg = set_test_items(test_name, first)
+          target = set_test_items(test_name, jsonify_test_operand(value), value.ansible_tagged?)
+          arg = set_test_items(test_name, jsonify_test_operand(first), first.ansible_tagged?)
           arg.all? { |item| target.includes?(item) }
         end
       end
@@ -2477,16 +2547,19 @@ module Krikri
       # value raises Python's `argument of type '<type>' is not iterable`
       # (issue #3827), and a bigint-sentinel value is an int on the wire,
       # so it raises the same wording before the string branch.
-      KrikriJinjaFilters.register_json_test("contains") do |value, args, _kwargs|
+      KrikriJinja.register_default_test("contains") do |value, args, _kwargs, _ctx|
         if args.empty?
           raise_plugin_failure("test", "ansible.builtin.contains",
             "contains() missing 1 required positional argument: 'value'")
         end
-        other = args[0]? || JSON::Any.new(nil)
-        raw = value.raw
+        other_any = args[0]? || KrikriJinja::AnyValue.new(nil)
+        json_value = jsonify_test_operand(value)
+        other = jsonify_test_operand(other_any)
+        tagged = value.ansible_tagged?
+        raw = json_value.raw
         if raw.is_a?(String) && Krikri.bigint_digits(raw)
           raise_plugin_failure("test", "ansible.builtin.contains",
-            "argument of type 'int' is not iterable")
+            "argument of type '#{py_type_name(json_value, tagged)}' is not iterable")
         end
         case raw
         when Array then raw.includes?(other)
@@ -2496,11 +2569,11 @@ module Krikri
             raw.includes?(py_str(other))
           else
             raise_plugin_failure("test", "ansible.builtin.contains",
-              "'in <string>' requires string as left operand, not #{lazy_container_simple_name(other)}")
+              "'in <string>' requires string as left operand, not #{lazy_container_simple_name(other, other_any.ansible_tagged?)}")
           end
         else
           raise_plugin_failure("test", "ansible.builtin.contains",
-            "argument of type '#{py_type_name(value)}' is not iterable")
+            "argument of type '#{py_type_name(json_value, tagged)}' is not iterable")
         end
       end
 

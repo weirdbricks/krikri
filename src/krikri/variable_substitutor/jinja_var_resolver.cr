@@ -35,6 +35,22 @@ module Krikri
         ansible_delegated_vars
       ]
 
+      # Whether a variable NAME from this scope carries an ansible datatag.
+      # Shared with the hand-rolled ConditionalEvaluator path, which resolves
+      # operands as JSON and still needs the same provenance rule.
+      def self.yaml_tagged_name?(host : String?, name : String, container : Bool = false) : Bool
+        if VarSubstitutor.set_fact_var_name?(host, name)
+          if container
+            text = VarSubstitutor.set_fact_value_text(host, name)
+            return false if text && text.includes?("from_json")
+          end
+          return true
+        end
+        return false if VarSubstitutor.resolved_var_name?(host, name)
+        return false if MAGIC_PLAIN_VARS.includes?(name)
+        true
+      end
+
       @cache = {} of String => KrikriJinja::AnyValue
       # A container prepared under a subscript (`p[chosen]`) renders only the
       # reached members (issue #3007); these record WHICH paths that cached
@@ -241,18 +257,8 @@ module Krikri
       # results are tagged when finalized, while a container built through
       # from_json keeps plain leaves (issue #3511).
       private def yaml_tagged_variable?(name : String, value : KrikriJinja::AnyValue) : Bool
-        host = @substitutor.host_name
-        if VarSubstitutor.set_fact_var_name?(host, name)
-          text = VarSubstitutor.set_fact_value_text(host, name)
-          if (value.raw.is_a?(Array) || value.raw.is_a?(Hash) || value.raw.is_a?(KrikriJinja::TupleValue)) &&
-             text && text.includes?("from_json")
-            return false
-          end
-          return true
-        end
-        return false if VarSubstitutor.resolved_var_name?(host, name)
-        return false if MAGIC_PLAIN_VARS.includes?(name)
-        true
+        container = value.raw.is_a?(Array) || value.raw.is_a?(Hash) || value.raw.is_a?(KrikriJinja::TupleValue)
+        JinjaVarResolver.yaml_tagged_name?(@substitutor.host_name, name, container)
       end
 
       # The subscript paths a container is first prepared through, or nil

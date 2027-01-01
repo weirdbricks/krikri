@@ -1,0 +1,51 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    n: 5
+    f: 1.5
+    b: true
+    z: null
+  tasks:
+    - name: any names tagged int
+      debug:
+        msg: "{{ n is any }}"
+      ignore_errors: true
+    - name: all names tagged float
+      debug:
+        msg: "{{ f is all }}"
+      ignore_errors: true
+    - name: any keeps bool plain
+      debug:
+        msg: "{{ b is any }}"
+      ignore_errors: true
+    - name: all keeps none plain
+      debug:
+        msg: "{{ z is all }}"
+      ignore_errors: true
+    - name: subset names tagged int
+      debug:
+        msg: "{{ n is subset([1]) }}"
+      ignore_errors: true
+    - name: superset names tagged float
+      debug:
+        msg: "{{ f is superset([1]) }}"
+      ignore_errors: true
+    - name: contains names tagged int
+      debug:
+        msg: "{{ n is contains(1) }}"
+      ignore_errors: true
+    - name: contains names tagged float
+      debug:
+        msg: "{{ f is contains(1) }}"
+      ignore_errors: true
+    - name: contains string needle names tagged int
+      debug:
+        msg: "{{ 'abc' is contains(n) }}"
+      ignore_errors: true
+    - name: when subset names tagged int
+      debug:
+        msg: hi
+      when: n is subset([1])
+      ignore_errors: true

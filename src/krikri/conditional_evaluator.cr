@@ -1620,68 +1620,66 @@ module Krikri
         test_name = {"issubset" => "subset", "issuperset" => "superset"}.fetch(written_name, written_name)
         arg_expr = test_match[4].strip
 
-        left = resolve_test_operand_or_undefined(var_expr, vars)
-        right = resolve_test_operand_or_undefined(arg_expr, vars)
+        left, left_tagged = resolve_test_operand_or_undefined_with_tag(var_expr, vars)
+        right, right_tagged = resolve_test_operand_or_undefined_with_tag(arg_expr, vars)
 
         result = begin
-                   case test_name
-                   when "subset"
-                     left_items = left ? VariableSubstitutor::FilterCore.test_operand_items(left) : [] of JSON::Any
-                     right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right) : [] of JSON::Any
-                     left_items.all? { |item| right_items.includes?(item) }
-                   when "superset"
-                     left_items = left ? VariableSubstitutor::FilterCore.test_operand_items(left) : [] of JSON::Any
-                     right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right) : [] of JSON::Any
-                     right_items.all? { |item| left_items.includes?(item) }
-                   else # "contains" - Python's `b in a` for whichever container shape *a* (left) actually is
-                     case left.try(&.raw)
-                     when Array
-                       if l = left
-                         l.as_a.includes?(right || JSON::Any.new(nil))
-                       else
-                         false
-                       end
-                     when Hash
-                       if h = left
-                         right.try(&.as_s?).try { |key| h.as_h.has_key?(key) } || false
-                       else
-                         false
-                       end
-                     when String
-                       if st = left
-                         # Issue #3861 (mirrors the engine registration's
-                         # #3826 fix): Python's `in` against a string requires
-                         # a string as its left operand, so a non-string needle
-                         # fails the task with the builtin's TypeError wording
-                         # instead of krikri answering from the stringified
-                         # needle. The hand-rolled resolver looks a bare literal
-                         # needle up as a variable name and resolves it to
-                         # nothing, so the literal's own spelling names the
-                         # type; an unresolvable bare name (an undefined
-                         # variable) keeps the resolver's lenient verdict.
-                         case (failure = contains_needle_failure(right, arg_expr))
-                         when nil
-                           st.as_s.includes?(right.try(&.as_s?) || right.to_s)
-                         else
-                           raise TestPluginError.new(
-                             PluginFailure.message("test", "ansible.builtin.#{written_name}",
-                               "'in <string>' requires string as left operand, not #{failure}"), nil)
-                         end
-                       else
-                         false
-                       end
-                     else
-                       false
-                     end
-                   end
-                 rescue ex : VariableSubstitutor::FilterCore::SetOperandError
-                   # Real's test plugin wrapper reports set()'s own TypeError
-                   # as the test plugin's failure (issue #3829), under the
-                   # test name the condition wrote.
-                   raise TestPluginError.new(
-                     PluginFailure.message("test", "ansible.builtin.#{written_name}",
-                       ex.message || "test failed"), nil)
-                 end
+          case test_name
+          when "subset"
+            left_items = left ? VariableSubstitutor::FilterCore.test_operand_items(left, left_tagged) : [] of JSON::Any
+            right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right, right_tagged) : [] of JSON::Any
+            left_items.all? { |item| right_items.includes?(item) }
+          when "superset"
+            left_items = left ? VariableSubstitutor::FilterCore.test_operand_items(left, left_tagged) : [] of JSON::Any
+            right_items = right ? VariableSubstitutor::FilterCore.test_operand_items(right, right_tagged) : [] of JSON::Any
+            right_items.all? { |item| left_items.includes?(item) }
+          else # "contains" - Python's `b in a` for whichever container shape *a* (left) actually is
+            case left.try(&.raw)
+            when Array
+              if l = left
+                l.as_a.includes?(right || JSON::Any.new(nil))
+              else
+                false
+              end
+            when Hash
+              if h = left
+                right.try(&.as_s?).try { |key| h.as_h.has_key?(key) } || false
+              else
+                false
+              end
+            when String
+              if st = left
+                # Issue #3861 (mirrors the engine registration's
+                # #3826 fix): Python's `in` against a string requires
+                # a string as its left operand, so a non-string needle
+                # fails the task with the builtin's TypeError wording
+                # instead of krikri answering from the stringified
+                # needle. A bare literal names its type from its own
+                # spelling (#3861); a variable-sourced needle reports
+                # its ansible datatag class (#3863).
+                case (failure = contains_needle_failure(right, arg_expr, right_tagged))
+                when nil
+                  st.as_s.includes?(right.try(&.as_s?) || right.to_s)
+                else
+                  raise TestPluginError.new(
+                    PluginFailure.message("test", "ansible.builtin.#{written_name}",
+                      "'in <string>' requires string as left operand, not #{failure}"), nil)
+                end
+              else
+                false
+              end
+            else
+              false
+            end
+          end
+        rescue ex : VariableSubstitutor::FilterCore::SetOperandError
+          # Real's test plugin wrapper reports set()'s own TypeError
+          # as the test plugin's failure (issue #3829), under the
+          # test name the condition wrote.
+          raise TestPluginError.new(
+            PluginFailure.message("test", "ansible.builtin.#{written_name}",
+              ex.message || "test failed"), nil)
+        end
 
         return negate ? !result : result
       end
@@ -1726,16 +1724,17 @@ module Krikri
     # nothing, so the literal's own spelling names the type; an
     # unresolvable bare name (an undefined variable) keeps the resolver's
     # lenient verdict.
-    private def self.contains_needle_failure(needle : JSON::Any?, arg_expr : String) : String?
+    private def self.contains_needle_failure(needle : JSON::Any?, arg_expr : String,
+                                             tagged : Bool = false) : String?
       if needle
         case raw = needle.raw
         when String
           return nil if Krikri.bigint_digits(raw).nil?
-          "int"
+          tagged ? "_AnsibleTaggedInt" : "int"
         when Nil          then "NoneType"
         when Bool         then "bool"
-        when Int64, Int32 then "int"
-        when Float64      then "float"
+        when Int64, Int32 then tagged ? "_AnsibleTaggedInt" : "int"
+        when Float64      then tagged ? "_AnsibleTaggedFloat" : "float"
         when Array        then "_AnsibleLazyTemplateList"
         else                   "_AnsibleLazyTemplateDict"
         end
@@ -3040,6 +3039,28 @@ module Krikri
       nil
     end
 
+    # The operand plus whether its value came from an ansible datatagged
+    # variable (issue #3863). The hand-rolled subset/superset path resolves
+    # JSON directly, so it needs the same provenance rule as the engine.
+    private def self.resolve_test_operand_with_tag(expr : String, vars : Hash(String, JSON::Any)) : {JSON::Any?, Bool}
+      value = resolve_test_operand(expr, vars)
+      {value, test_operand_tagged?(expr, vars, value)}
+    end
+
+    private def self.test_operand_tagged?(expr : String, vars : Hash(String, JSON::Any),
+                                          value : JSON::Any?) : Bool
+      return false unless value
+      stripped = expr.strip
+      return false if quoted_string_literal(stripped)
+      return false if stripped.includes?("|")
+      root = stripped.match(/\A([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1])
+      return false unless root
+      return false if Krikri::JINJA_LITERAL_BAREWORDS.includes?(root)
+      container = value.raw.is_a?(Array) || value.raw.is_a?(Hash)
+      VariableSubstitutor::JinjaVarResolver.yaml_tagged_name?(
+        VarSubstitutor.host_from_vars(vars), root, container)
+    end
+
     # Resolves a bare/dotted reference and checks its real JSON type for
     # `is mapping`/`is sequence`: a raw unrendered-Jinja value must render
     # first or it reads as String and always fails both tests.
@@ -3079,11 +3100,15 @@ module Krikri
     # value (the left operand) is checked first, as real's `set(a) <= set(b)`
     # evaluates a before b.
     private def self.resolve_test_operand_or_undefined(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
+      resolve_test_operand_or_undefined_with_tag(expr, vars)[0]
+    end
+
+    private def self.resolve_test_operand_or_undefined_with_tag(expr : String, vars : Hash(String, JSON::Any)) : {JSON::Any?, Bool}
       expr = expr.strip
       if !literal_operand?(expr) && expr.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) && !defined?(vars, expr)
         raise UndefinedVariableError.new("'#{expr}' is undefined", expr)
       end
-      resolve_test_operand(expr, vars)
+      resolve_test_operand_with_tag(expr, vars)
     end
 
     # 'is exists'/'is file'/'is directory'/'is link'/'is link_exists' -
