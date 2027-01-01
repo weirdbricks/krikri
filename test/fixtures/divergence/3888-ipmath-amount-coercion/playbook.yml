@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: ipmath coerces a string amount
+      debug:
+        msg: "{{ '1.2.3.4' | ansible.utils.ipmath('5') }}"
+    - name: ipmath coerces a string amount in a template
+      template:
+        src: ipmath.j2
+        dest: "{{ playbook_dir }}/ipmath.out"

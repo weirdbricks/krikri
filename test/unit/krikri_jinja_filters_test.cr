@@ -883,6 +883,19 @@ describe Krikri::KrikriJinjaFilters do
       "The filter plugin 'ansible.utils.ipsubnet' failed: ['argument \\'index\\' is of type str and we were unable to convert to int: \"\\'bad\\'\" cannot be converted to an int']")
   end
 
+  it "coerces ipmath amount and nth_usable offsets through the argspec int type (issue #3888)" do
+    render("{{ '1.2.3.4' | ansible.utils.ipmath('5') }}").must_equal("1.2.3.9")
+    render("{{ '1.2.3.4' | ansible.utils.ipmath('5.0') }}").must_equal("1.2.3.9")
+    render("{{ '1.2.3.4' | ansible.utils.ipmath(5.0) }}").must_equal("1.2.3.9")
+    render("{{ '192.168.32.5/24' | ansible.utils.next_nth_usable('2') }}").must_equal("192.168.32.7")
+    render("{{ '192.168.32.5/24' | ansible.utils.previous_nth_usable('3') }}").must_equal("192.168.32.2")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ '1.2.3.4' | ansible.utils.ipmath('5.5') }}")
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.utils.ipmath' failed: " \
+                              "['argument \\'amount\\' is of type str and we were unable to convert to int: \"\\'5.5\\'\" cannot be converted to an int']")
+  end
+
   it "parses from_json nested beyond Crystal's default 512-level cap" do
     nested = "[" * 513 + "]" * 513
     render("{{ value | from_json | length }}", {"value" => JSON::Any.new(nested)}).must_equal("1")

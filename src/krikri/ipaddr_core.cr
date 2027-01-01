@@ -1,4 +1,5 @@
 require "json"
+require "big"
 require "./param_sentinels"
 require "./plugin_failure"
 require "./python_repr"
@@ -121,15 +122,36 @@ module Krikri
     end
 
     private def coerce_option_int(raw : JSON::Any) : Int64?
-      case value = raw.raw
-      when Int64   then value
-      when Int32   then value.to_i64
-      when Bool    then value ? 1_i64 : 0_i64
-      when Float64 then value.to_i64 if value.finite? && value == value.trunc
-      when String
-        text = value.strip
-        text.to_i64? if text.matches?(/\A[+-]?\d+\z/)
+      if digits = Krikri.bigint_digits(raw)
+        return digits.to_i64?
       end
+      case value = raw.raw
+      when Int64 then value
+      when Int32 then value.to_i64
+      when Bool  then value ? 1_i64 : 0_i64
+      when Float64
+        value.to_i64 if value.finite? && value == value.trunc &&
+                        value >= Int64::MIN && value <= Int64::MAX
+      when String
+        integral_decimal_text(value)
+      end
+    end
+
+    # check_type_int parses strings through Python's Decimal, accepting
+    # integral decimal/exponent spellings ('5.0', '1e3') and underscores;
+    # the value must equal its own integer truncation.
+    private def integral_decimal_text(raw : String) : Int64?
+      text = Krikri.python_decimal_text(raw)
+      return nil if text.empty?
+      lowered = text.downcase
+      return nil if lowered.in?("nan", "+nan", "-nan", "snan", "+snan", "-snan")
+      bd = BigDecimal.new(text)
+      big = bd.to_big_i
+      return nil unless bd == BigDecimal.new(big)
+      return nil if big < Int64::MIN.to_big_i || big > Int64::MAX.to_big_i
+      big.to_i64
+    rescue ArgumentError | InvalidBigDecimalException | OverflowError
+      nil
     end
 
     private def option_type_name(raw : JSON::Any::Type) : String
