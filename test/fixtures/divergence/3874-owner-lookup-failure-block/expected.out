@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Generate a private key for #3874] ****************************************
+changed: [localhost]
+
+TASK [Create the public key for #3874] *****************************************
+changed: [localhost]
+
+TASK [openssl_publickey with unresolvable owner #3874] *************************
+[ERROR]: Task failed: Module failed: chown failed: failed to look up user no-such-user-xyz
+Origin: <WORK>/playbook.yml:22:7
+
+20         mode: "0644"
+21
+22     - name: 'openssl_publickey with unresolvable owner #3874'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "gid": <ID>, "group": "<GROUP>", "mode": "0644", "msg": "chown failed: failed to look up user no-such-user-xyz", "owner": "<USER>", "path": "<WORK>/pub.pub", "size": 451, "state": "file", "uid": <ID>}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=2    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
