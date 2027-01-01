@@ -1534,6 +1534,14 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
   end
 
+  # Python's Random(list/dict) raises TypeError (unhashable), which real's
+  # randomize_list swallows, leaving the operands unshuffled (issue #3890).
+  it "leaves lists untouched when a truthy shuffle seed is unhashable" do
+    render("{{ [3,1,2] | shuffle([1,2]) | list }}").must_equal("[3, 1, 2]")
+    render("{{ [3,1,2] | shuffle(seed={'a': 1}) | list }}").must_equal("[3, 1, 2]")
+    render("{{ 'cba' | shuffle(seed=[1,2]) | list }}").must_equal("['c', 'b', 'a']")
+  end
+
   it "rejects shuffle's invalid arguments like randomize_list" do
     assert_raises_message(KrikriJinja::TemplateError,
       "The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() got an unexpected keyword argument 'foo'") do
