@@ -1,0 +1,10 @@
+# Issue #3919 - a YAML integer wider than Int64 is a Python int to ansible, so
+# copy's dest is a non-string literal and crashes on .endswith.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: bigint dest
+      ansible.builtin.copy:
+        content: y
+        dest: 99999999999999999999999999

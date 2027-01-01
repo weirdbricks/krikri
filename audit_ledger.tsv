@@ -305,7 +305,7 @@ src/krikri/oneline_output.cr	engine	-	pending	-	-	-	-	-
 src/krikri/onepassword_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/output_banner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/own_process_group.cr	engine	-	pending	-	-	-	-	-
-src/krikri/param_sentinels.cr	engine	-	findings	0.9.4485	adb908bd27a	c39163a7ef7562678707c20513a6165847b0cdf2b639ea3cacbe85e9c96a7934	#3919,#3922,#3928	security: user-forgeable escape tokens; parity: tagged/bigint params skip crash checks and naming; quality: comment drift, dead float branches
+src/krikri/param_sentinels.cr	engine	-	stale	0.9.4485	adb908bd27a	c39163a7ef7562678707c20513a6165847b0cdf2b639ea3cacbe85e9c96a7934	#3919,#3922,#3928	security: user-forgeable escape tokens; parity: tagged/bigint params skip crash checks and naming; quality: comment drift, dead float branches
 src/krikri/passwords.cr	engine	-	pending	-	-	-	-	-
 src/krikri/play_keywords.cr	engine	-	pending	-	-	-	-	-
 src/krikri/playbook_deadline.cr	engine	-	pending	-	-	-	-	-
@@ -2544,6 +2544,7 @@ test/fixtures/divergence/3914-literal-newline-normalization/	divergence-case	cor
 test/fixtures/divergence/3915-line-statement-prefix/	divergence-case	corpus:3915-line-statement-prefix	pending	-	-	-	-	-
 test/fixtures/divergence/3917-equal-delimiter-validation/	divergence-case	corpus:3917-equal-delimiter-validation	pending	-	-	-	-	-
 test/fixtures/divergence/3918-empty-delimiter-string/	divergence-case	corpus:3918-empty-delimiter-string	pending	-	-	-	-	-
+test/fixtures/divergence/3919-bigint-param-crash/	divergence-case	corpus:3919-bigint-param-crash	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4679,6 +4680,7 @@ test/integration/divergence_cases/3914-literal-newline-normalization.cr	divergen
 test/integration/divergence_cases/3915-line-statement-prefix.cr	divergence-case	corpus:3915-line-statement-prefix	pending	-	-	-	-	-
 test/integration/divergence_cases/3917-equal-delimiter-validation.cr	divergence-case	corpus:3917-equal-delimiter-validation	pending	-	-	-	-	-
 test/integration/divergence_cases/3918-empty-delimiter-string.cr	divergence-case	corpus:3918-empty-delimiter-string	pending	-	-	-	-	-
+test/integration/divergence_cases/3919-bigint-param-crash.cr	divergence-case	corpus:3919-bigint-param-crash	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

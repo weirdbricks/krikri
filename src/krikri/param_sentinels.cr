@@ -669,10 +669,11 @@ module Krikri
   # but it still has str's methods and is not iterable as a non-string
   # literal, so action-plugin crash checks must not fire on it.
   def self.non_string_native_scalar(value : String?) : JSON::Any?
+    return JSON::Any.new(value) if value && bigint_digits(value)
     native = non_string_scalar(value)
     return nil unless native
     raw = native.raw
-    return nil if raw.is_a?(String) && !temporal_wire_info(raw)
+    return nil if raw.is_a?(String) && !temporal_wire_info(raw) && !bigint_digits(raw)
     native
   end
 
@@ -844,7 +845,11 @@ module Krikri
     when Nil          then ""
     when Hash, Array  then encode_native_wire_json(native)
     when String
-      temporal_wire_info(native.as_s).try(&.[:text]) || native.as_s
+      if digits = bigint_digits(native.as_s)
+        digits
+      else
+        temporal_wire_info(native.as_s).try(&.[:text]) || native.as_s
+      end
     else native.to_s
     end
   end
@@ -1387,7 +1392,7 @@ module Krikri
     when Nil          then "NoneType"
     when Hash         then "dict"
     when Array        then "list"
-    when String       then "str"
+    when String       then bigint_digits(native.as_s) ? "int" : "str"
     else                   native.raw.class.to_s
     end
   end
@@ -1409,6 +1414,8 @@ module Krikri
     when String
       if info = temporal_wire_info(native.as_s)
         info[:kind] == "date" ? "_AnsibleTaggedDate" : "_AnsibleTaggedDateTime"
+      elsif bigint_digits(native.as_s)
+        "_AnsibleTaggedInt"
       else
         "str"
       end
