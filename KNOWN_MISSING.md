@@ -212,20 +212,28 @@ plugin is **not** executed (no collection-loader seam for imports; all passes af
 vars stay undefined. Confirmed against 2.21.6 (`2822-constructed-custom-vars-plugins`).
 Decided 2026-12-14.
 
-### `ansible.cfg` is read for sixteen keys; every other setting is env-var or play-var only
+### `ansible.cfg` is read for forty-eight keys; every other setting is env-var or play-var only
 
 Locates `ansible.cfg` like Ansible, but reads only these keys (env form outranks the file, relative
 ini paths resolve per Ansible's `ConfigManager`): `[defaults] inventory`, `roles_path`, `library`,
-`collections_path`, `callback_plugins`, `callbacks_enabled`, `stdout_callback`, `remote_user`,
-`deprecation_warnings`, `forks`, `host_key_checking`, `poll_interval`, `show_custom_stats`;
-`[ssh_connection] ssh_args`, `host_key_checking`; `[inventory] enable_plugins`.
+`collections_path`, `collections_scan_sys_path`, `callback_plugins`, `callbacks_enabled`,
+`stdout_callback`, `remote_user`, `pipelining`, `timeout`, `nocolor`, `force_color`,
+`deprecation_warnings`, `localhost_warning`, `allow_embedded_templates`, `show_custom_stats`,
+`interpreter_python`, `remote_tmp`, `vault_password_file`, `vault_identity_list`,
+`vault_identity`, `vault_encrypt_identity`, `vault_id_match`, `editor`, `local_tmp`,
+`host_key_checking`, `poll_interval`, `forks`, `async_dir`, `executable`,
+`force_valid_group_names`; `[ssh_connection] ssh_args`, `ssh_executable`, `ssh_common_args`,
+`ssh_extra_args`, `scp_extra_args`, `scp_executable`, `control_path`, `control_path_dir`,
+`usetty`, `pipelining`, `retries`, `host_key_checking`; `[connection] pipelining`, `retries`;
+`[inventory] enable_plugins`, `inventory_unparsed_warning`.
 
-- `deprecation_warnings` is the only output-suppression key (its hint names it, #1660).
-- `show_custom_stats` is the only output-enabling key (`CUSTOM STATS:` block, #2604).
+- `deprecation_warnings` suppresses deprecation warnings (its hint names it, #1660);
+  `localhost_warning` and `inventory_unparsed_warning` gate the other two controller warnings.
+- `show_custom_stats` enables the `CUSTOM STATS:` block (#2604).
 - Every other ini key is ignored (e.g. `inject_invocation`, `fact_caching*`, `[defaults]
   gathering`, `profile_tasks` knobs); the env/play-var forms still work.
-- No general INI parser is planned; the sixteen cover keys that changed outcomes (#1478, #1660,
-  #2010, #1682, #2196, #2604). Decided 2026-11-07, amended through 2026-12-23.
+- No general INI parser is planned; the forty-eight cover keys that changed outcomes (#1478, #1660,
+  #2010, #1682, #2196, #2604). Decided 2026-11-07, amended through 2026-12-30.
 
 ### One playbook file per invocation
 
@@ -255,7 +263,7 @@ Target is byte-for-byte stdout/stderr/rc, except:
 - `uri:` result's `date` header (server wall clock, unmatchable; masked in `output_parity.sh` and
   `Compare`, not yet in the generator; kpg #1073).
 - `validate:` stderr with haproxy's PID `(590)` (masked in `output_parity.sh`; role-tester needs its
-  own mask (#1090).
+  own mask (#1090)).
 - `-vvv` mechanics lines (no interpreter/module file/staged tmp dir exists), and `copy:`/`template:`
   `-vvv` `invocation.module_args` naming a random staged file (masked).
 - Malformed `-e '{...'` (Ansible exits 4 with a longer chain); `--version`, `--help` and unknown
@@ -376,7 +384,7 @@ failures (#1457, #1541, #1658, #2881).
 ### Unimplemented community.general filter long tail (usage-audited, watchlist not backlog)
 
 Unimplemented: dict-key filters (`keep_keys`, `remove_keys`, `replace_keys`, `dict_kv`,
-`groupby_as_dict`), `lists_*` family, `accumulate`, `counter`, `crc32`, `random_mac`,
+`groupby_as_dict`), `accumulate`, `counter`, `crc32`, `random_mac`,
 `unicode_normalize`, `from_csv`, `from_ini`/`to_ini`, `from_toml`/`to_toml`, `json_diff`,
 `json_patch`, `hashids`, `reveal_ansible_type`, `to_<time-unit>`, `to_prettytable`. A Sourcegraph
 audit showed near-zero real usage; each is implemented on first live hit (`version_sort` was the

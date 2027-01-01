@@ -33,9 +33,9 @@ registered on krikri-jinja's shared default engine in
 reach the engine lazily through `JinjaVarResolver` (one name prepared
 per first read). An engine-level change (a new hook, a lexer/semantics
 fix) goes in the krikri-jinja repo (sibling checkout
-`../krikri-jinja-engine-registry`, branch `engine-registry`): add a spec,
-bump its version, tag `v0.4.N`, push, then bump the `tag:` in this
-repo's `shard.yml` and `shards update krikri-jinja`.
+`../krikri-jinja`, branch `main`): add a spec, bump its version, tag
+`v1.5.N`, push, then bump the `tag:` in this repo's `shard.yml` and
+`shards update krikri-jinja`.
 
 krikri has **no runtime dependency on an Ansible installation**: its
 module-name resolution, collection release pins and module_utils
@@ -44,8 +44,8 @@ deprecation data all come from baked tables under `src/krikri/`
 by the two `scripts/gen_*_runtime_data.py` scripts). Nothing in `src/` may
 scan an installed ansible-core or `ansible_collections` tree to make a
 parity decision - the moving parts live in the generators, which are
-dev-time tooling only (see KNOWN_MISSING.md's "krikri never consults an
-installed ansible-core or collections tree"). A playbook-adjacent
+dev-time tooling only (see KNOWN_MISSING.md's "krikri's name resolution never
+consults an installed ansible-core or collections tree"). A playbook-adjacent
 `<playbook_dir>/collections/ansible_collections` tree is play INPUT, not
 an install (a round hard-links a role's declared collections beside
 `site.yml`), so name resolution may read it. Executing python plugins is
@@ -91,7 +91,9 @@ scripts/minitest_stats.sh           # slowest tests, shard imbalance for 2/4/6/8
                                      #   the tracked weight baseline + history
 scripts/db_tests.sh                 # live PostgreSQL/MySQL suites against throwaway
                                      #   podman containers (the ones that otherwise
-                                     #   skip silently when no server is listening)
+                                     #   skip silently when no server is listening):
+                                     #   postgres :15432, mysql :33306, mariadb :33307,
+                                     #   mysql native-password :33308, torn down after
 scripts/deps_audit.sh               # pinned shard versions vs newest upstream tags;
                                      #   --check exits 1 when a tag/version pin is behind
 bin/audit_ledger --report           # audit coverage ledger (AUDIT.md): per-kind coverage,
@@ -102,11 +104,17 @@ python3 scripts/gen_builtin_runtime_data.py --check
                                      # baked ansible-core name/redirect tables vs the
                                      #   installed package; regenerate after a target bump
 python3 scripts/gen_collection_runtime_data.py --check
+                                     # baked collection routing/version/action-plugin/
+                                     #   deprecation tables vs the capture environment
+python3 scripts/gen_ansible_config_definitions.py --check
+                                     # baked ansible-core global + plugin-scoped config
+                                     #   definitions vs the installed package
+python3 scripts/gen_python_identifier_data.py --check
+                                     # baked Python str.isidentifier() ranges vs this
+                                     #   Python's unicodedata (regex group-name parity)
 python3 scripts/gen_unicode_names_data.py --check
                                      # baked \N{NAME} table vs this Python's unicodedata/
                                      #   NameAliases data (replace/lineinfile pattern parity)
-                                     # baked collection routing/version/action-plugin/
-                                     #   deprecation tables vs the capture environment
 ameba                               # lint
 ```
 
@@ -414,8 +422,8 @@ skill's first step is to ask for it, and it documents the layout.
    run records the binary's version and commit in `versions.txt`, and flags a binary older
    than its checkout's HEAD), then either let the tool pick new roles or re-run a list:
 
-       ./bin/krikri-role-tester --auto-mode --roles=600       # new roles from Galaxy
-       ./bin/krikri-role-tester --auto-mode --queue roles.txt # re-run specific roles
+       ../krikri-role-tester/bin/krikri-role-tester --auto-mode --roles=600       # new roles from Galaxy
+       ../krikri-role-tester/bin/krikri-role-tester --auto-mode --queue roles.txt # re-run specific roles
 
    `--auto-mode` skips roles already in an earlier `logs___*` dir, drops Galaxy 404s before
    provisioning, splits ubuntu/rocky 50-50, and writes
@@ -466,7 +474,7 @@ skill's first step is to ask for it, and it documents the layout.
    suite (defaults to 8 worker fibers) and `./build.sh`.
 
 5. **Confirm phase:** ask the user to re-run *only* the roles that diverged
-   (`./bin/krikri-role-tester --auto-mode --queue <file>`, queue lines copied from the old
+   (`../krikri-role-tester/bin/krikri-role-tester --auto-mode --queue <file>`, queue lines copied from the old
    `queue.txt`) against the rebuilt binary, and triage the new directory, before considering
    any fix done. `versions.txt` shows which krikri commit the re-run used.
 
@@ -474,7 +482,7 @@ skill's first step is to ask for it, and it documents the layout.
    (`Fixes #N` in the fixing commit, `gh issue create` for a confirmed unfixed divergence),
    covering the whole batch at once rather than per-pair.
 
-7. If a run was SIGKILLed, the user runs `bin/krikri-role-tester sweep <logs___dir>` (and
+7. If a run was SIGKILLed, the user runs `../krikri-role-tester/bin/krikri-role-tester sweep <logs___dir>` (and
    `cleanup-orphans <logs___dir>`) to find rounds whose `run.log` never reached `DONE` and tear
    down their leftover terraform state / servers.
 
@@ -500,8 +508,8 @@ Atlantic.net API keys used in the real-host benchmark workflow come from.
   fixed divergence (real-role task YAML, real-ansible `expected.out` from pinned ansible-core 2.21.6,
   `NOTES.md`), plus `live/cases.txt` for the cases the in-process suite can't run. A fix lands with its
   case; a case's expected transcript is never rewritten to match krikri's own output.
-- `KNOWN_MISSING.md` - **Deliberate limits** only: decisions already made, with the reasoning attached,
-  plus test-environment notes. An item that turns out to be a defect becomes an issue and is deleted
+- `KNOWN_MISSING.md` - **Deliberate limits** only: decisions already made, with the reasoning attached.
+  An item that turns out to be a defect becomes an issue and is deleted
   from here.
 - `audit_ledger.tsv` - the per-file audit coverage ledger (`AUDIT.md` has the rubric). Regenerate
   with `bin/audit_ledger --sync` after adding/removing files or marking an audit; `--check` gates it.

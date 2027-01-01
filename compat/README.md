@@ -108,5 +108,9 @@ To extend, add a playbook under `playbooks/` and rerun.
 ## CI
 
 Not wired into GitHub Actions: it needs a container runtime and takes several
-minutes, while CI stays fast and runs minitest + ameba only. Run it manually
-when changing module behavior.
+minutes, and `.github/workflows/ci.yml` never invokes `compat/run.cr`. CI's
+`build-and-test` job runs the build, the audit ledger check, the macOS
+type-checks, the plugin-baseline load check, the minitest suite, the
+release-build divergence-corpus replay and ameba; its `gates` job runs the
+generator `--check` scripts, `minitest_stats.sh` and `deps_audit.sh --check`.
+Run it manually when changing module behavior.

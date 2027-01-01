@@ -200,28 +200,44 @@ they may be added in later protocol versions.
     U+E000 followed by `nonstring:` and the value's JSON text -
     `"\u{E000}nonstring:true"`, `"\u{E000}nonstring:5"`,
     `"\u{E000}nonstring:1.5"`.
-  - a YAML `null` is `__crystal_ansible_none__`.
+  - a YAML `null` is the private-use character U+E000 followed by `none:`
+    (`"\u{E000}none:"`).
   - a dict (or a list carrying dict or nested-list members) is its compact
     JSON text: `{"k":"v","n":1}`.
   - a list of scalars is its members joined with `,` - `x,y`. A non-string
     member carries the U+E000 `nonmember:` marker instead of `nonstring:`.
 
   Consequences: a dict and a string argument holding the same JSON arrive as
-  the same bytes, `[x, y]` and `["x,y"]` both arrive as `x,y`, and a string
-  argument that begins with one of those markers would read as an encoded
-  value. That is exactly what `args` exists to avoid.
+  the same bytes, and `[x, y]` and `["x,y"]` both arrive as `x,y`. User text
+  containing the U+E000-U+E002/NUL marker namespace is escaped on entry and
+  restored before it reaches an external plugin (issue #3622), so krikri never
+  decodes user text as a marker; within `params`, though, a string that
+  literally spells a marker encoding is still byte-identical to it. `args`
+  exists to avoid all of this.
 - `vars` - a fixed, pruned set of connection/lookup keys: `ansible_connection`,
   `ansible_host`, `ansible_ssh_private_key_file`, `ansible_private_key_file`,
   `ansible_ssh_common_args`, `ansible_ssh_extra_args`,
-  `ansible_ssh_executable`, `playbook_dir`, `ansible_pkg_mgr`,
-  `ansible_python_interpreter`, `discovered_interpreter_python`,
-  `inventory_hostname`. It is not the full variable context (sending that over
-  the wire would cost tens to hundreds of KB per task).
+  `ansible_ssh_executable`, `ansible_shell_executable`, `ansible_remote_tmp`,
+  `playbook_dir`, `ansible_pkg_mgr`, `ansible_python_interpreter`,
+  `discovered_interpreter_python`, `inventory_hostname`, a nested
+  `ansible_facts` carrying only `pkg_mgr` and `service_mgr` when present, and
+  any non-secret SSM connection keys that are set (`ansible_aws_ssm_instance_id`,
+  `_region`, `_profile`, `_document`, `_timeout`, `_retries`, `_endpoint_url`,
+  `ansible_shell_type`). Controller-only plugins also get the static AWS
+  credential keys (`ansible_aws_ssm_access_key_id`,
+  `ansible_aws_ssm_secret_access_key`, `ansible_aws_ssm_session_token`,
+  `aws_access_key_id`, `aws_secret_access_key`); those never cross the wire to
+  a remote plugin. `ansible_python_interpreter`/`ansible_remote_tmp` also fall
+  back to the configured value when the play did not pin one. It is not the
+  full variable context (sending that over the wire would cost tens to
+  hundreds of KB per task).
 - `collection_version` - always `null` for an external plugin (it names a pin
   for a captured collection release, which an external name never has).
-- `become`, `become_user`, `become_flags` - informational: krikri has already
-  wrapped the whole process in the necessary privilege escalation, so a plugin
-  does not have to act on them.
+- `become`, `become_user`, `become_flags`, `become_method` - informational:
+  krikri has already wrapped the whole process in the necessary privilege
+  escalation, so a plugin does not have to act on them.
+- `unsafe_registry` - krikri-internal snapshot of the per-host unsafe-name
+  registry, used by detached/async processes; ignore it.
 
 ### stdout (one JSON object)
 

@@ -7,19 +7,19 @@ description: >-
 # Triage a krikri-role-tester run
 
 The user runs `krikri-role-tester` on their own (typically overnight, as
-`./bin/krikri-role-tester --auto-mode --roles=N`). **Never start it
+`../krikri-role-tester/bin/krikri-role-tester --auto-mode --roles=N`). **Never start it
 yourself** — not `run`, not `--auto-mode`, not a re-run. It provisions real
 servers, and polling it is exactly the token burn this workflow replaces. Your
 job starts after it has produced a results directory.
 
 This skill triages; it does not fix. Steps 1-8 are read-only investigation, step 9
-publishes GitHub issues (only on the user's say-so), step 10 records the round. Fixing
-is the `work-issues` skill's job, driven by the issues step 9 files.
+publishes GitHub issues (only on the user's say-so), step 10 handles the close-out
+docs. Fixing is the `work-issues` skill's job, driven by the issues step 9 files.
 
 ## 1. FIRST: ask for the results directory
 
-Before anything else — before reading `ROLES_TESTED.md`, before looking at the
-repo — get the path to the results directory:
+Before anything else — before looking at the repo — get the path to the
+results directory:
 
 > Which results directory should I triage? (the `logs___<epoch>` directory
 > the tool printed as `logs: …` / `report: …`)
@@ -27,9 +27,9 @@ repo — get the path to the results directory:
 Skip the question only if the user's message already contains the path.
 
 If the user asked to *launch* or *run* roles, do not do it: give them the
-command (`./bin/krikri-role-tester --auto-mode --roles=<N>`, add
-`--queue <file>` to re-run specific roles) and ask them to come back with the
-directory when it finishes.
+command (`../krikri-role-tester/bin/krikri-role-tester --auto-mode --roles=<N>`,
+add `--queue <file>` to re-run specific roles) and ask them to come back with
+the directory when it finishes.
 
 Check the directory before trusting it:
 
@@ -68,7 +68,8 @@ logs___<epoch>/
     warm_ansible.out
     warm_krikri.out
     galaxy_install.log  ansible-galaxy output
-    work/               site.yml, inv_ansible.ini, inv_krikri.ini, roles/, tf/
+    work/               engines/<engine>/site.yml, roles/, collections/,
+                        inv_ansible.ini, inv_krikri.ini, tf/
 ```
 
 Roles that never got far enough (blocked, timed out) will lack some files —
@@ -93,16 +94,19 @@ reads them; there is no byte verdict, so triage by recap and the `.out` files.
 Read `versions.txt` first and tell the user, in one line, what was tested:
 krikri version, build type, commit, dirty or not.
 
-- `warning:` / `stale_binary=yes` → the krikri binary is older than its
-  checkout's HEAD commit. Fixes already merged may not be in it. Tell the
-  user before triaging anything; a "divergence" may already be fixed. Ask
-  whether to continue or have them rebuild and re-run.
+- `warning:` / `stale_binary=yes` → the krikri binary is older than the last
+  commit touching its build inputs (`src`, `lib`, `plugins`, `scripts`,
+  `shard.yml`, `shard.lock`, `build.sh`). Fixes already merged may not be in
+  it. Tell the user before triaging anything; a "divergence" may already be
+  fixed. Ask whether to continue or have them rebuild and re-run. A checkout
+  behind its upstream also warns this way (`krikri behind origin`).
 - `Build: debug` → timings are ~1.8x slow; do not compare timings, and do
-  not copy them into `ROLES_TESTED.md`.
-- `commit: … (dirty …)` → note it; the result is not reproducible from the
-  commit alone.
+  not publish them anywhere.
+- `krikri commit: <sha> (dirty: uncommitted changes in the checkout)` (and
+  `dirty=yes` on every round's `versions:` line) → note it; the result is not
+  reproducible from the commit alone.
 
-Record the commit — step 10 and any issue need it.
+Record the commit — the issues in step 9 need it.
 
 ## 4. Read report.txt and tally
 
@@ -119,8 +123,15 @@ Statuses (the `status` file and the third column):
 | `MATCHED_FAILURE` | both engines failed with the same recap counters (or the same non-zero rc before any recap) and the output is byte-identical | no - a broken role or host, same on both engines |
 | `DIVERGENT` | recap counters differ, **or** the byte comparison is `DIFFERENT` even though the recaps match | yes |
 | `COMMUNITY_MODULE_MISSING` | only difference is a community module krikri does not track | deliberate gap, not a bug |
+| `DEPRECATION_ONLY` | only warning output differs (deprecation warnings or warning order) | no - cosmetic, not filed, excluded from accuracy |
+| `NOT_PLANNED` | ansible-side failure (its own runtime crashed, or it deleted its own in-flight `/tmp` module payload) | no - not a krikri gap, not filed, excluded from accuracy |
 | `GALAXY_MISSING` | role would not install | no |
-| `TF_APPLY_FAILED`, `SSH_TIMEOUT`, `BOOT_FAILED`, `NO_CAPACITY`, `CREDENTIALS_FAILED` | infra | no |
+| `UNSUPPORTED_MODULE` | role calls a module krikri does not implement; skipped before provisioning | no |
+| `ANSIBLE_RUNTIME_FAILED` | ansible's own python crashed gathering facts before any task; krikri gathered them fine | no - nothing to compare, blocked |
+| `COMPARE_FAILED` | both engines ran but the byte comparison itself never finished | no evidence either way - blocked, not filed |
+| `PLUGIN_LOAD_FAILED` | a plugin binary failed to load on the target (loader/libc mismatch) | infra - blocked, not filed |
+| `GUEST_INCAPABLE` | a service the role installed could not run on the guest; re-run on another backend | infra/backend, not krikri signal |
+| `TF_INIT_FAILED`, `TF_APPLY_FAILED`, `SSH_TIMEOUT`, `BOOT_FAILED`, `NO_CAPACITY`, `CREDENTIALS_FAILED`, `PODMAN_UNAVAILABLE`, `MICROVM_UNAVAILABLE`, `FILE_SIZE_LIMIT`, `ANSIBLE_CORE_INSTALL_FAILED`, `BACKEND_DOWN` | infra / provisioning / backend | no |
 | `TIMED_OUT_OR_CRASHED` | an engine run or the watchdog hit its time budget | possibly a krikri hang - read both `.out` tails |
 | `STOPPED` | run was interrupted | no |
 | `ERROR` | tool error | no - report to the user |
@@ -141,10 +152,12 @@ Everything else (`bytes=DIFFERENT`, or any status other than `CLEAN` and
 `MATCHED_FAILURE`) needs a decision. A `MATCHED_FAILURE` is not krikri signal,
 but list it for the user: the role is broken the same way on both engines.
 
-The only normalisations are: both engines use the inventory alias
-`testhost`, each side's own host IP becomes `<HOST_IP>`, and Ansible's
-`[WARNING]: Host '…' is using the discovered Python interpreter…` line is
-removed. Anything else that differs is real output.
+Both engines use the inventory alias `testhost`, each side's own host IP
+becomes `<HOST_IP>`, and the masks in `Compare::MASKS` (plus the ordering
+comparators in `src/krikri_role_tester/compare.cr`) are applied first — for
+example Ansible's `[WARNING]: Host '…' is using the discovered Python
+interpreter…` line, command/stat timings, temp paths, PIDs and the target's
+hostname. Anything else that differs is real output.
 
 ## 6. Triage the rest, cheapest evidence first
 
@@ -191,8 +204,8 @@ For each group decide:
   WARNING]` block text, order and dedup, and Python-internal notices krikri
   counterfeits (`INJECT_FACTS_AS_VARS`, `to_text`-import deprecations).
   Best-effort against pinned ansible-core 2.21.6: do NOT file a divergence
-  issue for these (see KNOWN_MISSING.md's tier note) — record them in the step
-  10 round note instead, and never mask them. Tier 1 (behaviour) and tier 2
+  issue for these (see KNOWN_MISSING.md's tier note) — record them in the
+  step 8 report instead, and never mask them. Tier 1 (behaviour) and tier 2
   always get issues.
 - **Mask candidate (rare)** — a difference that can *never* be identical by
   nature: a timestamp, temp path, random ID, PID, or a probe-driven Ansible
@@ -241,8 +254,8 @@ the `work-issues` skill reads them to decide what to fix.
 Every issue filed with the `divergence` label must be actionable: one root
 cause, one fix, a fenced repro. Never file status logs, coverage summaries,
 "verified OK" lists, umbrella/`Tracking:` issues, deliberate limits or
-anything with no single fix. That kind of note goes in `KNOWN_MISSING.md`
-(or the round record in step 10), not in the issue tracker. If you cannot
+anything with no single fix. That kind of note goes in `KNOWN_MISSING.md`,
+not in the issue tracker. If you cannot
 write a repro for it, it is not an issue yet: say so in the report instead.
 
 1. `gh issue list --label divergence --state all` in the krikri repo: if a
@@ -262,12 +275,12 @@ write a repro for it, it is not an issue yet: say so in the report instead.
 4. Give the user the issue numbers and tell them to run `work-issues` when
    they want fixes started.
 
-## 10. Record the round
+## 10. Close out the docs
 
-Once triage is reported, update `ROLES_TESTED.md` in one commit: one row per
-role tested - never bundled - each with cold/warm timing for both engines (from
-the `report.txt` line). Every role from `queue.txt` gets a row, including ones
-that stayed CLEAN, byte-identical or `MATCHED_FAILURE`. Skip timings from a
-debug build. Only touch `KNOWN_MISSING.md` if a deliberate limit was decided.
-No per-round narrative is written anywhere; `git log` is the record. Ask
+`ROLES_TESTED.md` no longer exists (dropped in the 1.0.0 release) and no
+per-round narrative is written anywhere — round history lives in `git log` and
+the results directory. After triage, only touch the docs AGENTS.md's "Docs
+that must stay in sync" section names: update `KNOWN_MISSING.md` if a
+deliberate limit was decided, and file the GitHub issues from step 9 (one per
+root cause). Do not add a round note to `README.md` or anywhere else. Ask
 before committing.

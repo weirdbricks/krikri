@@ -83,7 +83,8 @@ One issue per confirmed root cause — never an umbrella:
 
 Engine-shard findings — a lexer/semantics/hook bug in krikri-jinja itself,
 not in krikri's registrations around it (`src/krikri/krikri_jinja_filters.cr`,
-`krikri_jinja_lookups.cr`, `filter_core.cr` are krikri files and stay here) —
+`krikri_jinja_lookups.cr`, `src/krikri/variable_substitutor/filter_core.cr` are
+krikri files and stay here) —
 are filed in **`weirdbricks/krikri-jinja`**, not krikri. File them with
 `gh issue create -R weirdbricks/krikri-jinja`, keep the same labels/workflow,
 and record the cross-repo reference in the ledger as

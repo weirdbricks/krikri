@@ -1,8 +1,11 @@
 # The test container
 
-CI runs the build, the suite, the release corpus replay and ameba in the image
-described by `Containerfile`: Debian 13 with systemd, ansible-core at the
-parity target, and an ordinary uid 1000 user. To reproduce a CI failure:
+CI runs the build, audit-ledger check, macOS type-checks, plugin-baseline load
+check, the suite, the release-build divergence-corpus replay and ameba in the
+image described by `Containerfile`, plus a gates job for the generator
+`--check` scripts, `minitest_stats.sh` and `deps_audit.sh --check`. The image is
+Debian 13 with systemd, ansible-core at the parity target, and an ordinary uid
+1000 user. To reproduce a CI failure:
 
 ```bash
 ENGINE=podman .github/ci/container.sh start

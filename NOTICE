@@ -24,18 +24,24 @@ real tools and recording their output (scripts/gen_argspecs.py,
 scripts/gen_print_names.py).
 
 src/krikri/builtin_module_names_data.cr and
-src/krikri/collection_runtime_data.cr embed data extracted at build time from a
-pinned ansible-core release and a pinned collection set - the builtin module name
-and redirect tables, each collection's release version and routing tables, and
-the deprecated ansible.module_utils imports its module/action payloads make
-(scripts/gen_builtin_runtime_data.py, scripts/gen_collection_runtime_data.py).
-Those generators are development tooling; the shipped binary reads neither an
-ansible-core nor a collections installation.
+src/krikri/collection_runtime_data.cr are checked-in generated tables captured at
+development time from a pinned ansible-core release and a pinned collection set -
+the builtin module name and redirect tables, each collection's release version
+and routing tables, and the deprecated ansible.module_utils imports its
+module/action payloads make (scripts/gen_builtin_runtime_data.py,
+scripts/gen_collection_runtime_data.py). The other checked-in generated data
+files are src/krikri/ansible_config_definitions_data.cr,
+ansible_plugin_config_definitions_data.cr, python_identifier_data.cr and
+unicode_names_data.cr (scripts/gen_ansible_config_definitions.py,
+gen_python_identifier_data.py, gen_unicode_names_data.py). Those generators are
+development tooling; the shipped binary reads neither an ansible-core nor a
+collections installation.
 
 Third-party libraries
 ---------------------
-Crystal shard dependencies keep their own licenses (MIT or BSD-3-Clause at the
-time of writing); see shard.yml and lib/.
+Crystal shard dependencies keep their own licenses (MIT, ISC or BSD-3-Clause at
+the time of writing, with an Apache-2.0 license alongside MIT in
+krikri-aws-ssm); see shard.yml and lib/.
 
 krikri-docker (github.com/weirdbricks/krikri-docker) is a fork of
 marghidanu/docr (github.com/marghidanu/docr), MIT licensed, Copyright (c) 2021

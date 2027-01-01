@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-krikri is under rapid development (0.9.x, auto-tagged). Only the latest
+krikri is at version 1.0.0 (auto-tagged from `src/krikri/version.cr`). Only the latest
 release receives security fixes.
 
 | Version        | Supported |

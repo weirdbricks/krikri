@@ -37,8 +37,9 @@ Units: every hand-written production file, plus `scripts/*.{cr,py,sh}`,
 `testing/**/*.{cr,py,sh}`, `test/unit/*.cr`, `test/integration/*.cr`,
 `test/lint/*.cr`, every `test/integration/divergence_cases/*.cr`, every
 `test/fixtures/divergence/<case>/` directory (except `live/`), and each
-non-comment row of `test/fixtures/divergence/live/cases.txt` (keyed by
-`cases.txt#<issue>`, with a `#2` occurrence suffix for duplicate issue numbers).
+non-comment row of `test/fixtures/divergence/live/cases.txt` (unit id
+`test/fixtures/divergence/live/cases.txt#<key>`, where the key is the issue number plus a `#2`
+occurrence suffix for duplicate issue numbers).
 
 Explicit ignore list (regenerated or vendored, never hand-audited here):
 
@@ -129,11 +130,13 @@ round. Never rewrite `expected.out` to match krikri.
 
 - argv/shell construction: `src/krikri/shell.cr`, `batch_script.cr`,
   `plugin_helpers/script_command_line.cr`, `raw_command_runner.cr`;
-- secret masking / `no_log`: `url_mask.cr`, `heuristic_log_sanitize.cr`,
-  `result_display.cr`;
+- secret masking / `no_log`: `src/krikri/plugin_helpers/url_mask.cr`,
+  `src/krikri/plugin_helpers/heuristic_log_sanitize.cr`,
+  `src/krikri/task_executor/result_display.cr`;
 - file mode/umask and atomic move: `base_plugin.cr`, `remote_staging.cr`,
   `local_tmp.cr`;
-- TLS verification: `plugin_helpers/tls_backend.cr`, `strict_utf8_response.cr`;
+- TLS verification: `plugin_helpers/tls_backend.cr`,
+  `plugin_helpers/strict_utf8_response.cr`;
 - vault/credential handling: `vault.cr`, `aws_secret_lookup.cr`,
   `ssh_manager.cr`, `ssm_transport.cr`;
 - credential-shaped strings over the whole tree: run the
@@ -148,8 +151,8 @@ round. Never rewrite `expected.out` to match krikri.
    in `.github/workflows/ci.yml` run (`deps_audit.sh --check`, the five
    `gen_*_data.py --check` generators, `minitest_stats.sh`, and
    `bin/audit_ledger --check`); run the existing harnesses
-   (`testing/lint/parity.py`, `bin/differential_fuzz --differential-fuzz`,
-   `scripts/minitest.sh`); whole-tree secret scan;
+   (`testing/lint/parity.py`, `./build.sh --differential-fuzz` to build
+   `bin/differential_fuzz` then run it, `scripts/minitest.sh`); whole-tree secret scan;
    `bin/audit_argspec_gaps` to seed the plugin ranking.
 2. **Engine core**: `task_executor/`, `variable_substitutor/`,
    `playbook_parser/`, `argspec_validator.cr`, `plugin_manager/`,

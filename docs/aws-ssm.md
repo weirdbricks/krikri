@@ -41,4 +41,6 @@ forwarding) are in
 real target), so `poll:` and a later `async_status:` behave as they do over SSH.
 `synchronize:` works over SSM too: push and pull with real rsync on both ends
 (verified on a real target), as long as the target has `bash` and a writable,
-exec-capable `/var/tmp` for a small uploaded bridge.
+exec-capable `/var/tmp` for a small uploaded bridge. The bridge is built for
+the controller's architecture, so a foreign-arch target fails as an exec-format
+error.

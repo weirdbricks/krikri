@@ -85,7 +85,7 @@ After a fix lands on `main`:
 3. Give the user the command and ask them to send back the new directory:
 
    ```
-   ./bin/krikri-role-tester --auto-mode --queue <queue-file>
+   ../krikri-role-tester/bin/krikri-role-tester --auto-mode --queue <queue-file>
    ```
 
 4. Triage that directory with `triage-round`. The role must come back
@@ -99,5 +99,6 @@ Do this per fix as it lands, not batched at the end.
 
 When a fix is confirmed: check the issue closed (`gh issue view <N>`); if
 `Fixes #N` did not close it, close it with a comment naming the commit.
-Update `ROLES_TESTED.md` rows for the affected roles, in one commit for
-the batch, not per issue.
+There is no `ROLES_TESTED.md` to update any more (removed in the 1.0.0
+release; round history lives in `git log`) — only touch a doc named in
+AGENTS.md's "Docs that must stay in sync" if this batch actually changed it.

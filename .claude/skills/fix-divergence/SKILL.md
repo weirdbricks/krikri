@@ -116,7 +116,7 @@ this sandbox's non-blocking-IO issue with `ansible-playbook`), but never
 skip the check.
 
 1. **Rebase onto current `main` first**, since a sibling fix may have merged
-   while this worktree sat: `git rebase main`. The subagent never touched
+   while this worktree sat: `git rebase main`. Crush never touched
    `src/krikri/version.cr` (see step 2), so this shouldn't conflict; if it
    somehow does, take `main`'s value — version changes happen only in
    release commits.
@@ -138,15 +138,19 @@ skip the check.
    instead. The fix is not done until the case (or, only when the repro is
    truly inexpressible in the corpus, a plain regression test) exists and the
    replay test passes.
-5. `scripts/minitest.sh` (full suite, not just the new test file) — the
-   only conditional ones are `test/integration/cli_live_daemon_test.cr`'s docker
-   tests (skip themselves when no Docker/Podman daemon). Anything else
-   failing is real; don't land it.
-6. `ameba` on the changed files — copy the binary in if the worktree doesn't
-   have one (`cp /home/labros/git_work/krikri/bin/ameba <worktree>/bin/ameba`).
-   A finding on a changed line is real; a finding on an unrelated
-   pre-existing line (check by running `ameba` on that same file on `main`)
-   is not your problem.
+5. `scripts/minitest.sh` (full suite, not just the new test file) — many
+   tests self-skip when their environment is unavailable (`skip` sites all
+   over `test/`, e.g. `test/integration/cli_live_daemon_test.cr`'s docker-SDK,
+   MySQL and PostgreSQL fixtures). A failure in a test that ran is real;
+   don't land it.
+6. `ameba` on the changed files — `lib/ameba/bin/ameba` is built, not checked
+   in (`crystal build lib/ameba/bin/ameba.cr -o lib/ameba/bin/ameba`, as
+   `just lint` and CI do; `<worktree>/lib` is a fresh `shards install` from
+   the worktree). Copy the main checkout's binary in if the worktree lacks
+   one (`cp /home/labros/git_work/krikri/lib/ameba/bin/ameba
+   <worktree>/lib/ameba/bin/ameba`). A finding on a changed line is real; a
+   finding on an unrelated pre-existing line (check by running `ameba` on
+   that same file on `main`) is not your problem.
 7. **Re-run the repro yourself**, and where practical, diff it directly
    against `ansible-playbook`'s own output/recap — not just "looks
    plausible." `ansible-playbook` needs a pty to avoid this sandbox's
@@ -160,14 +164,14 @@ happened twice in one session. After any amend, verify with `git show
 HEAD:<file>` that the committed content actually matches what's on disk,
 not just what you intended.
 
-No version bump at this stage — the subagent's commit doesn't touch
+No version bump at this stage — the fix commit doesn't touch
 `src/krikri/version.cr` at all (see step 2). Version bumps happen only in
 release commits.
 
 Push: `git push -u origin crush/mismatch-<role-slug>` (or
 `--force-with-lease` if amending after an earlier push, e.g. post-rebase).
 
-## 5. Merge to main (this is on you, not the subagent)
+## 5. Merge to main (this is on you, not Crush)
 
 Do not bump the version here — version bumps happen only in release
 commits (see AGENTS.md's "Versioning and releases"). Merge the fix as-is:
@@ -189,10 +193,18 @@ Then clean up: `git worktree remove <path> --force`,
 ## 6. Documentation (batch this, don't do it per-role)
 
 Once ALL roles from a round's triage are either fixed or dispositioned
-(missing module / broken upstream / not-yet-root-caused), update
-`ROLES_TESTED.md` together in one commit — not one
-commit per role. See AGENTS.md's own note on this: `ROLES_TESTED.md`'s
-row for an already-documented divergent role updates from "not yet
-root-caused" to the actual root cause + fix commit, and
-the fixing commit says `Fixes #N` for the matching GitHub issue (file
-one first if none exists); no narrative is written.
+(missing module / broken upstream / not-yet-root-caused), sync the docs
+AGENTS.md's "Docs that must stay in sync" section names, together in one
+commit — not one commit per role (touch only what the batch changed):
+
+- **GitHub issues** — one per root cause, closed by the fixing commit's
+  `Fixes #N` (file one first if none exists).
+- `test/fixtures/divergence/` — the `<issue>-<slug>/` corpus case for each
+  fix, or a `live/cases.txt` entry when the repro can only run on a real host.
+- `KNOWN_MISSING.md` — only when a deliberate limit was decided.
+- `audit_ledger.tsv` — `bin/audit_ledger --sync`/`--check` if files were
+  added or removed.
+- `README.md` — only when current-state behaviour or the version badge
+  changed; never round history or a changelog.
+
+No per-round narrative is written anywhere; `git log` is the record.

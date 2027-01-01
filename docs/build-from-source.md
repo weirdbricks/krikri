@@ -2,8 +2,9 @@
 
 ## Build from source
 
-Crystal is only needed to *build* from source (the Homebrew tap above ships
-prebuilt binaries). The `ssh` CLI on `PATH` is needed for remote targets -
+Crystal is only needed to *build* from source (the
+[Homebrew tap](../README.md#install-via-homebrew-prebuilt-binaries)
+ships prebuilt binaries). The `ssh` CLI on `PATH` is needed for remote targets -
 SSH goes through native `ssh`/`ControlMaster`, not a bundled library.
 
 ```bash
@@ -45,13 +46,17 @@ module and compares both engines on them in fresh containers.
 
 ## Cross-architecture targets
 
-Module binaries are compiled for the controller's CPU architecture. For a
-different-arch target (an x86_64 controller managing a Raspberry Pi, say), run
-`./build.sh` on a machine of that architecture and copy the resulting
-`bin/plugins/` directory next to `krikri-playbook` as `plugins-<arch>/`.
-Without it, the run fails immediately with those instructions, before uploading
-anything the target could not execute. External plugins use the same key in
-their own `plugins-<key>/` subdirectories.
+Module binaries are compiled for the controller's platform. For a target on
+a different platform (a different CPU architecture, or a different OS on the
+same architecture), run `./build.sh` on a machine of the target's platform and
+copy the resulting `bin/plugins/` directory next to `krikri-playbook` as
+`plugins-<key>/`: `plugins-<arch>/` when the target runs the controller's own
+OS (an x86_64 Linux controller managing an aarch64 Linux target:
+`plugins-aarch64/`), or `plugins-<os>-<arch>/` when it runs a different OS (an
+arm64 macOS controller managing an aarch64 Linux target:
+`plugins-linux-aarch64/`). Without it, the run fails immediately with those
+instructions, before uploading anything the target could not execute. External
+plugins use the same key in their own `plugins-<key>/` subdirectories.
 
 ## Contributing
 

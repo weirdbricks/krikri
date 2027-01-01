@@ -1,6 +1,6 @@
 # Key-order probe roles
 
-Probe roles for the `krikri-role-tester keyorder` subcommand (being added to
+Probe roles for the `krikri-role-tester keyorder` subcommand (in
 `../krikri-role-tester`): they run against a real Atlantic.net Ubuntu 22.04
 VM with both `ansible-core` (2.19.11) and krikri-playbook, and capture
 **the order of top-level keys in each module's registered result**.
@@ -44,8 +44,8 @@ a failure run.
 
 ## Roles and the module -> role map
 
-All run as root on a fresh Atlantic.net VM - Ubuntu 22.04 for the first
-five roles, Rocky Linux 9 for `kop_rocky` (see its row).
+All run as root on a fresh Atlantic.net VM - Ubuntu 22.04 except `kop_rocky`
+(Rocky Linux 9; see its row).
 
 | Role | Modules probed | Notes |
 |---|---|---|
@@ -60,6 +60,9 @@ five roles, Rocky Linux 9 for `kop_rocky` (see its row).
 | `kop_ufw_active` | `community.general.ufw` with `state: enabled` combined with a rule / default / logging in one task | Ubuntu 22.04; ENABLES ufw (unlike `kop_firewall`), so it adds `allow 22/tcp` first and does `ufw --force reset` before and after. Found (round 999010/999020): krikri ran only `ufw -f enable` and dropped the rule/default/logging commands Ansible runs after it |
 | `kop_iptables` | `ansible.builtin.iptables` with real mutation | Ubuntu 22.04; every rule lives in a custom chain `KOP_TEST` created/deleted via `chain_management`; INPUT/OUTPUT/FORWARD and all policies are never touched and no rule involves port 22, so SSH cannot be locked out; flush + chain delete also run in `always:` teardown. Probes chain create/create-again/append/append-again (with `comment:`)/`tcp_flags`+`match` rule/check-mode append/delete/nonexistent-jump-target failure/flush/chain delete. First iptables coverage in the keyorder probes - earlier roles only touch the firewall stack indirectly through ufw |
 | `kop_apt_fail` | `ansible.builtin.apt` mutating failure paths | Ubuntu 22.04; install of a nonexistent package, `bash=0.0.0` pinned nonexistent version, remove of a nonexistent package (ok/no change), `deb:` at a nonexistent path, `state: fixed` on a healthy system (ok), and `update_cache` against a bogus `/etc/apt/sources.list.d/kop-bogus.list` entry dropped by the role and removed again in `always:`. Captures apt's failure-result shapes (KNOWN_MISSING: matched to Ansible's command construction but never verified end-to-end) |
+| `kop_docker_build` | `community.docker.docker_image_build` | Ubuntu 22.04; installs `docker.io` + `python3-docker` + `python3-requests`, then runs fake daemons on unix sockets that answer ping/version and fail every other call (500/404 JSON) to exercise the SDK-error path, then repeats some probes with the real `docker-buildx` plugin installed |
+| `kop_docker_invalidrepo` | `community.docker.docker_image_build` | Ubuntu 22.04; real docker CLI/daemon + static `docker-buildx` plugin; probes scheme-bearing and registry-qualified bad-index names to exercise the `InvalidRepository`/invalid-index wraps |
+| `kop_pg_timeout` | `community.postgresql.postgresql_query`, `community.postgresql.postgresql_db` | Ubuntu 22.04; installs `python3-psycopg2`, starts a TCP listener that accepts the connection but never answers, and probes `connect_params.connect_timeout` vs `PGCONNECT_TIMEOUT` precedence (plus a blackhole address and a `postgresql_db` timeout) |
 | *(not probed)* | krikri's `py_module` runner | **deliberately skipped**: `py_module` is not a Ansible module - it is krikri's transport for role-private custom `library/*.py` modules. Ansible invokes such a module by its own name, so there is no matching `py_module` result shape to diff key order against. |
 
 Note that several of these modules live in collections
@@ -69,11 +72,14 @@ them except the deliberately skipped `py_module` runner).
 
 ## Queueing a round
 
-Queue file: `queue.txt` in this directory. Queue files take absolute paths,
-so the five lines use the `$KRIKRI_ROOT` placeholder (expanded to this repo
-checkout's root by the runner; if the `keyorder` runner has no expansion
-yet, `sed "s|\$KRIKRI_ROOT|$KRIKRI_ROOT|g" queue.txt > /tmp/kop_queue.txt`
-first):
+Queue file: `queue.txt` in this directory. Queue files take absolute paths
+and `krikri-role-tester` does not expand environment placeholders, so the
+queue files here spell this repo checkout's root as `$KRIKRI_ROOT`. Expand it
+first (`KRIKRI_ROOT` set to the checkout root):
+
+```
+sed "s|\$KRIKRI_ROOT|$KRIKRI_ROOT|g" testing/keyorder_probes/queue.txt > /tmp/kop_queue.txt
+```
 
 ```
 local:$KRIKRI_ROOT/testing/keyorder_probes/kop_accounts
@@ -87,12 +93,12 @@ Run it (Atlantic.net only, keep inside the account's 22-concurrent-host
 budget shared with any other running batches):
 
 ```
-bin/krikri-role-tester run testing/keyorder_probes/queue.txt \
+../krikri-role-tester/bin/krikri-role-tester run /tmp/kop_queue.txt \
   --backend atlantic --os ubuntu --atlantic-hosts N \
   --results-dir ~/scratch/krt-results --round-start <N>
 ```
 
-The `local:` queue form and the `keyorder` subcommand are being added to
+Both the `local:` queue form and the `keyorder` subcommand are implemented in
 `../krikri-role-tester`; see its README there.
 
 ### Rocky Linux 9 round (`kop_rocky`)
@@ -105,10 +111,11 @@ the line (the rest of this directory targets Ubuntu):
 local:$KRIKRI_ROOT/testing/keyorder_probes/kop_rocky atlantic rocky
 ```
 
-Run it the same way, with `--os rocky`:
+Expand it the same way (`sed ... queue_rocky.txt > /tmp/kop_queue_rocky.txt`)
+and run it with `--os rocky`:
 
 ```
-bin/krikri-role-tester run testing/keyorder_probes/queue_rocky.txt \
+../krikri-role-tester/bin/krikri-role-tester run /tmp/kop_queue_rocky.txt \
   --backend atlantic --os rocky --atlantic-hosts N \
   --results-dir ~/scratch/krt-results --round-start <N>
 ```
@@ -119,20 +126,21 @@ the whole set. `queue_misc2.txt` currently holds just the `kop_misc2` line:
 local:$KRIKRI_ROOT/testing/keyorder_probes/kop_misc2
 ```
 
-Run it the same way as `queue.txt` above (`bin/krikri-role-tester run
-testing/keyorder_probes/queue_misc2.txt --backend atlantic ...`).
+Run it the same way as `queue.txt` above (expand with `sed` first, then
+`../krikri-role-tester/bin/krikri-role-tester run /tmp/kop_queue_misc2.txt --backend atlantic ...`).
 
-`queue_ufw_active.txt`, `queue_docker.txt`,
-`queue_iptables.txt` and `queue_apt_fail.txt` follow the same one-role-per-file
-pattern for `kop_ufw_active`, `kop_docker`, `kop_iptables` and
-`kop_apt_fail` respectively (one `local:$KRIKRI_ROOT/...` line each, same
-run command shape).
+`queue_ufw_active.txt`, `queue_docker.txt`, `queue_docker_build.txt`,
+`queue_iptables.txt`, `queue_apt_fail.txt` and `queue_pg_timeout.txt` follow
+the same one-role-per-file pattern for `kop_ufw_active`, `kop_docker`,
+`kop_docker_build`, `kop_iptables`, `kop_apt_fail` and `kop_pg_timeout`
+respectively (one `local:$KRIKRI_ROOT/...` line each, same expand-then-run
+command shape). `kop_docker_invalidrepo` has no dedicated queue file.
 
 ## Local validation status
 
 Validated locally on the dev laptop (no root, no real kernel):
 
-- `ansible-playbook --syntax-check` (2.19.11) over all roles via
+- `ansible-playbook --syntax-check` (2.19.11) over the roles listed in
   `syntax_check.yml` - pass.
 - krikri-playbook parse/syntax check (`--syntax-check` and `--list-tasks`)
   over the same wrapper - pass, task list matches Ansible. (krikri's
@@ -202,19 +210,23 @@ what the Atlantic.net round provides):
 ## Files
 
 - `kop_*/tasks/main.yml` - the probe roles.
-- `roles/` - symlinks to the roles (both ansible-playbook and
-  krikri-playbook resolve roles next to the playbook, so the wrapper
-  playbooks need no `ANSIBLE_ROLES_PATH`).
-- `syntax_check.yml` - wrapper for `--syntax-check`/`--list-tasks` over all
-  roles (currently the nine Ubuntu/Rocky probe roles; `kop_docker` and
-  `kop_ufw_active` are not listed yet - pre-existing gap, noted here so it
-  does not look like a new omission).
+- `roles/` - symlinks to the nine roles listed in `syntax_check.yml` (both
+  ansible-playbook and krikri-playbook resolve roles next to the playbook, so
+  the wrapper playbooks need no `ANSIBLE_ROLES_PATH`).
+- `syntax_check.yml` - wrapper for `--syntax-check`/`--list-tasks` over
+  `kop_accounts`, `kop_kernel`, `kop_firewall`, `kop_storage`,
+  `kop_pkg_misc`, `kop_rocky`, `kop_misc2`, `kop_iptables` and
+  `kop_apt_fail`; `kop_docker`, `kop_ufw_active`, `kop_docker_build`,
+  `kop_docker_invalidrepo` and `kop_pg_timeout` are not listed there.
 - `smoke_wrapper.yml` + `smoke_inside.sh` - rootless-podman smoke test for
   the container-safe roles (containers named `km-probes-*`, removed after
   the run).
 - `queue.txt` - the five `local:` queue lines for `krikri-role-tester run`.
 - `queue_rocky.txt` - the `local:` queue line for the Rocky Linux 9
   `kop_rocky` round (backend/OS suffix: `atlantic rocky`).
+- `queue_ufw_active.txt`, `queue_docker.txt`, `queue_docker_build.txt`,
+  `queue_iptables.txt`, `queue_apt_fail.txt`, `queue_pg_timeout.txt` -
+  one-role queue files for their same-named roles.
 - `queue_misc2.txt` - queue file holding only the `kop_misc2` role (see
   "Queueing a round" above).
 - `kop_misc2/smoke_wrapper.yml` + `kop_misc2/smoke_inside.sh` - rootless-
