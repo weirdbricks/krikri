@@ -224,6 +224,48 @@ describe "template plugin param coverage" do
       delete_files(src, dest, playbook)
     end
 
+    it "normalizes raw newlines inside string literals but keeps escaped ones (issue #3914)" do
+      raw_src = tmp_path("nl_raw_lit.j2")
+      raw_dest = tmp_path("nl_raw_lit.out")
+      esc_src = tmp_path("nl_esc_lit.j2")
+      esc_dest = tmp_path("nl_esc_lit.out")
+      bs_src = tmp_path("nl_bs_lit.j2")
+      bs_dest = tmp_path("nl_bs_lit.out")
+      File.write(raw_src, "{{ \"a\nb\" }}\n")
+      File.write(esc_src, "{{ \"a\\nb\" }}\n")
+      File.write(bs_src, "{{ \"a\\\nb\" }}\n")
+      playbook = File.tempname("template-literal-newline-spec", ".yml")
+      File.write(playbook, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: raw
+              ansible.builtin.template:
+                src: #{raw_src}
+                dest: #{raw_dest}
+                newline_sequence: "\\r\\n"
+            - name: escaped
+              ansible.builtin.template:
+                src: #{esc_src}
+                dest: #{esc_dest}
+                newline_sequence: "\\r\\n"
+            - name: backslash newline
+              ansible.builtin.template:
+                src: #{bs_src}
+                dest: #{bs_dest}
+                newline_sequence: "\\r\\n"
+        YAML
+
+      run_playbook(playbook)
+
+      File.read(raw_dest).must_equal("a\r\nb\r\n")
+      File.read(esc_dest).must_equal("a\nb\r\n")
+      File.read(bs_dest).must_equal("a\\\r\nb\r\n")
+    ensure
+      delete_files(raw_src, raw_dest, esc_src, esc_dest, bs_src, bs_dest, playbook)
+    end
+
     it "leaves a source with no template syntax untouched (issue #1072)" do
       # Verified against ansible-core 2.21.6 (issue #1072): a source with
       # neither a `#jinja2:` header nor a variable/block/comment marker is
