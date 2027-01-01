@@ -22,6 +22,36 @@ describe Krikri::VariableSubstitutor::FilterCore do
     core.pow(JSON::Any.new(10_i64), JSON::Any.new(-1000_i64)).must_equal(0.0)
   end
 
+  # issue #3897: CPython's math_pow returns IEEE specials directly for
+  # non-finite operands instead of applying the finite**finite checks.
+  it "pow returns IEEE specials for non-finite operands" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    inf = JSON::Any.new(Float64::INFINITY)
+    neg_inf = JSON::Any.new(-Float64::INFINITY)
+    nan = JSON::Any.new(Float64::NAN)
+
+    core.pow(JSON::Any.new(2.0), inf).must_equal(Float64::INFINITY)
+    core.pow(JSON::Any.new(-2.0), neg_inf).must_equal(0.0)
+    core.pow(inf, JSON::Any.new(0_i64)).must_equal(1.0)
+    core.pow(JSON::Any.new(1.0), nan).must_equal(1.0)
+    core.pow(nan, JSON::Any.new(0_i64)).must_equal(1.0)
+    core.pow(JSON::Any.new(0.5), neg_inf).must_equal(Float64::INFINITY)
+    core.pow(neg_inf, JSON::Any.new(-1_i64)).must_equal(-0.0)
+    Math.copysign(1.0, core.pow(neg_inf, JSON::Any.new(-1_i64))).must_equal(-1.0)
+    core.pow(nan, JSON::Any.new(2_i64)).nan?.must_equal(true)
+    core.pow(JSON::Any.new(2.0), nan).nan?.must_equal(true)
+
+    assert_raises_message(Exception, "math domain error") do
+      core.pow(JSON::Any.new(-2.0), JSON::Any.new(0.5))
+    end
+    assert_raises_message(Exception, "math domain error") do
+      core.pow(JSON::Any.new(0.0), JSON::Any.new(-1.0))
+    end
+    assert_raises_message(Exception, "math range error") do
+      core.pow(JSON::Any.new(10.0), JSON::Any.new(400.0))
+    end
+  end
+
   # issue #3556: LooseVersion.parse keeps unmatched spans as string
   # components (Python's re.split capturing group), so a leading control
   # character, newline, uppercase letter or space meets the leading int of

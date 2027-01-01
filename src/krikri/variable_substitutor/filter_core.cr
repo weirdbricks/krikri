@@ -2783,16 +2783,50 @@ module Krikri
       def self.pow(value : JSON::Any, exponent : JSON::Any) : Float64
         num = real_number(value, "pow")
         exp = real_number(exponent, "pow")
-        if num == 0.0 && exp < 0.0
-          raise "math domain error"
-        end
-        if num < 0.0 && exp != exp.trunc
-          raise "math domain error"
-        end
+        return pow_non_finite(num, exp) unless num.finite? && exp.finite?
+
         result = num ** exp
-        # CPython's math.pow raises OverflowError rather than returning inf.
-        raise "math range error" if result.infinite?
+        # CPython's math_pow only applies the libm range/domain checks to
+        # finite**finite; non-finite operands return IEEE specials directly
+        # (real 2.21.6: 2.0 | pow(inf) -> Infinity, -2.0 | pow(-inf) -> 0.0).
+        if result.nan?
+          raise "math domain error"
+        elsif result.infinite?
+          raise(num == 0.0 ? "math domain error" : "math range error")
+        end
         result
+      end
+
+      private def self.pow_non_finite(num : Float64, exp : Float64) : Float64
+        return exp == 0.0 ? 1.0 : num if num.nan?
+        return num == 1.0 ? 1.0 : exp if exp.nan?
+        num.infinite? ? pow_infinite_base(num, exp) : pow_infinite_exponent(num, exp)
+      end
+
+      private def self.pow_infinite_base(num : Float64, exp : Float64) : Float64
+        if exp > 0.0
+          odd_exponent?(exp) ? num : num.abs
+        elsif exp == 0.0
+          1.0
+        else
+          odd_exponent?(exp) ? Math.copysign(0.0, num) : 0.0
+        end
+      end
+
+      private def self.pow_infinite_exponent(num : Float64, exp : Float64) : Float64
+        if num.abs == 1.0
+          1.0
+        elsif exp > 0.0 && num.abs > 1.0
+          exp
+        elsif exp < 0.0 && num.abs < 1.0
+          -exp
+        else
+          0.0
+        end
+      end
+
+      private def self.odd_exponent?(exp : Float64) : Bool
+        exp.finite? && exp.abs % 2.0 == 1.0
       end
 
       # Numeric coercion for list_mergeby's sorting key (numbers stay
