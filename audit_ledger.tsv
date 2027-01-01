@@ -2541,6 +2541,7 @@ test/fixtures/divergence/3911-template-internal-params/	divergence-case	corpus:3
 test/fixtures/divergence/3912-ansible-managed-str/	divergence-case	corpus:3912-ansible-managed-str	pending	-	-	-	-	-
 test/fixtures/divergence/3913-newline-mark-escaping/	divergence-case	corpus:3913-newline-mark-escaping	pending	-	-	-	-	-
 test/fixtures/divergence/3914-literal-newline-normalization/	divergence-case	corpus:3914-literal-newline-normalization	pending	-	-	-	-	-
+test/fixtures/divergence/3915-line-statement-prefix/	divergence-case	corpus:3915-line-statement-prefix	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4673,6 +4674,7 @@ test/integration/divergence_cases/3911-template-internal-params.cr	divergence-ca
 test/integration/divergence_cases/3912-ansible-managed-str.cr	divergence-case	corpus:3912-ansible-managed-str	pending	-	-	-	-	-
 test/integration/divergence_cases/3913-newline-mark-escaping.cr	divergence-case	corpus:3913-newline-mark-escaping	pending	-	-	-	-	-
 test/integration/divergence_cases/3914-literal-newline-normalization.cr	divergence-case	corpus:3914-literal-newline-normalization	pending	-	-	-	-	-
+test/integration/divergence_cases/3915-line-statement-prefix.cr	divergence-case	corpus:3915-line-statement-prefix	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

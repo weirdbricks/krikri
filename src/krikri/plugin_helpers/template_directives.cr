@@ -190,6 +190,24 @@ module Krikri
         end
       end
 
+      # Jinja2's line_statement_prefix / line_comment_prefix prose is lexed
+      # by the Jinja combiner: ansible overlays both TemplateOverrides
+      # fields onto its Jinja environment, so a `#jinja2:` header naming a
+      # prefix makes `# for ...` lines real statements. krikri-jinja's
+      # LexerOptions has no such fields, so rewrite the prefixed lines into
+      # the ordinary block/comment syntax it does understand before parsing.
+      def self.apply_line_prefixes(content : String, directive : Directive,
+                                   options : KrikriJinja::LexerOptions) : String
+        statement_prefix = prefix_or_nil(directive.line_statement_prefix)
+        comment_prefix = prefix_or_nil(directive.line_comment_prefix)
+        return content unless statement_prefix || comment_prefix
+        LinePrefixRewriter.new(content, statement_prefix, comment_prefix, options).rewrite
+      end
+
+      private def self.prefix_or_nil(prefix : String?) : String?
+        prefix && !prefix.empty? ? prefix : nil
+      end
+
       # The mutable overlay the header is merged into before building
       # KrikriJinja::LexerOptions.
       private struct ResolvedLexerOptions
@@ -380,6 +398,245 @@ module Krikri
       private def self.float_literal?(raw : String) : Bool
         raw.matches?(/\A[+-]?(\d+\.\d*|\.\d+)([eE][+-]?\d+)?\z/) ||
           raw.matches?(/\A[+-]?\d+[eE][+-]?\d+\z/)
+      end
+
+      # One root-level opener candidate at the current scan position.
+      private struct LinePrefixMatch
+        getter kind : Symbol
+        getter length : Int32
+        getter priority : Int32
+        getter opener : String
+        getter body_start : Int32
+        getter marker : Char?
+
+        def initialize(@kind : Symbol, @length : Int32, @priority : Int32,
+                       @opener : String, @body_start : Int32, @marker : Char? = nil)
+        end
+      end
+
+      # Walks a template at root level and rewrites line-prefixed syntax,
+      # leaving ordinary tags and raw blocks byte-for-byte intact. Mirrors
+      # Jinja2's lexer rules: a line statement starts at a line beginning
+      # after optional spaces/tabs/vertical-tab, and consumes all trailing
+      # whitespace (including following blank lines); a line comment starts
+      # at a line beginning or after a non-whitespace character, consumes
+      # its optional horizontal indent and text, and leaves the newline.
+      private class LinePrefixRewriter
+        @content : String
+        @statement_prefix : String?
+        @comment_prefix : String?
+        @options : KrikriJinja::LexerOptions
+
+        def initialize(@content : String, @statement_prefix : String?,
+                       @comment_prefix : String?, @options : KrikriJinja::LexerOptions)
+        end
+
+        def rewrite : String
+          io = String::Builder.new
+          i = 0
+          while i < @content.size
+            if match = match_at(i)
+              i = apply(match, io, i)
+            else
+              io << @content[i]
+              i += 1
+            end
+          end
+          io.to_s
+        end
+
+        private def match_at(i : Int32) : LinePrefixMatch?
+          matches = [] of LinePrefixMatch
+          if tag = tag_match_at(i)
+            matches << tag
+          end
+          if statement = statement_match_at(i)
+            matches << statement
+          end
+          if comment = comment_match_at(i)
+            matches << comment
+          end
+          matches.max_by? { |match| {match.length, match.priority} }
+        end
+
+        # Jinja sorts its root regex alternatives by configured opener length
+        # (descending) then token name, so keep the same tie-break.
+        private def tag_match_at(i : Int32) : LinePrefixMatch?
+          matches = [] of LinePrefixMatch
+          add_tag_match(matches, i, @options.var_start, :var, 5)
+          add_tag_match(matches, i, @options.block_start, :block, 1)
+          add_tag_match(matches, i, @options.comment_start, :comment, 2)
+          matches.max_by? { |match| {match.length, match.priority} }
+        end
+
+        private def add_tag_match(matches : Array(LinePrefixMatch), i : Int32,
+                                  opener : String, kind : Symbol, priority : Int32) : Nil
+          return if opener.empty?
+          return unless @content[i, opener.size]? == opener
+          body_start = i + opener.size
+          if (ch = @content[body_start]?) && (ch == '-' || ch == '+')
+            body_start += 1
+          end
+          matches << LinePrefixMatch.new(kind, opener.size, priority, opener, body_start)
+        end
+
+        private def statement_match_at(i : Int32) : LinePrefixMatch?
+          return nil unless (prefix = @statement_prefix) && line_start?(i)
+          j = i
+          while (ch = @content[j]?) && (ch == ' ' || ch == '\t' || ch == '\v')
+            j += 1
+          end
+          return nil unless @content[j, prefix.size]? == prefix
+          k = j + prefix.size
+          marker : Char? = nil
+          if (ch = @content[k]?) && (ch == '-' || ch == '+')
+            marker = ch
+            k += 1
+          end
+          LinePrefixMatch.new(:line_statement, prefix.size, 4, prefix, k, marker)
+        end
+
+        private def comment_match_at(i : Int32) : LinePrefixMatch?
+          return nil unless (prefix = @comment_prefix) && comment_anchor?(i)
+          j = i
+          while (ch = @content[j]?) && ch.whitespace? && ch != '\r' && ch != '\n'
+            j += 1
+          end
+          return nil unless @content[j, prefix.size]? == prefix
+          LinePrefixMatch.new(:line_comment, prefix.size, 3, prefix, j + prefix.size)
+        end
+
+        private def line_start?(i : Int32) : Bool
+          return true if i.zero?
+          prev = @content[i - 1]?
+          prev == '\n' || prev == '\r'
+        end
+
+        private def comment_anchor?(i : Int32) : Bool
+          return true if line_start?(i)
+          prev = @content[i - 1]?
+          prev ? !prev.whitespace? : true
+        end
+
+        private def apply(match : LinePrefixMatch, io : String::Builder, i : Int32) : Int32
+          case match.kind
+          when :line_statement then apply_line_statement(match, io)
+          when :line_comment   then apply_line_comment(match)
+          else                      apply_tag(match, io, i)
+          end
+        end
+
+        # Jinja's line-statement end rule consumes `\s*(\n|$)` greedily, so
+        # emitted output drops the whole line ending and any blank lines after.
+        private def apply_line_statement(match : LinePrefixMatch, io : String::Builder) : Int32
+          line_end = line_end_from(match.body_start)
+          body = @content[match.body_start...line_end]
+          io << @options.block_start
+          if marker = match.marker
+            io << marker
+          end
+          io << body
+          # Line statements consume their own trailing whitespace above; `+`
+          # stops trim_blocks from also eating a newline produced by the next
+          # line (e.g. the surviving newline of a line comment).
+          io << " +"
+          io << @options.block_end
+          consume_whitespace_from(line_end)
+        end
+
+        private def apply_line_comment(match : LinePrefixMatch) : Int32
+          line_end_from(match.body_start)
+        end
+
+        private def apply_tag(match : LinePrefixMatch, io : String::Builder, i : Int32) : Int32
+          close_idx, right_strip, plus_right = scan_tag(match)
+          unless close_idx
+            io << @content[i..]
+            return @content.size
+          end
+          tag_end = right_strip ? close_idx + 1 + closer_for(match.opener).size : close_idx + closer_for(match.opener).size
+          if match.kind == :block && raw_tag_word?(tag_body(match, close_idx, plus_right), "raw")
+            return apply_raw_block(io, i, tag_end)
+          end
+          after = right_strip ? consume_whitespace_from(tag_end) : tag_end
+          io << @content[i...after]
+          after
+        end
+
+        private def scan_tag(match : LinePrefixMatch)
+          closer = closer_for(match.opener)
+          comment = match.kind == :comment
+          KrikriJinja::Lexer.scan_tag_end(@content, match.body_start, closer, comment)
+        end
+
+        private def tag_body(match : LinePrefixMatch, close_idx : Int32, plus_right : Bool) : String
+          body = @content[match.body_start...close_idx]
+          plus_right && body.ends_with?('+') ? body.rchop : body
+        end
+
+        private def closer_for(opener : String) : String
+          if opener == @options.var_start
+            @options.var_end
+          elsif opener == @options.block_start
+            @options.block_end
+          else
+            @options.comment_end
+          end
+        end
+
+        private def raw_tag_word?(body : String, word : String) : Bool
+          body.strip.gsub(/[-\s]/, "") == word
+        end
+
+        private def apply_raw_block(io : String::Builder, i : Int32, opener_end : Int32) : Int32
+          found = raw_block_end(opener_end)
+          unless found
+            io << @content[i..]
+            return @content.size
+          end
+          raw_end, end_right_strip = found
+          after = end_right_strip ? consume_whitespace_from(raw_end) : raw_end
+          io << @content[i...after]
+          after
+        end
+
+        private def raw_block_end(from : Int32) : {Int32, Bool}?
+          p = from
+          while open = @content.index(@options.block_start, p)
+            body_start = open + @options.block_start.size
+            if (ch = @content[body_start]?) && (ch == '-' || ch == '+')
+              body_start += 1
+            end
+            close_idx, right_strip, plus_right = begin
+              KrikriJinja::Lexer.scan_tag_end(@content, body_start, @options.block_end)
+            end
+            return nil unless close_idx
+            tag_end = right_strip ? close_idx + 1 + @options.block_end.size : close_idx + @options.block_end.size
+            body = @content[body_start...close_idx]
+            body = body.rchop if plus_right && body.ends_with?('+')
+            return {tag_end, right_strip} if raw_tag_word?(body, "endraw")
+            p = tag_end
+          end
+          nil
+        end
+
+        private def line_end_from(pos : Int32) : Int32
+          p = pos
+          while p < @content.size
+            ch = @content[p]
+            break if ch == '\n' || ch == '\r'
+            p += 1
+          end
+          p
+        end
+
+        private def consume_whitespace_from(pos : Int32) : Int32
+          p = pos
+          while (ch = @content[p]?) && ch.whitespace?
+            p += 1
+          end
+          p
+        end
       end
     end
   end

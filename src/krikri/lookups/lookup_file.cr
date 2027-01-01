@@ -272,6 +272,7 @@ module Krikri
           rescue ex : PluginHelpers::TemplateDirectives::Error
             raise PythonLookupRunner::LookupError.new(TemplateSyntaxErrorText.wrap(ex.message || ""))
           end
+          template_content = PluginHelpers::TemplateDirectives.apply_line_prefixes(template_content, directive, lexer_options)
 
           # Metadata vars generate_ansible_template_vars adds for the
           # looked-up file (path/fullpath/host/uid/mtime/run_date/destpath and
