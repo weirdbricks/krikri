@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [log and pow propagate NaN #3898] *****************************************
+ok: [localhost] => {
+    "msg": [
+        NaN,
+        NaN,
+        NaN,
+        NaN
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
