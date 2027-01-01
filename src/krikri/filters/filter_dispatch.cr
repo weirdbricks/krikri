@@ -2042,40 +2042,52 @@ module Krikri
           if detail = IpAddrCore.unsupported_kwargs_message(short_name, kwargs.keys)
             raise Krikri::FilterPluginError.new(PluginFailure.message("filter", filter_name, detail), detail)
           end
+          bound = bind_family_options(short_name, value, positional, kwargs)
+          if detail = IpAddrCore.validate_bound_options(bound)
+            raise Krikri::FilterPluginError.new(PluginFailure.message("filter", filter_name, detail), detail)
+          end
           case short_name
           when "ipaddr"
-            IpAddrCore.ipaddr(value, resolved_family_option_text(kwargs, "query", positional[0]?))
+            version = bound["version"]?.try(&.as_i?)
+            version = nil if version == 0
+            alias_name = bound.has_key?("alias") ? family_option_text(bound, "alias") : "ipaddr"
+            IpAddrCore.ipaddr(bound["value"], family_option_text(bound, "query"), version, alias_name)
           when "ipv4"
-            IpAddrCore.ipaddr(value, resolved_family_option_text(kwargs, "query", positional[0]?), 4, "ipv4")
+            IpAddrCore.ipaddr(bound["value"], family_option_text(bound, "query"), 4, "ipv4")
           when "ipv6"
-            IpAddrCore.ipaddr(value, resolved_family_option_text(kwargs, "query", positional[0]?), 6, "ipv6")
+            IpAddrCore.ipaddr(bound["value"], family_option_text(bound, "query"), 6, "ipv6")
           when "ipsubnet"
-            IpAddrCore.ipsubnet(value, resolved_family_option_text(kwargs, "query", positional[0]?), resolved_family_optional_text(kwargs, "index", positional[1]?))
+            IpAddrCore.ipsubnet(bound["value"], family_option_text(bound, "query"),
+              family_option_optional_text(bound, "index"))
           when "ipmath"
-            amount, invalid = resolved_family_int(kwargs, "amount", positional[0]?)
-            raise IpAddrCore::IpError.new("You must pass an integer for arithmetic; #{invalid} is not a valid integer") unless amount
-            IpAddrCore.ipmath(value, amount)
+            amount_arg = bound["amount"]?
+            amount = amount_arg.try(&.as_i?)
+            unless amount
+              shown = amount_arg ? PythonRepr.repr(amount_arg) : "None"
+              raise IpAddrCore::IpError.new("You must pass an integer for arithmetic; #{shown} is not a valid integer")
+            end
+            IpAddrCore.ipmath(bound["value"], amount)
           when "next_nth_usable"
-            offset, _ = resolved_family_int(kwargs, "offset", positional[0]?)
+            offset = bound["offset"]?.try(&.as_i?)
             raise IpAddrCore::IpError.new("Must pass in an integer") unless offset
-            IpAddrCore.next_nth_usable(value, offset)
+            IpAddrCore.next_nth_usable(bound["value"], offset)
           when "previous_nth_usable"
-            offset, _ = resolved_family_int(kwargs, "offset", positional[0]?)
+            offset = bound["offset"]?.try(&.as_i?)
             raise IpAddrCore::IpError.new("Must pass in an integer") unless offset
-            IpAddrCore.previous_nth_usable(value, offset)
+            IpAddrCore.previous_nth_usable(bound["value"], offset)
           when "network_in_network"
-            IpAddrCore.network_in_network(value, kwargs["test"]? || resolve_expression(positional[0]? || ""))
+            IpAddrCore.network_in_network(bound["value"], bound["test"]? || JSON::Any.new(nil))
           when "network_in_usable"
-            IpAddrCore.network_in_usable(value, kwargs["test"]? || resolve_expression(positional[0]? || ""))
+            IpAddrCore.network_in_usable(bound["value"], bound["test"]? || JSON::Any.new(nil))
           when "ip4_hex"
-            IpAddrCore.ip4_hex(value, resolved_family_option_text(kwargs, "delimiter", positional[0]?))
+            IpAddrCore.ip4_hex(bound["arg"], family_option_text(bound, "delimiter"))
           when "nthhost"
             # the query is a string in the plugin's argspec ('7' and 7
             # both work live); the core parses it and returns FALSE for
             # empty/non-integer instead of erroring
-            IpAddrCore.nthhost(value, resolved_family_option_text(kwargs, "query", positional[0]?))
+            IpAddrCore.nthhost(bound["value"], family_option_text(bound, "query"))
           when "ipwrap"
-            IpAddrCore.ipwrap(value, resolved_family_option_text(kwargs, "query", positional[0]?))
+            IpAddrCore.ipwrap(bound["value"], family_option_text(bound, "query"))
           else
             UnknownFilter.raise_error(filter_name)
           end

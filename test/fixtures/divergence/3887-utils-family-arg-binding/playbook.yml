@@ -1,0 +1,13 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: ipaddr value kwarg
+      debug:
+        msg: "{{ '1.2.3.4' | ansible.utils.ipaddr(value='8.8.8.8') }}"
+    - name: ip4_hex arg kwarg
+      debug:
+        msg: "{{ '1.2.3.4' | ansible.utils.ip4_hex(arg='8.8.8.8') }}"
+    - name: ipaddr extra positional
+      debug:
+        msg: "{{ '1.2.3.4' | ansible.utils.ipaddr('address','extra') }}"
+      ignore_errors: true

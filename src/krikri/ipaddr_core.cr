@@ -1,6 +1,7 @@
 require "json"
 require "./param_sentinels"
 require "./plugin_failure"
+require "./python_repr"
 
 # Crystal reimplementation of the `ansible.utils` ipaddr filter family (ipaddr,
 # ipv4, ipv6, ipsubnet, ipmath, next_nth_usable,
@@ -59,6 +60,90 @@ module Krikri
       "nthhost"             => ["query", "value"],
       "ipwrap"              => ["query", "value"],
     }
+
+    # Each installed plugin's `keys = [...]` list (ansible.utils 6.0.0):
+    # the plugin is wrapped in pass_environment, so args[1:] starts with
+    # the piped value and `dict(zip(keys, args[1:]))` binds it to the
+    # first key, subsequent positionals to the remaining keys. ipwrap's
+    # keys list stops at "value", so its positional query is dropped even
+    # though the docstring lists query as an option.
+    POSITIONAL_KEYS = {
+      "ipaddr"              => ["value", "query", "version", "alias"],
+      "ipv4"                => ["value", "query"],
+      "ipv6"                => ["value", "query"],
+      "ipsubnet"            => ["value", "query", "index"],
+      "ipmath"              => ["value", "amount"],
+      "next_nth_usable"     => ["value", "offset"],
+      "previous_nth_usable" => ["value", "offset"],
+      "network_in_network"  => ["value", "test"],
+      "network_in_usable"   => ["value", "test"],
+      "ip4_hex"             => ["arg", "delimiter"],
+      "nthhost"             => ["value", "query"],
+      "ipwrap"              => ["value"],
+    }
+
+    INT_OPTION_NAMES = Set{"version", "index", "amount", "offset"}
+
+    # Mirrors `keys = [...]; data = dict(zip(keys, args[1:]));
+    # data.update(kwargs)`, with kwargs winning over positionals.
+    def bind_options(name : String, value : JSON::Any, positionals : Array(JSON::Any),
+                     kwargs : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+      bound = {} of String => JSON::Any
+      keys = POSITIONAL_KEYS[name]? || return bound
+      bound[keys[0]] = value
+      positionals.each_with_index do |arg, index|
+        key = keys[index + 1]?
+        break unless key
+        bound[key] = arg
+      end
+      kwargs.each { |key, arg| bound[key] = arg }
+      bound
+    end
+
+    # AnsibleArgSpecValidator's integer option conversion: a non-integer
+    # value fails as a one-element Python list of error messages (the
+    # collection raises AnsibleFilterError(errors), whose str() is the
+    # list repr). Rewrites valid options in *bound* to ints.
+    def validate_bound_options(bound : Hash(String, JSON::Any)) : String?
+      messages = [] of String
+      bound.each do |option, raw|
+        next if raw.raw.nil? || !INT_OPTION_NAMES.includes?(option)
+        if converted = coerce_option_int(raw)
+          bound[option] = JSON::Any.new(converted)
+        else
+          kind = option_type_name(raw.raw)
+          messages << "argument '#{option}' is of type #{kind} and we were unable to convert to int: " \
+                      "\"#{PythonRepr.repr(raw)}\" cannot be converted to an int"
+        end
+      end
+      return nil if messages.empty?
+      "[#{messages.map { |message| PythonRepr.string(message) }.join(", ")}]"
+    end
+
+    private def coerce_option_int(raw : JSON::Any) : Int64?
+      case value = raw.raw
+      when Int64   then value
+      when Int32   then value.to_i64
+      when Bool    then value ? 1_i64 : 0_i64
+      when Float64 then value.to_i64 if value.finite? && value == value.trunc
+      when String
+        text = value.strip
+        text.to_i64? if text.matches?(/\A[+-]?\d+\z/)
+      end
+    end
+
+    private def option_type_name(raw : JSON::Any::Type) : String
+      case raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then "int"
+      when Float64 then "float"
+      when String  then Krikri.bigint_digits(raw) ? "int" : "str"
+      when Array   then "list"
+      when Hash    then "dict"
+      else              "object"
+      end
+    end
 
     # The AnsibleFilterError message for any keyword outside *name*'s
     # argspec, or nil when every keyword is a documented option.
