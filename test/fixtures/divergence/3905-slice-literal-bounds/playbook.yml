@@ -1,0 +1,34 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    v: "{{ nope }}"
+    n: 2
+  tasks:
+    - name: literal array slice bounds parse as Python integer literals
+      debug:
+        msg:
+          - "{{ [1,2,3][10000000000000:] }}"
+          - "{{ [1,2,3][0x2:] }}"
+          - "{{ [1,2,3][1_0:] }}"
+    - name: fallback slice hex bound
+      debug:
+        msg: "{{ v[0x1:] }}"
+      ignore_errors: true
+    - name: fallback slice underscore bound
+      debug:
+        msg: "{{ v[1_0:] }}"
+      ignore_errors: true
+    - name: fallback slice huge bound
+      debug:
+        msg: "{{ v[10000000000000:] }}"
+      ignore_errors: true
+    - name: fallback slice variable bound
+      debug:
+        msg: "{{ v[n:] }}"
+      ignore_errors: true
+    - name: fallback slice hex step
+      debug:
+        msg: "{{ v[::0x2] }}"
+      ignore_errors: true

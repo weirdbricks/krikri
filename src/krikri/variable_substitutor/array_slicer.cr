@@ -1,5 +1,7 @@
 require "json"
+require "big"
 require "./quote_scan_state"
+require "./jinja_renderer"
 
 module Krikri
   module VariableSubstitutor
@@ -52,21 +54,82 @@ module Krikri
       # Python parses a non-empty slice bound with __index__; a non-integer
       # bound raises TypeError instead of silently coercing to 0. Empty
       # bounds stay None (the default).
-      private def parse_slice_bound(str : String) : Int32?
+      private def parse_slice_bound(str : String) : BigInt?
         return nil if str.empty?
-        value = str.to_i?
-        raise RenderExpressionError.new(SLICE_INDEX_ERROR) unless value
-        value
+        evaluate_slice_int(str)
       end
 
       # Same contract for the step: empty means 1, a non-integer step is
       # TypeError, and a zero step is ValueError.
-      private def parse_slice_step(str : String) : Int32
-        return 1 if str.empty?
-        step = str.to_i?
-        raise RenderExpressionError.new(SLICE_INDEX_ERROR) unless step
+      private def parse_slice_step(str : String) : BigInt
+        return BigInt.new(1) if str.empty?
+        step = evaluate_slice_int(str)
         raise RenderExpressionError.new(SLICE_ZERO_STEP_ERROR) if step == 0
         step
+      end
+
+      # Slice bounds are Python expressions, not base-10 Int32 text: literal
+      # grammar includes 0x/0o/0b, `_` separators and arbitrary precision
+      # (CPython clamps huge bounds), while variable/arithmetic bounds like
+      # `n` or `1 + 1` evaluate against the task vars first.
+      private def evaluate_slice_int(str : String) : BigInt
+        if literal = parse_python_int_literal(str)
+          return literal
+        end
+        value = begin
+          JinjaRenderer.evaluate_structured(str, @vars, strict: true)
+        rescue ex : KrikriJinja::TemplateError
+          raise RenderExpressionError.new(ex.raw_message)
+        rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+          raise ex
+        end
+        return raise_slice_index_error unless value
+        raw = value.raw
+        case raw
+        when Int64
+          BigInt.new(raw)
+        when Bool
+          BigInt.new(raw ? 1 : 0)
+        else
+          raise_slice_index_error
+        end
+      end
+
+      private def raise_slice_index_error : NoReturn
+        raise RenderExpressionError.new(SLICE_INDEX_ERROR)
+      end
+
+      private def parse_python_int_literal(str : String) : BigInt?
+        text = str.strip
+        return nil if text.empty?
+        sign = 1
+        if text.starts_with?('+') || text.starts_with?('-')
+          sign = -1 if text.starts_with?('-')
+          text = text[1..]
+        end
+        return nil if text.empty?
+        base = 10
+        if text.starts_with?("0x") || text.starts_with?("0X")
+          base = 16
+          text = text[2..]
+        elsif text.starts_with?("0o") || text.starts_with?("0O")
+          base = 8
+          text = text[2..]
+        elsif text.starts_with?("0b") || text.starts_with?("0B")
+          base = 2
+          text = text[2..]
+        end
+        return nil if text.empty?
+        return nil if text.starts_with?('_') && base == 10
+        return nil if text.ends_with?('_') || text.includes?("__")
+        begin
+          cleaned = text.delete('_')
+          return nil if cleaned.empty?
+          value = BigInt.new(cleaned, base)
+          sign < 0 ? -value : value
+        rescue ArgumentError
+          nil
+        end
       end
 
       private def parse_slice_spec(spec : String) : {String, String, String}
@@ -116,7 +179,8 @@ module Krikri
 
       # CPython's PySlice_GetIndicesEx, the index list `x[start:stop:step]`
       # selects over a sequence of *length* items.
-      private def python_slice_indices(length : Int32, start_bound : Int32?, stop_bound : Int32?, step : Int32) : Array(Int32)
+      private def python_slice_indices(length : Int32, start_bound : BigInt?, stop_bound : BigInt?, step_bound : BigInt) : Array(Int32)
+        step = clamp_slice_step(step_bound, length)
         lower = step < 0 ? -1 : 0
         upper = step < 0 ? length - 1 : length
 
@@ -140,10 +204,22 @@ module Krikri
         indices
       end
 
-      private def clamp_slice_bound(value : Int32?, length : Int32, default : Int32, lower : Int32, upper : Int32) : Int32
+      # A step larger than the sequence can still only pick the first index;
+      # clamping its magnitude avoids Int32 overflow in the loop while
+      # preserving CPython's result.
+      private def clamp_slice_step(step : BigInt, length : Int32) : Int32
+        limit = BigInt.new(length.to_i64 + 1)
+        return length + 1 if step > limit
+        return -(length + 1) if step < -limit
+        step.to_i32
+      end
+
+      private def clamp_slice_bound(value : BigInt?, length : Int32, default : Int32, lower : Int32, upper : Int32) : Int32
         return default if value.nil?
-        value += length if value < 0
-        value < lower ? lower : (value > upper ? upper : value)
+        adjusted = value < 0 ? value + length : value
+        return lower if adjusted < lower
+        return upper if adjusted > upper
+        adjusted.to_i32
       end
 
       # The index of the `[` matching the string's final `]` (depth-aware,
