@@ -391,6 +391,20 @@ describe Krikri::IpAddrCore do
       "The filter plugin 'ansible.utils.ipsubnet' failed: ['argument \\'index\\' is of type str and we were unable to convert to int: \"\\'bad\\'\" cannot be converted to an int']")
   end
 
+  it "coerces the family's int options like ansible's argspec validator (issue #3888)" do
+    engine = Krikri::VariableSubstitutor::FilterEngine.new
+    engine.apply(j("1.2.3.4"), "ansible.utils.ipmath('5')").must_equal(j("1.2.3.9"))
+    engine.apply(j("1.2.3.4"), "ansible.utils.ipmath('5.0')").must_equal(j("1.2.3.9"))
+    engine.apply(j("1.2.3.4"), "ansible.utils.ipmath(5.0)").must_equal(j("1.2.3.9"))
+    engine.apply(j("192.168.32.5/24"), "ansible.utils.next_nth_usable('2')").must_equal(j("192.168.32.7"))
+    engine.apply(j("192.168.32.5/24"), "ansible.utils.previous_nth_usable('3')").must_equal(j("192.168.32.2"))
+    ex = assert_raises(Krikri::FilterPluginError) do
+      engine.apply(j("1.2.3.4"), "ansible.utils.ipmath('5.5')")
+    end
+    ex.message.must_equal("The filter plugin 'ansible.utils.ipmath' failed: " \
+                          "['argument \\'amount\\' is of type str and we were unable to convert to int: \"\\'5.5\\'\" cannot be converted to an int']")
+  end
+
   it "rejects unknown keyword arguments like ansible.utils' argspec validator (issue #3799)" do
     engine = Krikri::VariableSubstitutor::FilterEngine.new
     {

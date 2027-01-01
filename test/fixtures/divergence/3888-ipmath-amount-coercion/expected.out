@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ipmath coerces a string amount] ******************************************
+ok: [localhost] => {
+    "msg": "1.2.3.9"
+}
+
+TASK [ipmath coerces a string amount in a template] ****************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
