@@ -59,13 +59,12 @@ brew tap weirdbricks/krikri https://github.com/weirdbricks/krikri
 brew install weirdbricks/krikri/krikri-multiarch
 ```
 
-No Crystal toolchain needed. To build from source instead, see
-[docs/build-from-source.md](docs/build-from-source.md).
+No Crystal toolchain needed.
 
 ### Build from source
 
-Build krikri-playbook from source and run its test suite - see
-[docs/build-from-source.md](docs/build-from-source.md).
+See [docs/build-from-source.md](docs/build-from-source.md) for build and
+test instructions.
 
 ### Example playbook
 
