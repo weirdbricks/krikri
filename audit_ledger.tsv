@@ -2547,6 +2547,7 @@ test/fixtures/divergence/3918-empty-delimiter-string/	divergence-case	corpus:391
 test/fixtures/divergence/3919-bigint-param-crash/	divergence-case	corpus:3919-bigint-param-crash	pending	-	-	-	-	-
 test/fixtures/divergence/3920-redirect-deprecation-scope-order/	divergence-case	corpus:3920-redirect-deprecation-scope-order	pending	-	-	-	-	-
 test/fixtures/divergence/3921-test-failure-origin-block/	divergence-case	corpus:3921-test-failure-origin-block	pending	-	-	-	-	-
+test/fixtures/divergence/3942-chdir-eacces/	divergence-case	corpus:3942-chdir-eacces	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4685,6 +4686,7 @@ test/integration/divergence_cases/3918-empty-delimiter-string.cr	divergence-case
 test/integration/divergence_cases/3919-bigint-param-crash.cr	divergence-case	corpus:3919-bigint-param-crash	pending	-	-	-	-	-
 test/integration/divergence_cases/3920-redirect-deprecation-scope-order.cr	divergence-case	corpus:3920-redirect-deprecation-scope-order	pending	-	-	-	-	-
 test/integration/divergence_cases/3921-test-failure-origin-block.cr	divergence-case	corpus:3921-test-failure-origin-block	pending	-	-	-	-	-
+test/integration/divergence_cases/3942-chdir-eacces.cr	divergence-case	corpus:3942-chdir-eacces	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

@@ -39,6 +39,35 @@ describe "command/shell failure-path result shape" do
     end
   end
 
+  # Issue #3942: real command.py performs the actual os.chdir(chdir), so an
+  # existing 000 directory (or a path below a non-searchable ancestor) fails
+  # with the kernel's EACCES - File.directory? passes the first and raises
+  # File::Error for the second, letting the task reach spawn/the shell's cd.
+  describe "command/shell with a non-searchable chdir" do
+    it "fails like os.chdir with EACCES for an existing 000 directory and a path beneath it" do
+      dir = PluginSpecHelper.tmp_path("chdir-eacces")
+      sub = File.join(dir, "sub")
+      Dir.mkdir_p(sub)
+      File.chmod(dir, 0o000)
+      begin
+        {"command" => "pwd", "shell" => "pwd"}.each do |plugin, cmd|
+          [dir, sub].each do |path|
+            result = PluginSpecHelper.run(plugin, {"cmd" => cmd, "chdir" => path})
+
+            result["failed"].as_bool.must_equal(true)
+            result["changed"].as_bool.must_equal(false)
+            result["msg"].as_s.must_equal("Unable to change directory before execution.")
+            result.as_h.has_key?("rc").must_equal(false)
+            result["_ansible_error_detail"].as_s.must_equal(
+              "Unable to change directory before execution: [Errno 13] Permission denied: b'#{path}'")
+          end
+        end
+      ensure
+        File.chmod(dir, 0o700)
+      end
+    end
+  end
+
   describe "command/shell with a chdir whose parent is a regular file" do
     it "reports the chdir errno as ENOTDIR, not ENOENT" do
       file = File.join(PluginSpecHelper.tmp_path("chdir-enotdir"), "priv.pem")

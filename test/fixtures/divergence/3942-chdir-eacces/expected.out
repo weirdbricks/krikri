@@ -1,0 +1,35 @@
+
+PLAY [local] *******************************************************************
+
+TASK [create a directory that will not be searchable] **************************
+changed: [localhost]
+
+TASK [remove search permission from the parent] ********************************
+changed: [localhost]
+
+TASK [command into a non-searchable directory] *********************************
+[ERROR]: Task failed: Module failed: Unable to change directory before execution: [Errno 13] Permission denied: b'<WORK>/nosearch'
+Origin: <WORK>/playbook.yml:20:7
+
+18         mode: "0000"
+19
+20     - name: command into a non-searchable directory
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["pwd"], "delta": null, "end": null, "msg": "Unable to change directory before execution.", "start": null, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [shell into a path beneath a non-searchable directory] ********************
+[ERROR]: Task failed: Module failed: Unable to change directory before execution: [Errno 13] Permission denied: b'<WORK>/nosearch/sub'
+Origin: <WORK>/playbook.yml:26:7
+
+24       ignore_errors: true
+25
+26     - name: shell into a path beneath a non-searchable directory
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "pwd", "delta": null, "end": null, "msg": "Unable to change directory before execution.", "start": null, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=1    skipped=0    rescued=0    ignored=1   
+

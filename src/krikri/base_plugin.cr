@@ -663,19 +663,25 @@ module Krikri
     # command/shell's failed os.chdir(): Ansible's fatal msg is the generic
     # "Unable to change directory before execution." while the [ERROR] block
     # shows the OSError text too (Python bytes repr of the path). The errno
-    # comes from the path lookup itself: File.exists? collapses ENOTDIR into
-    # false, but a path component that is a regular file makes real os.chdir
-    # raise "[Errno 20] Not a directory", not ENOENT (issue #3751).
+    # comes from the same kernel checks real os.chdir makes: a stat lookup
+    # for missing paths, non-directories and non-searchable ancestors, and
+    # an X_OK check on the directory itself because os.chdir needs search
+    # permission on it - stat succeeds on an existing 000 directory while
+    # chdir fails EACCES (issue #3942).
     protected def chdir_error_detail(path : String) : String
-      errno = chdir_lookup_errno(path)
+      errno = chdir_failure(path) || Errno::ENOENT
       "Unable to change directory before execution: [Errno #{errno.value}] #{errno.message}: #{python_bytes_repr(path)}"
     end
 
-    private def chdir_lookup_errno(path : String) : Errno
+    # The OSError real os.chdir(path) would raise, or nil when the
+    # directory can be entered. Returns Errno rather than a boolean so the
+    # failure message carries the errno the kernel actually gave.
+    protected def chdir_failure(path : String) : Errno?
       stat = uninitialized LibC::Stat
       return Errno.value if LibC.stat(path, pointerof(stat)) != 0
-      # An existing non-directory is what os.chdir rejects with ENOTDIR.
-      Errno::ENOTDIR
+      return Errno::ENOTDIR if (stat.st_mode & LibC::S_IFMT) != LibC::S_IFDIR
+      return Errno.value if LibC.access(path, LibC::X_OK) != 0
+      nil
     end
 
     # Python's repr of a bytes object, which is how os.chdir's OSError
