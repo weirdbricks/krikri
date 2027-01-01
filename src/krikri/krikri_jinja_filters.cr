@@ -3454,6 +3454,12 @@ module Krikri
               (extra = kwargs.keys.find { |key| key != "attribute" && key != "default" })
           raise_plugin_failure("filter", "ansible.builtin.map",
             "Unexpected keyword argument '#{extra}'")
+        elsif args.empty? && !kwargs.has_key?("attribute")
+          # prepare_map indexes args[0] in its non-attribute branch before
+          # the operand is iterated, so a missing filter argument outranks
+          # a non-iterable operand's TypeError (issue #3883).
+          raise_plugin_failure("filter", "ansible.builtin.map",
+            "map requires a filter argument")
         elsif shortcut = non_iterable_generator_result("map", value)
           shortcut
         elsif attr && args.empty?
