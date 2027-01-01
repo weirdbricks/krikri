@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template empty delimiter string
+      ansible.builtin.template:
+        src: empty_delim.j2
+        dest: "{{ playbook_dir }}/out.txt"
+        variable_start_string: ""
+      ignore_errors: true

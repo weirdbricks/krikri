@@ -467,6 +467,65 @@ describe Krikri::TemplateActionPlugin do
     end
   end
 
+  # An explicit empty delimiter string is kept by Ansible's args.get, so
+  # Jinja lexes with an empty opener (issue #3918). The engine's lexer
+  # assumes a two-character opener, so the action plugin remaps empty
+  # openers to an equivalent sentinel to reproduce the same expressions.
+  it "fails an empty variable_start_string with Jinja's syntax error" do
+    dir = PluginSpecHelper.tmp_path("empty-variable-start")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "t.j2")
+    File.write(path, "{{ 'x' }}\n")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "out.txt"), "variable_start_string" => ""} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(false)
+    result.error_detail?.must_equal("Syntax error in template: expected token ':', got '}'")
+    result.error_origin_line?.must_equal(1)
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it "fails an empty block_start_string with Jinja's tag error" do
+    dir = PluginSpecHelper.tmp_path("empty-block-start")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "t.j2")
+    File.write(path, "{% if true %}A{% endif %}\n")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "out.txt"), "block_start_string" => ""} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(false)
+    result.error_detail?.must_equal("Syntax error in template: tag name expected")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it "fails an empty comment_start_string with Jinja's missing-end error" do
+    dir = PluginSpecHelper.tmp_path("empty-comment-start")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "t.j2")
+    File.write(path, "{# hi #}A\n")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "out.txt"), "comment_start_string" => ""} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(false)
+    result.error_detail?.must_equal("Syntax error in template: Missing end of comment tag")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
   # Real ansible's template action resolves `mode: preserve` from the
   # controller template source's own os.stat mode before handing it to the
   # copy path; the literal word would otherwise reach the module's mode
