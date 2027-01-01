@@ -2361,28 +2361,30 @@ module Krikri
     # shared by every plugin that applies them. Ansible's basic.py
     # treats only a None owner/group as "no change requested" - a present
     # value, INCLUDING an explicit empty string, is always looked up and
-    # an unresolvable name fails the task (see OwnerLookupFailure). All-
-    # digit strings are raw uid/gids, matching Ansible's int(owner)
-    # fast path (and file.cr's own resolve_uid/resolve_gid).
+    # an unresolvable name fails the task (see OwnerLookupFailure).
+    # basic.py tries int() before pwd.getpwnam/getgrnam, so every string
+    # int() accepts ("05", " 7", "+7", "1_0", "-1") is a raw id and is
+    # never a name lookup (and file.cr's own resolve_uid/resolve_gid does
+    # the same).
     protected def resolve_owner_uid(owner : String, path : String? = nil) : Int32
-      if user = System::User.find_by?(name: owner)
+      if uid = PluginHelpers::FileAttrs.python_int(owner)
+        uid
+      elsif user = System::User.find_by?(name: owner)
         user.id.to_i
       elsif uid = nss_user_uid(owner)
         uid
-      elsif owner.matches?(/\A\d+\z/)
-        owner.to_i
       else
         raise OwnerLookupFailure.new(PluginHelpers::FileAttrs.lookup_msg(PluginHelpers::FileAttrs::Attr::Owner, owner), path)
       end
     end
 
     protected def resolve_group_gid(group : String, path : String? = nil) : Int32
-      if grp = System::Group.find_by?(name: group)
+      if gid = PluginHelpers::FileAttrs.python_int(group)
+        gid
+      elsif grp = System::Group.find_by?(name: group)
         grp.id.to_i
       elsif gid = nss_group_gid(group)
         gid
-      elsif group.matches?(/\A\d+\z/)
-        group.to_i
       else
         raise OwnerLookupFailure.new(PluginHelpers::FileAttrs.lookup_msg(PluginHelpers::FileAttrs::Attr::Group, group), path)
       end

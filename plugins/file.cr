@@ -2587,24 +2587,24 @@ module Krikri
     end
 
     private def resolve_uid(owner : String) : Int32
-      if user = System::User.find_by?(name: owner)
+      if uid = FileAttrs.python_int(owner)
+        uid
+      elsif user = System::User.find_by?(name: owner)
         user.id.to_i
       elsif uid = nss_user_uid(owner)
         uid
-      elsif owner.matches?(/\A\d+\z/)
-        owner.to_i
       else
         raise FileAttrs.lookup_msg(FileAttrs::Attr::Owner, owner)
       end
     end
 
     private def resolve_gid(group : String) : Int32
-      if grp = System::Group.find_by?(name: group)
+      if gid = FileAttrs.python_int(group)
+        gid
+      elsif grp = System::Group.find_by?(name: group)
         grp.id.to_i
       elsif gid = nss_group_gid(group)
         gid
-      elsif group.matches?(/\A\d+\z/)
-        group.to_i
       else
         # "chgrp failed", not "chown failed" - Ansible's basic.py
         # set_group_if_different (basic.py:830) fails with exactly this

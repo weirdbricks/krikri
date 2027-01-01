@@ -118,4 +118,30 @@ describe Krikri::PluginHelpers::FileAttrs do
       Krikri::PluginHelpers::FileAttrs.parse_mode(text).must_be_nil(text)
     end
   end
+
+  it "parses owner/group ids the way basic.py's int() does before name lookups" do
+    {
+      "5"   => 5,
+      "05"  => 5,
+      " 7 " => 7,
+      "+7"  => 7,
+      "-1"  => -1,
+      "1_0" => 10,
+      "0_5" => 5,
+    }.each do |text, expected|
+      Krikri::PluginHelpers::FileAttrs.python_int(text).must_equal(expected, text)
+    end
+    {
+      ""             => nil,
+      "  "           => nil,
+      "+"            => nil,
+      "_5"           => nil,
+      "5_"           => nil,
+      "1__0"         => nil,
+      "0x10"         => nil,
+      "no-such-user" => nil,
+    }.each do |text, expected|
+      Krikri::PluginHelpers::FileAttrs.python_int(text).must_equal(expected, text)
+    end
+  end
 end
