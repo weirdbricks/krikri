@@ -1,0 +1,12 @@
+---
+- name: dict2items resolves key_name only while building items
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: empty dict with unhashable key_name
+      debug:
+        msg: "{{ {} | dict2items(key_name=[1]) }}"
+    - name: nonempty dict with unhashable key_name
+      debug:
+        msg: "{{ {'a': 1} | dict2items(key_name=[1]) }}"
+      ignore_errors: true

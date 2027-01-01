@@ -1,0 +1,45 @@
+
+PLAY [dict2items resolves key_name only while building items] ******************
+
+TASK [empty dict with unhashable key_name] *************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [nonempty dict with unhashable key_name] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: unhashable type: '_AnsibleLazyTemplateList'
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       debug:
+8         msg: "{{ {} | dict2items(key_name=[1]) }}"
+9     - name: nonempty dict with unhashable key_name
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8         msg: "{{ {} | dict2items(key_name=[1]) }}"
+ 9     - name: nonempty dict with unhashable key_name
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: unhashable type: '_AnsibleLazyTemplateList'
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: nonempty dict with unhashable key_name
+10       debug:
+11         msg: "{{ {'a': 1} | dict2items(key_name=[1]) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: unhashable type: '_AnsibleLazyTemplateList'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
