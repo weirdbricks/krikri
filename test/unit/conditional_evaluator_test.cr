@@ -1222,17 +1222,17 @@ describe Krikri::ConditionalEvaluator do
       v["str_1"] = JSON.parse(%("1"))
 
       [
-        {"num is subset(list_1)", "subset", "'int' object is not iterable"},
-        {"list_1 is subset(num)", "subset", "'int' object is not iterable"},
-        {"num is superset(list_1)", "superset", "'int' object is not iterable"},
-        {"list_1 is superset(num)", "superset", "'int' object is not iterable"},
+        {"num is subset(list_1)", "subset", "'_AnsibleTaggedInt' object is not iterable"},
+        {"list_1 is subset(num)", "subset", "'_AnsibleTaggedInt' object is not iterable"},
+        {"num is superset(list_1)", "superset", "'_AnsibleTaggedInt' object is not iterable"},
+        {"list_1 is superset(num)", "superset", "'_AnsibleTaggedInt' object is not iterable"},
         {"flag is subset(list_1)", "subset", "'bool' object is not iterable"},
         {"nothing is subset(list_1)", "subset", "'NoneType' object is not iterable"},
-        {"frac is subset(list_1)", "subset", "'float' object is not iterable"},
-        {"big is subset(list_1)", "subset", "'int' object is not iterable"},
+        {"frac is subset(list_1)", "subset", "'_AnsibleTaggedFloat' object is not iterable"},
+        {"big is subset(list_1)", "subset", "'_AnsibleTaggedInt' object is not iterable"},
         # The written spelling names the plugin even for the aliases.
-        {"num is issubset(list_1)", "issubset", "'int' object is not iterable"},
-        {"num is issuperset(list_1)", "issuperset", "'int' object is not iterable"},
+        {"num is issubset(list_1)", "issubset", "'_AnsibleTaggedInt' object is not iterable"},
+        {"num is issuperset(list_1)", "issuperset", "'_AnsibleTaggedInt' object is not iterable"},
       ].each do |condition, test_name, detail|
         ex = assert_raises(Krikri::TestPluginError) do
           Krikri::ConditionalEvaluator.evaluate(condition, v)
@@ -1331,10 +1331,10 @@ describe Krikri::ConditionalEvaluator do
       # Same fix as the engine registration (#3826): Python's `'x' in
       # <string>` requires a string as its left operand, so every other
       # needle type fails the task with the builtin's TypeError wording
-      # instead of krikri answering from the stringified needle. Bare
-      # literal needles resolve to no value through the hand-rolled
-      # resolver, so their own spelling names the type (live-verified vs
-      # ansible-core 2.21.6); string needles keep the substring verdict.
+      # instead of krikri answering from the stringified needle: literals
+      # keep their plain type names, variables report their ansible datatag
+      # class (issue #3863), live-verified vs ansible-core 2.21.6; string
+      # needles keep the substring verdict.
       v = Hash(String, JSON::Any).new
       v["str_abc"] = JSON::Any.new("abc")
       v["num"] = JSON::Any.new(1_i64)
@@ -1362,13 +1362,13 @@ describe Krikri::ConditionalEvaluator do
         {"str_abc is contains(1e2)", "float"},
         {"str_abc is contains([1])", "_AnsibleLazyTemplateList"},
         {"str_abc is contains({'a': 1})", "_AnsibleLazyTemplateDict"},
-        {"str_abc is contains(num)", "int"},
+        {"str_abc is contains(num)", "_AnsibleTaggedInt"},
         {"str_abc is contains(flag)", "bool"},
-        {"str_abc is contains(frac)", "float"},
+        {"str_abc is contains(frac)", "_AnsibleTaggedFloat"},
         {"str_abc is contains(nothing)", "NoneType"},
         {"str_abc is contains(list_1)", "_AnsibleLazyTemplateList"},
         {"str_abc is contains(dict_a)", "_AnsibleLazyTemplateDict"},
-        {"str_abc is contains(big)", "int"},
+        {"str_abc is contains(big)", "_AnsibleTaggedInt"},
         # The negation does not shield the needle: the test runs first.
         {"str_abc is not contains(1)", "int"},
       ].each do |condition, type_name|
@@ -1379,13 +1379,12 @@ describe Krikri::ConditionalEvaluator do
           "The test plugin 'ansible.builtin.contains' failed: " \
           "'in <string>' requires string as left operand, not #{type_name}")
       end
-      # An unresolvable bare name fails the condition the way real ansible
-      # does (live-verified vs 2.21.6: the task fails with "Error while
-      # evaluating conditional: 'undef_var' is undefined") - the shared
-      # resolver raises UndefinedVariableError for it.
-      assert_raises(Krikri::ConditionalEvaluator::UndefinedVariableError) do
+      # A bare-name operand no variable resolves fails with the undefined
+      # wording (issue #3862), just like a literal needle keeps its plain name.
+      ex = assert_raises(Krikri::ConditionalEvaluator::UndefinedVariableError) do
         Krikri::ConditionalEvaluator.evaluate("str_abc is contains(undef_var)", v)
       end
+      ex.message.to_s.must_equal("'undef_var' is undefined")
     end
 
     it "evaluates 'is exists' / 'is file' / 'is directory' / 'is link' / 'is link_exists' against the CONTROLLER's filesystem" do

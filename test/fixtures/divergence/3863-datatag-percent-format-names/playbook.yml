@@ -1,0 +1,21 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    s: abc
+    l: [1]
+    z: null
+  tasks:
+    - name: percent d names tagged str
+      debug:
+        msg: "{{ '%d' % s }}"
+      ignore_errors: true
+    - name: percent d names lazy list
+      debug:
+        msg: "{{ '%d' % l }}"
+      ignore_errors: true
+    - name: percent d keeps none plain
+      debug:
+        msg: "{{ '%d' % z }}"
+      ignore_errors: true

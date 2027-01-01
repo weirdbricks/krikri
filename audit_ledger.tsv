@@ -2494,6 +2494,8 @@ test/fixtures/divergence/3856-remote-tmp-ssh-unknown-error/	divergence-case	corp
 test/fixtures/divergence/3860-contains-missing-argument/	divergence-case	corpus:3860-contains-missing-argument	pending	-	-	-	-	-
 test/fixtures/divergence/3861-when-contains-string-needle-typeerror/	divergence-case	corpus:3861-when-contains-string-needle-typeerror	pending	-	-	-	-	-
 test/fixtures/divergence/3862-when-operand-resolution/	divergence-case	corpus:3862-when-operand-resolution	pending	-	-	-	-	-
+test/fixtures/divergence/3863-datatag-percent-format-names/	divergence-case	corpus:3863-datatag-percent-format-names	pending	-	-	-	-	-
+test/fixtures/divergence/3863-datatag-test-plugin-names/	divergence-case	corpus:3863-datatag-test-plugin-names	pending	-	-	-	-	-
 test/fixtures/divergence/3864-divisibleby-operand-validation/	divergence-case	corpus:3864-divisibleby-operand-validation	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4579,6 +4581,8 @@ test/integration/divergence_cases/3856-remote-tmp-ssh-unknown-error.cr	divergenc
 test/integration/divergence_cases/3860-contains-missing-argument.cr	divergence-case	corpus:3860-contains-missing-argument	pending	-	-	-	-	-
 test/integration/divergence_cases/3861-when-contains-string-needle-typeerror.cr	divergence-case	corpus:3861-when-contains-string-needle-typeerror	pending	-	-	-	-	-
 test/integration/divergence_cases/3862-when-operand-resolution.cr	divergence-case	corpus:3862-when-operand-resolution	pending	-	-	-	-	-
+test/integration/divergence_cases/3863-datatag-percent-format-names.cr	divergence-case	corpus:3863-datatag-percent-format-names	pending	-	-	-	-	-
+test/integration/divergence_cases/3863-datatag-test-plugin-names.cr	divergence-case	corpus:3863-datatag-test-plugin-names	pending	-	-	-	-	-
 test/integration/divergence_cases/3864-divisibleby-operand-validation.cr	divergence-case	corpus:3864-divisibleby-operand-validation	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
