@@ -213,6 +213,14 @@ describe Krikri::VariableSubstitutor::FilterCore do
     ex.message.to_s.must_equal("Port out of range 0-65535")
   end
 
+  it "urlsplit quotes port cast failures with Python repr" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    ex = assert_raises(Exception) { core.urlsplit("http://host:a'b/", "port") }
+    ex.message.to_s.must_equal("Port could not be cast to integer value as \"a'b\"")
+    ex = assert_raises(Exception) { core.urlsplit("http://host:a\\b/", "port") }
+    ex.message.to_s.must_equal("Port could not be cast to integer value as 'a\\\\b'")
+  end
+
   it "commonpath drops dot segments like posixpath" do
     core = Krikri::VariableSubstitutor::FilterCore
     core.commonpath(["/a/b", "/a/./b"]).must_equal("/a/b")
@@ -957,6 +965,13 @@ describe Krikri::VariableSubstitutor::FilterCore do
     it "validates the host after stripping userinfo even when brackets are in userinfo" do
       ex = assert_raises(ArgumentError) { core.urlsplit("http://[v1.@]/") }
       ex.message.must_equal("']' does not appear to be an IPv4 or IPv6 address")
+    end
+
+    it "quotes bracketed host errors with Python repr" do
+      ex = assert_raises(ArgumentError) { core.urlsplit("http://[it's]/") }
+      ex.message.must_equal("\"it's\" does not appear to be an IPv4 or IPv6 address")
+      ex = assert_raises(ArgumentError) { core.urlsplit("http://[a\\b]/") }
+      ex.message.must_equal("'a\\\\b' does not appear to be an IPv4 or IPv6 address")
     end
   end
 
