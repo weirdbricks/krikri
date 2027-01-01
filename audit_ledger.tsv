@@ -2510,6 +2510,7 @@ test/fixtures/divergence/3873-symbolic-dir-x/	divergence-case	corpus:3873-symbol
 test/fixtures/divergence/3874-owner-lookup-failure-block/	divergence-case	corpus:3874-owner-lookup-failure-block	pending	-	-	-	-	-
 test/fixtures/divergence/3880-truthy-arity/	divergence-case	corpus:3880-truthy-arity	pending	-	-	-	-	-
 test/fixtures/divergence/3882-sum-bool-start-type/	divergence-case	corpus:3882-sum-bool-start-type	pending	-	-	-	-	-
+test/fixtures/divergence/3884-subelements-wide-index/	divergence-case	corpus:3884-subelements-wide-index	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4610,6 +4611,7 @@ test/integration/divergence_cases/3873-symbolic-dir-x.cr	divergence-case	corpus:
 test/integration/divergence_cases/3874-owner-lookup-failure-block.cr	divergence-case	corpus:3874-owner-lookup-failure-block	pending	-	-	-	-	-
 test/integration/divergence_cases/3880-truthy-arity.cr	divergence-case	corpus:3880-truthy-arity	pending	-	-	-	-	-
 test/integration/divergence_cases/3882-sum-bool-start-type.cr	divergence-case	corpus:3882-sum-bool-start-type	pending	-	-	-	-	-
+test/integration/divergence_cases/3884-subelements-wide-index.cr	divergence-case	corpus:3884-subelements-wide-index	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

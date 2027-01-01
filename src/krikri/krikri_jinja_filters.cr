@@ -1009,6 +1009,13 @@ module Krikri
       case raw = field.raw
       when Int64 then raw
       when Bool  then raw ? 1_i64 : 0_i64
+      when String
+        # A marked bigint is still a Python int to the subscript, and CPython
+        # rejects an int too wide for ssize_t as an IndexError rather than a
+        # TypeError (live-verified vs 2.21.6: `[1][2**64]`).
+        if digits = Krikri.bigint_digits(raw)
+          return digits.to_i64? || subelements_failure("cannot fit 'int' into an index-sized integer")
+        end
       end
     end
 
