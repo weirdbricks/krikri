@@ -1,0 +1,18 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    a: "{{ b }}"
+    b: "{{ a }}"
+  tasks:
+    - name: standalone ternary dead branch
+      debug:
+        msg: "{{ a if false else 'safe' }}"
+    - name: embedded span ternary dead branch
+      debug:
+        msg: "prefix {{ a if false else 'safe' }} suffix"
+    - name: when ternary dead branch
+      debug:
+        msg: ok
+      when: (a if false else 'safe') == 'safe'

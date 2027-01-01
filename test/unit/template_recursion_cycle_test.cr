@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "../../src/krikri/variable_substitutor"
+require "../../src/krikri/conditional_evaluator"
 
 # GitHub issue #5: a genuinely mutually-templated variable pair
 # (`a: "{{ b }}"` / `b: "{{ a }}"`) hung the outer re-pass render loop
@@ -111,6 +112,15 @@ describe "mutually-templated variable cycle" do
         cycle_vars([{"a", "{{ b }}"}, {"b", "{{ a }}"}]))
       e = assert_raises(Krikri::VariableSubstitutor::TemplateRecursionError) { renderer.render("{{ a }}") }
       assert_includes e.message || "", "Recursive loop detected in template"
+    when "legitimate_chain_still_works", "ternary_dead_branch_renders", "ternary_live_branch_detects_recursion"
+      run_chain_and_ternary_case(case_name)
+    else
+      raise Minitest::Assertion.new("unknown cycle case '#{case_name}'")
+    end
+  end
+
+  private def run_chain_and_ternary_case(case_name : String) : Nil
+    case case_name
     when "legitimate_chain_still_works"
       vars = cycle_vars([{"a", "{{ b }}"}, {"b", "{{ c }}"}, {"c", "final"}])
       sub = Krikri::VarSubstitutor.new(vars: vars)
@@ -118,8 +128,22 @@ describe "mutually-templated variable cycle" do
       assert_equal "final", sub.substitute("{{ a }}")
       renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
       assert_equal "final", renderer.render("{{ a }}")
-    else
-      raise Minitest::Assertion.new("unknown cycle case '#{case_name}'")
+    when "ternary_dead_branch_renders"
+      vars = cycle_vars([{"a", "{{ b }}"}, {"b", "{{ a }}"}])
+      sub = Krikri::VarSubstitutor.new(vars: vars)
+      assert_equal "safe", sub.substitute("{{ a if false else 'safe' }}", strict: true)
+      assert_equal "prefix safe suffix", sub.substitute("prefix {{ a if false else 'safe' }} suffix", strict: true)
+      renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
+      assert_equal "safe", renderer.render("{{ a if false else 'safe' }}")
+      resolver = Krikri::VariableSubstitutor::JinjaVarResolver.new(vars, sub)
+      Krikri::VarSubstitutor.emit_condition_fact_deprecations("(a if false else 'safe') == 'safe'", vars, resolver)
+      assert_equal true, Krikri::ConditionalEvaluator.evaluate("(a if false else 'safe') == 'safe'", vars, strict: true)
+    when "ternary_live_branch_detects_recursion"
+      vars = cycle_vars([{"a", "{{ b }}"}, {"b", "{{ a }}"}])
+      sub = Krikri::VarSubstitutor.new(vars: vars)
+      assert_raises(Krikri::VariableSubstitutor::TemplateRecursionError) { sub.substitute("{{ a if true else 'safe' }}", strict: true) }
+      renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
+      assert_raises(Krikri::VariableSubstitutor::TemplateRecursionError) { renderer.render("{{ a if true else 'safe' }}") }
     end
   end
 
@@ -168,6 +192,22 @@ describe "mutually-templated variable cycle" do
       run_cycle_case_direct("legitimate_chain_still_works")
     else
       run_cycle_case_subprocess("legitimate_chain_still_works")
+    end
+  end
+
+  it "ternary dead branch naming a recursively-templated var renders without forcing the cycle" do
+    if ENV[CYCLE_CASE_ENV]? == "ternary_dead_branch_renders"
+      run_cycle_case_direct("ternary_dead_branch_renders")
+    else
+      run_cycle_case_subprocess("ternary_dead_branch_renders")
+    end
+  end
+
+  it "ternary live branch still detects recursion" do
+    if ENV[CYCLE_CASE_ENV]? == "ternary_live_branch_detects_recursion"
+      run_cycle_case_direct("ternary_live_branch_detects_recursion")
+    else
+      run_cycle_case_subprocess("ternary_live_branch_detects_recursion")
     end
   end
 end

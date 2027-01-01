@@ -1,0 +1,21 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [standalone ternary dead branch] ******************************************
+ok: [localhost] => {
+    "msg": "safe"
+}
+
+TASK [embedded span ternary dead branch] ***************************************
+ok: [localhost] => {
+    "msg": "prefix safe suffix"
+}
+
+TASK [when ternary dead branch] ************************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
