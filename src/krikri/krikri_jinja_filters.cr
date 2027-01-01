@@ -668,9 +668,31 @@ module Krikri
       jsonify_deferred(value)
     end
 
-    # test/core.py truthy(value, convert_bool=False) takes the flag either
-    # positionally or as the convert_bool keyword.
-    private def self.convert_bool_argument?(args : Array(JSON::Any), kwargs : Hash(String, JSON::Any)) : Bool
+    # test/core.py truthy/falsy(value, convert_bool=False) are ordinary Python
+    # functions, so CPython's call binding rejects extra positionals, a keyword
+    # colliding with a bound positional, or an unknown keyword before the body
+    # runs. CPython walks the keyword args in call order and checks each one
+    # before the positional count, so either kind of keyword error wins over a
+    # too-many-positionals error (live-verified vs 2.21.6).
+    private def self.convert_bool_argument?(test_name : String,
+                                            args : Array(JSON::Any),
+                                            kwargs : Hash(String, JSON::Any)) : Bool
+      kwargs.each_key do |key|
+        detail = if key == "value"
+                   "#{test_name}() got multiple values for argument 'value'"
+                 elsif key == "convert_bool"
+                   unless args.empty?
+                     "#{test_name}() got multiple values for argument 'convert_bool'"
+                   end
+                 else
+                   "#{test_name}() got an unexpected keyword argument '#{key}'"
+                 end
+        raise_plugin_failure("test", "ansible.builtin.#{test_name}", detail) if detail
+      end
+      if args.size > 1
+        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+          "#{test_name}() takes from 1 to 2 positional arguments but #{args.size + 1} were given")
+      end
       arg = args[0]? || kwargs["convert_bool"]?
       arg ? py_truthy(arg) : false
     end
@@ -2532,8 +2554,8 @@ module Krikri
           test_name == "any" ? items.any? { |item| py_truthy(item) } : items.all? { |item| py_truthy(item) }
         end
       end
-      KrikriJinjaFilters.register_json_test("truthy") { |value, args, kwargs| truthy_test(value, convert_bool_argument?(args, kwargs)) }
-      KrikriJinjaFilters.register_json_test("falsy") { |value, args, kwargs| !truthy_test(value, convert_bool_argument?(args, kwargs)) }
+      KrikriJinjaFilters.register_json_test("truthy") { |value, args, kwargs| truthy_test(value, convert_bool_argument?("truthy", args, kwargs)) }
+      KrikriJinjaFilters.register_json_test("falsy") { |value, args, kwargs| !truthy_test(value, convert_bool_argument?("falsy", args, kwargs)) }
 
       {"subset", "issubset"}.each do |test_name|
         KrikriJinja.register_default_test(test_name) do |value, args, kwargs, _ctx|

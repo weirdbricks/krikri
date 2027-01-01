@@ -1,0 +1,23 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: truthy extra positional
+      debug:
+        msg: "{{ 'x' is truthy(true, false) }}"
+      ignore_errors: true
+    - name: falsy extra positional
+      debug:
+        msg: "{{ 'x' is falsy(true, false) }}"
+      ignore_errors: true
+    - name: truthy duplicate convert_bool
+      debug:
+        msg: "{{ 'x' is truthy(true, convert_bool=false) }}"
+      ignore_errors: true
+    - name: truthy unknown keyword
+      debug:
+        msg: "{{ 'x' is truthy(foo=true) }}"
+      ignore_errors: true
+    - name: truthy duplicate value
+      debug:
+        msg: "{{ 'x' is truthy(value=true) }}"
+      ignore_errors: true

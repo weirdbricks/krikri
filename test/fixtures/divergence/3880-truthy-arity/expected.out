@@ -1,0 +1,176 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [truthy extra positional] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() takes from 1 to 2 positional arguments but 3 were given
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: truthy extra positional
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     - name: truthy extra positional
+5       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() takes from 1 to 2 positional arguments but 3 were given
+Origin: <WORK>/playbook.yml:6:14
+
+4     - name: truthy extra positional
+5       debug:
+6         msg: "{{ 'x' is truthy(true, false) }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() takes from 1 to 2 positional arguments but 3 were given"}
+...ignoring
+
+TASK [falsy extra positional] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.falsy' failed: falsy() takes from 1 to 2 positional arguments but 3 were given
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6         msg: "{{ 'x' is truthy(true, false) }}"
+7       ignore_errors: true
+8     - name: falsy extra positional
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ignore_errors: true
+8     - name: falsy extra positional
+9       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.falsy' failed: falsy() takes from 1 to 2 positional arguments but 3 were given
+Origin: <WORK>/playbook.yml:10:14
+
+ 8     - name: falsy extra positional
+ 9       debug:
+10         msg: "{{ 'x' is falsy(true, false) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.falsy' failed: falsy() takes from 1 to 2 positional arguments but 3 were given"}
+...ignoring
+
+TASK [truthy duplicate convert_bool] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() got multiple values for argument 'convert_bool'
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10         msg: "{{ 'x' is falsy(true, false) }}"
+11       ignore_errors: true
+12     - name: truthy duplicate convert_bool
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       ignore_errors: true
+12     - name: truthy duplicate convert_bool
+13       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() got multiple values for argument 'convert_bool'
+Origin: <WORK>/playbook.yml:14:14
+
+12     - name: truthy duplicate convert_bool
+13       debug:
+14         msg: "{{ 'x' is truthy(true, convert_bool=false) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() got multiple values for argument 'convert_bool'"}
+...ignoring
+
+TASK [truthy unknown keyword] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() got an unexpected keyword argument 'foo'
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14         msg: "{{ 'x' is truthy(true, convert_bool=false) }}"
+15       ignore_errors: true
+16     - name: truthy unknown keyword
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       ignore_errors: true
+16     - name: truthy unknown keyword
+17       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() got an unexpected keyword argument 'foo'
+Origin: <WORK>/playbook.yml:18:14
+
+16     - name: truthy unknown keyword
+17       debug:
+18         msg: "{{ 'x' is truthy(foo=true) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() got an unexpected keyword argument 'foo'"}
+...ignoring
+
+TASK [truthy duplicate value] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() got multiple values for argument 'value'
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18         msg: "{{ 'x' is truthy(foo=true) }}"
+19       ignore_errors: true
+20     - name: truthy duplicate value
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20     - name: truthy duplicate value
+21       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() got multiple values for argument 'value'
+Origin: <WORK>/playbook.yml:22:14
+
+20     - name: truthy duplicate value
+21       debug:
+22         msg: "{{ 'x' is truthy(value=true) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.truthy' failed: truthy() got multiple values for argument 'value'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

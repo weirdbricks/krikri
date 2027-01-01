@@ -27,6 +27,35 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ 'false' is truthy }}").must_equal("True")
   end
 
+  # issue #3880: truthy/falsy are Python functions, so call binding rejects
+  # extra positionals, duplicate positional/keyword binding and unknown kwargs.
+  it "enforces truthy/falsy argument binding like Python" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The test plugin 'ansible.builtin.truthy' failed: truthy() takes from 1 to 2 positional arguments but 3 were given") do
+      render("{{ 'x' is truthy(true, false) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The test plugin 'ansible.builtin.falsy' failed: falsy() takes from 1 to 2 positional arguments but 3 were given") do
+      render("{{ 'x' is falsy(true, false) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The test plugin 'ansible.builtin.truthy' failed: truthy() got multiple values for argument 'convert_bool'") do
+      render("{{ 'x' is truthy(true, convert_bool=false) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The test plugin 'ansible.builtin.falsy' failed: falsy() got multiple values for argument 'convert_bool'") do
+      render("{{ 'x' is falsy(true, convert_bool=false) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The test plugin 'ansible.builtin.truthy' failed: truthy() got an unexpected keyword argument 'foo'") do
+      render("{{ 'x' is truthy(foo=true) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The test plugin 'ansible.builtin.truthy' failed: truthy() got multiple values for argument 'value'") do
+      render("{{ 'x' is truthy(value=true) }}")
+    end
+  end
+
   it "registers pytruthy with Python truthiness" do
     render("{{ value | pytruthy }}", {"value" => JSON::Any.new("")}).must_equal("False")
     render("{{ value | pytruthy }}", {"value" => JSON.parse("[]")}).must_equal("False")
