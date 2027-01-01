@@ -117,4 +117,30 @@ describe "template directives helper" do
     end
     error.message.must_equal("TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'str'>")
   end
+
+  it "rewrites line_statement_prefix lines into block tags, consuming trailing whitespace" do
+    directive, content = Krikri::PluginHelpers::TemplateDirectives.parse(
+      "#jinja2: line_statement_prefix: '#'\n# for i in [1, 2]\n\nitem {{ i }}\n# endfor\ntail\n")
+    options = Krikri::PluginHelpers::TemplateDirectives.lexer_options({} of String => String, directive)
+    rewritten = Krikri::PluginHelpers::TemplateDirectives.apply_line_prefixes(content, directive, options)
+    rewritten.must_equal("{% for i in [1, 2] +%}item {{ i }}\n{% endfor +%}tail\n")
+  end
+
+  it "removes line_comment_prefix text while keeping the line ending" do
+    directive, content = Krikri::PluginHelpers::TemplateDirectives.parse(
+      "#jinja2: line_comment_prefix: '##'\nkeep ## drop this\n  ## whole line\ntail ## inline\n")
+    options = Krikri::PluginHelpers::TemplateDirectives.lexer_options({} of String => String, directive)
+    rewritten = Krikri::PluginHelpers::TemplateDirectives.apply_line_prefixes(content, directive, options)
+    rewritten.must_equal("keep\n\ntail\n")
+  end
+
+  it "leaves line-prefix-looking text inside raw blocks and tags untouched" do
+    directive, content = Krikri::PluginHelpers::TemplateDirectives.parse(
+      "#jinja2: line_statement_prefix: '#', line_comment_prefix: '##'\n" \
+      "{% raw %}\n# not a statement\n## not a comment\n{% endraw %}\n" \
+      "{{ '## not a comment' }}\n")
+    options = Krikri::PluginHelpers::TemplateDirectives.lexer_options({} of String => String, directive)
+    rewritten = Krikri::PluginHelpers::TemplateDirectives.apply_line_prefixes(content, directive, options)
+    rewritten.must_equal(content)
+  end
 end

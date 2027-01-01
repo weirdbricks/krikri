@@ -636,6 +636,7 @@ module Krikri
         "lstrip_blocks"         => jinja_bool_param(@lstrip_blocks_param, default: false).to_s,
       }
       options = PluginHelpers::TemplateDirectives.lexer_options(option_texts, directive)
+      content = PluginHelpers::TemplateDirectives.apply_line_prefixes(content, directive, options)
       content = rewrite_jinja_compat(content) unless custom_delimiters?(options)
       content = TemplateNewlineMarkEscape.escape_literal_text(content, options) if protect_newlines
       content = mark_literal_newlines(content, options) if protect_newlines

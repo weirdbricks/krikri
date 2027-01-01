@@ -1317,6 +1317,7 @@ module Krikri
       # literal sentinel bytes in the file would decode into control chars.
       content = Krikri.escape_user_markers(content)
       lexer_options = template_lexer_options(kwargs, directive)
+      content = PluginHelpers::TemplateDirectives.apply_line_prefixes(content, directive, lexer_options)
       template_vars = kwargs["template_vars"]?.try(&.raw.as?(Hash(String, AnyValue))) || {} of String => AnyValue
       extra = template_metadata_vars(ctx, path, resolved)
       template_vars.each { |key, value| extra[key] = value }

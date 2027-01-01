@@ -106,6 +106,16 @@ describe "template #jinja2: directive value validation" do
     dest.must_equal("XVAL\n")
   end
 
+  it "applies line_statement_prefix and line_comment_prefix from the header" do
+    status, output, dest = run_directive_source(
+      "#jinja2:line_statement_prefix:\"#\",line_comment_prefix:\"##\"\n" \
+      "# for i in [1,2]\nitem {{ i }} ## ignored\n# endfor\n")
+
+    status.exit_code.must_equal(0)
+    output.wont_include("TemplateOverrides")
+    dest.must_equal("item 1\nitem 2\n")
+  end
+
   it "fails an unknown override key" do
     status, output = run_directive_playbook("#jinja2: bogus: 1")
 

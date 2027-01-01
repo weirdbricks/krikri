@@ -1,0 +1,15 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template with line statement and line comment prefixes
+      ansible.builtin.template:
+        src: templates/repro.j2
+        dest: "{{ playbook_dir }}/out.txt"
+    - name: cat rendered template
+      ansible.builtin.command: cat "{{ playbook_dir }}/out.txt"
+      register: rendered
+    - name: show rendered template
+      ansible.builtin.debug:
+        var: rendered.stdout
