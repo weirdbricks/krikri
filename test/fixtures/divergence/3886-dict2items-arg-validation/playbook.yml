@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ {'a':1} | dict2items(bogus=1) }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ {'a':1} | dict2items('k','v','x') }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ {'a':1} | dict2items('k', key_name='x') }}"
+      ignore_errors: true

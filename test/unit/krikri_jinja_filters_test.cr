@@ -1036,6 +1036,39 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ {} | dict2items(key_name={'x': 1}, value_name=[2]) }}").must_equal("[]")
   end
 
+  it "validates dict2items positional and keyword binding like CPython" do
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | dict2items(bogus=1) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.dict2items' failed: " \
+      "dict_to_list_of_dict_key_value_elements() got an unexpected keyword argument 'bogus'")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | dict2items('k', 'v', 'x') }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.dict2items' failed: " \
+      "dict_to_list_of_dict_key_value_elements() takes from 1 to 3 positional arguments but 4 were given")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | dict2items('k', key_name='x') }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.dict2items' failed: " \
+      "dict_to_list_of_dict_key_value_elements() got multiple values for argument 'key_name'")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | dict2items('k', 'v', 'x', bogus=1) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.dict2items' failed: " \
+      "dict_to_list_of_dict_key_value_elements() got an unexpected keyword argument 'bogus'")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | dict2items(mydict=2) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.dict2items' failed: " \
+      "dict_to_list_of_dict_key_value_elements() got multiple values for argument 'mydict'")
+  end
+
   it "round-trips a regex pattern that contains a double quote through the FilterEngine delegate" do
     # This bridge hands each resolved argument back to FilterEngine as JSON,
     # so a pattern holding a double quote arrives escaped (`"...\"..."`).
