@@ -41,6 +41,20 @@ describe Krikri::TemplateActionPlugin do
     File.delete(tmp) if tmp && File.exists?(tmp)
   end
 
+  it "rejects a list-valued string option through ensure_type's native error" do
+    list = Krikri::LIST_PARAM_PREFIX + Krikri.encode_native_wire_json(JSON.parse("[1]"))
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => list, "dest" => "/tmp/ensure-type-list-test"} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(false)
+    result.error_message.must_equal("Task failed: Invalid value provided for 'string': [1]")
+    result.error_detail?.must_equal("Invalid value provided for 'string': [1]")
+  end
+
   # Issue #1988: a filter name the engine does not know fails the whole
   # template at COMPILE time, and real tags that crash with the template
   # file at the failing tag's line and no column - so its Origin block is

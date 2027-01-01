@@ -1440,6 +1440,7 @@ describe Krikri::ArgspecValidator do
       {"src" => "/tmp/s.j2", "dest" => "/tmp/d", "state" => "present", "gropu" => "root"}, vars)
     failure.as(Failure).msg.must_equal("'state' cannot be specified on a template")
     failure.as(Failure).action_level?.must_equal(true)
+    failure.as(Failure).action_crash?.must_equal(false)
     failure = validate(
       "template", "ansible.builtin.template",
       {"src" => "/tmp/s.j2", "dest" => "/tmp/d", "state" => Krikri::NONE_SENTINEL, "gropu" => "root"}, vars)
@@ -1452,6 +1453,26 @@ describe Krikri::ArgspecValidator do
       {"src" => "/tmp/s.j2", "dest" => "/tmp/d", "decrypt" => "notabool", "gropu" => "root"}, vars)
     failure.as(Failure).msg.must_equal(
       "Unsupported parameters for (ansible.legacy.copy) module: gropu. #{COPY_SUPPORTED_PARAMS}")
+  end
+
+  it "runs template's string-option ensure_type before state and src/dest checks" do
+    state = validate("template", "ansible.builtin.template", {"state" => "present"}, vars)
+    state.as(Failure).msg.must_equal("'state' cannot be specified on a template")
+    state.as(Failure).action_level?.must_equal(true)
+
+    list = Krikri::LIST_PARAM_PREFIX + Krikri.encode_native_wire_json(JSON.parse("[1]"))
+    failure = validate("template", "ansible.builtin.template", {"src" => list}, vars)
+    failure.as(Failure).msg.must_equal("Invalid value provided for 'string': [1]")
+    failure.as(Failure).action_level?.must_equal(true)
+    failure.as(Failure).action_crash?.must_equal(true)
+
+    failure = validate("template", "ansible.builtin.template",
+      {"state" => "present", "newline_sequence" => list}, vars)
+    failure.as(Failure).msg.must_equal("Invalid value provided for 'string': [1]")
+
+    failure = validate("template", "ansible.builtin.template",
+      {"src" => list, "state" => "present"}, vars)
+    failure.as(Failure).msg.must_equal("Invalid value provided for 'string': [1]")
   end
 
   # Declaration-order selection: with SEVERAL invalid arguments real
