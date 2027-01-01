@@ -4406,7 +4406,24 @@ module Krikri
       # parameter).
       KrikriJinjaFilters.register_json_filter("to_uuid") do |value, args, kwargs|
         namespace = kwargs["namespace"]? || args[0]? || JSON::Any.new("361E6D51-FAEC-444A-9079-341386DA8E2E")
-        JSON::Any.new(VariableSubstitutor::FilterCore.to_uuid(py_str(value), py_str(namespace)))
+        # Python's uuid.UUID(None) raises a TypeError before ansible's
+        # (AttributeError, ValueError) handler can wrap it, so the filter
+        # reports that bare sentence inline with no caused-by record.
+        if namespace.raw.nil?
+          raise_plugin_failure("filter", "ansible.builtin.to_uuid",
+            "one of the hex, bytes, bytes_le, fields, or int arguments must be given")
+        end
+        begin
+          JSON::Any.new(VariableSubstitutor::FilterCore.to_uuid(py_str(value), py_str(namespace)))
+        rescue ex
+          detail = ex.message || "filter failed"
+          # ansible catches uuid.UUID's ValueError/AttributeError and raises
+          # AnsibleFilterError from inside that except block, so Display
+          # chains the Invalid value namespace detail as its own stanza.
+          raise_plugin_failure("filter", "ansible.builtin.to_uuid", detail,
+            chained: true) if detail.starts_with?("Invalid value '")
+          raise ex
+        end
       end
 
       # human_readable(isbits=False, unit=None) and

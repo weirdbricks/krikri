@@ -27,6 +27,16 @@ describe "Krikri::PluginFailure.split_chain" do
     cause.must_be_nil
   end
 
+  it "splits to_uuid's namespace ValueError into the wrapper and its detail" do
+    # Issue #3945: to_uuid raises AnsibleFilterError inside its exception
+    # handler, so real prints the wrapper period-terminated and the detail
+    # as the next caused-by record.
+    wrapper, cause = Krikri::PluginFailure.split_chain(
+      "The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value 'abc' for 'namespace': badly formed hexadecimal UUID string")
+    wrapper.must_equal("The filter plugin 'ansible.builtin.to_uuid' failed.")
+    cause.must_equal("Invalid value 'abc' for 'namespace': badly formed hexadecimal UUID string")
+  end
+
   it "splits the from_json UTF-8 refusal into the wrapper and the help-folded cause" do
     # Issue #3801: ansible raises the decoder's refusal as an
     # AnsibleRuntimeError, so Display shortens the wrapper to bare

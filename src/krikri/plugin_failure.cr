@@ -62,7 +62,9 @@ module Krikri
     # refusal is the one member that is no bare Python exception at all:
     # ansible raises it as an AnsibleRuntimeError, whose help text Display
     # folds onto the cause record (split_chain does the folding; issue
-    # #3801).
+    # #3801). to_uuid's namespace error is raised from ansible's own
+    # `except (AttributeError, ValueError)` block, so its Invalid value
+    # detail is chained the same way (issue #3945).
     def self.chained_cause?(cause : String) : Bool
       cause.starts_with?("Version comparison failed: ") ||
         cause.starts_with?("Invalid version type (") ||
@@ -70,7 +72,9 @@ module Krikri
         cause.starts_with?("Invalid value for epoch value (") ||
         cause.starts_with?("items2dict requires a list of dictionaries") ||
         cause.starts_with?("Invalid match_type specified. ") ||
-        cause.starts_with?(Krikri::JsonSurrogateRefusal::PREFIX)
+        cause.starts_with?(Krikri::JsonSurrogateRefusal::PREFIX) ||
+        (cause.starts_with?("Invalid value '") &&
+          cause.includes?("' for 'namespace': badly formed hexadecimal UUID string"))
     end
 
     JSON_QUERY_PREFIX = "JMESPathError in json_query filter plugin:\n"

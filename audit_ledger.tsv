@@ -2549,6 +2549,7 @@ test/fixtures/divergence/3920-redirect-deprecation-scope-order/	divergence-case	
 test/fixtures/divergence/3921-test-failure-origin-block/	divergence-case	corpus:3921-test-failure-origin-block	pending	-	-	-	-	-
 test/fixtures/divergence/3942-chdir-eacces/	divergence-case	corpus:3942-chdir-eacces	pending	-	-	-	-	-
 test/fixtures/divergence/3944-root-nan/	divergence-case	corpus:3944-root-nan	pending	-	-	-	-	-
+test/fixtures/divergence/3945-to-uuid-namespace-cause/	divergence-case	corpus:3945-to-uuid-namespace-cause	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4689,6 +4690,7 @@ test/integration/divergence_cases/3920-redirect-deprecation-scope-order.cr	diver
 test/integration/divergence_cases/3921-test-failure-origin-block.cr	divergence-case	corpus:3921-test-failure-origin-block	pending	-	-	-	-	-
 test/integration/divergence_cases/3942-chdir-eacces.cr	divergence-case	corpus:3942-chdir-eacces	pending	-	-	-	-	-
 test/integration/divergence_cases/3944-root-nan.cr	divergence-case	corpus:3944-root-nan	pending	-	-	-	-	-
+test/integration/divergence_cases/3945-to-uuid-namespace-cause.cr	divergence-case	corpus:3945-to-uuid-namespace-cause	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

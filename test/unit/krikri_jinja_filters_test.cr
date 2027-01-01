@@ -1963,6 +1963,21 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
   end
 
+  # issue #3945: ansible's to_uuid raises its namespace error from inside
+  # except (AttributeError, ValueError), so Display splits the wrapper from
+  # the detail, while uuid.UUID(None)'s TypeError escapes inline.
+  it "splits to_uuid namespace failures but keeps None inline" do
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 'x' | to_uuid('abc') }}") }
+    wrapper, cause = Krikri::PluginFailure.split_chain(ex.raw_message)
+    wrapper.must_equal("The filter plugin 'ansible.builtin.to_uuid' failed.")
+    cause.must_equal("Invalid value 'abc' for 'namespace': badly formed hexadecimal UUID string")
+
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 'x' | to_uuid(none) }}") }
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.to_uuid' failed: " \
+                              "one of the hex, bytes, bytes_le, fields, or int arguments must be given")
+    Krikri::PluginFailure.split_chain(ex.raw_message)[1].must_be_nil
+  end
+
   # issue #3041: a YAML/template int wider than Int64 reaches the JSON layer
   # as BIGINT_SENTINEL_PREFIX + digits, but real ansible sees a Python int;
   # string/hash filters stringify it as its bare decimal digits.
