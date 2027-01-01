@@ -4,6 +4,7 @@ require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/openssl_pkey"
+require "../src/krikri/plugin_helpers/crypto_write_file"
 
 module Krikri
   # Minimal libcrypto bindings for native DH parameter generation (the
@@ -186,7 +187,9 @@ module Krikri
       end
 
       backup_file = backup(path)
-      write_generated(path, pem)
+      if error = write_generated(path, pem)
+        return PluginResult.new(changed: false, failed: true, msg: error)
+      end
       apply_attrs(path)
       success_result(true, path, size, backup_file)
     end
@@ -336,7 +339,9 @@ module Krikri
       end
 
       backup_file = backup(path)
-      write_generated(path, pem)
+      if error = write_generated(path, pem)
+        return PluginResult.new(changed: false, failed: true, msg: error)
+      end
       apply_attrs(path)
       success_result(true, path, size, backup_file)
     end
@@ -376,30 +381,12 @@ module Krikri
       res
     end
 
-    # community.crypto's write_file + AnsibleModule#atomic_move: the temp is
-    # created 0600, then a REPLACED destination keeps its own mode/owner
-    # (atomic_move's keep_dest_attrs copystat), while a NEW destination is
-    # chmodded to 0666 & ~umask. krikri used to leave every generated file
-    # at the 0600 temp mode, diverging on both shapes.
-    private def write_generated(path : String, pem : String) : Nil
-      tmp = File.tempname("dhparam", dir: File.dirname(path))
-      File.write(tmp, pem, perm: 0o600)
-      begin
-        if File.exists?(path)
-          info = File.info(path)
-          File.chmod(tmp, info.permissions.value)
-          begin
-            File.chown(tmp, uid: info.owner_id.to_i, gid: info.group_id.to_i)
-          rescue File::Error
-            # atomic_move swallows EPERM from the copystat chown too.
-          end
-        else
-          File.chmod(tmp, 0o666 & ~creation_umask)
-        end
-        File.rename(tmp, path)
-      ensure
-        File.delete(tmp) if File.exists?(tmp)
-      end
+    # community.crypto's write_file + AnsibleModule#atomic_move: a
+    # REPLACED destination keeps its own mode/owner, while a NEW
+    # destination is chmodded to 0666 & ~umask, and any failure carries
+    # write_file's "Error while writing result: ..." wrapper.
+    private def write_generated(path : String, pem : String) : String?
+      PluginHelpers::CryptoWriteFile.write(path, pem)
     end
 
     private def apply_attrs(path : String) : Bool

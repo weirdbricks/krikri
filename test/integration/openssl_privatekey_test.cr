@@ -584,4 +584,22 @@ describe "openssl_privatekey plugin" do
     result["msg"].as_s.must_equal("chown failed: failed to look up user no_such_user_xyz")
     result["path"].as_s.must_equal(path)
   end
+
+  it "fails with write_file's unwritable-directory message" do
+    skip "root ignores the 0555 directory this spec needs" if PluginSpecHelper.running_as_root?
+
+    dir = key_path("unwritable-dir")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "key.pem")
+    File.chmod(dir, 0o555)
+    begin
+      result = PluginSpecHelper.run("openssl_privatekey", {"path" => path, "type" => "Ed25519"})
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Error while writing result: The destination directory '#{dir}' is not writable by the current user.")
+      File.exists?(path).must_equal(false)
+    ensure
+      File.chmod(dir, 0o755)
+    end
+  end
 end

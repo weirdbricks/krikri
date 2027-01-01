@@ -7,6 +7,7 @@ require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/openssl_pkey"
 require "../src/krikri/plugin_helpers/crypto_time_spec"
 require "../src/krikri/plugin_helpers/x509_cert_info"
+require "../src/krikri/plugin_helpers/crypto_write_file"
 
 module Krikri
   # x509_certificate plugin (community.crypto.x509_certificate) -
@@ -368,7 +369,7 @@ module Krikri
 
     private def generate(path : String, provider : String, privatekey_path : String?,
                          csr_path : String, ownca_path : String?, ownca_privatekey_path : String?) : String?
-      tmp = File.tempname("x509-cert", dir: File.dirname(path))
+      tmp = PluginHelpers::CryptoWriteFile.stage
       ext_file = File.tempname("x509-ext")
       begin
         digest = @params[provider == "ownca" ? "ownca_digest" : "selfsigned_digest"]? || "sha256"
@@ -405,8 +406,7 @@ module Krikri
         if error = run_openssl(args)
           return error
         end
-        File.rename(tmp, path)
-        nil
+        PluginHelpers::CryptoWriteFile.commit(tmp, path)
       ensure
         File.delete(tmp) if File.exists?(tmp)
         File.delete(ext_file) if File.exists?(ext_file)
