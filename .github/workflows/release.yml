@@ -401,8 +401,8 @@ jobs:
         run: |
           # From the checked-out main, not the tag: main may have moved on
           # while the release was building.
-          VERSION="$(sed -n -E 's/.*VERSION = "([^"]+)".*/\1/p' src/krikri/version.cr)"
-          sed -i -E "s#(badge/version-)[^-]+(-blue)#\1${VERSION}\2#" README.md
+          VERSION="$(sed -n -E 's/^  VERSION = "([^"]+)".*/\1/p' src/krikri/version.cr)"
+          sed -i -E "s#badge/version-[^-]+-blue#badge/version-${VERSION}-blue#" README.md
 
       # Formula/krikri-multiarch.rb pins the same version/url/sha256 the
       # default formula gets - but only krikri.rb is templated above, so

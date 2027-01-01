@@ -1,16 +1,16 @@
 class Krikri < Formula
   desc "Ansible-compatible automation tool, written in Crystal"
   homepage "https://github.com/weirdbricks/krikri"
-  version "0.9.4241"
+  version "1.0.0"
   license "GPL-3.0-or-later"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.4241/krikri-v0.9.4241-darwin-arm64.tar.gz"
-      sha256 "340099b4dc386162b19174ea922e2226e2b617421a9dccbe7af529e52d56ce9e"
+      url "https://github.com/weirdbricks/krikri/releases/download/v1.0.0/krikri-v1.0.0-darwin-arm64.tar.gz"
+      sha256 "aa75cfda2b7bdb8910fc8b0982ef6da25ef2a659e5650c29975904348e81e164"
     else
-      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.4241/krikri-v0.9.4241-darwin-x86_64.tar.gz"
-      sha256 "4b6d6e5b6d340f94e5371756a0f37e638dff4a4c815d8c3c484dfe6336aa2d6e"
+      url "https://github.com/weirdbricks/krikri/releases/download/v1.0.0/krikri-v1.0.0-darwin-x86_64.tar.gz"
+      sha256 "428b5425653b11de9c1a6663bbda33b9d822725d70d29d91b1ded4fde9c6bb40"
     end
 
     # Unlike the Linux binaries (fully static musl builds, zero runtime
@@ -35,11 +35,11 @@ class Krikri < Formula
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.4241/krikri-v0.9.4241-linux-arm64.tar.gz"
-      sha256 "b9f39bd07ad3fbaf673366040d99b619e9b78eaacccc915bf83d3e940de67292"
+      url "https://github.com/weirdbricks/krikri/releases/download/v1.0.0/krikri-v1.0.0-linux-arm64.tar.gz"
+      sha256 "5630fd679c3344e6979157d81c8db9e5e963c2bf223f8f2525b55a728100a451"
     else
-      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.4241/krikri-v0.9.4241-linux-x86_64.tar.gz"
-      sha256 "b1e79541c6d70f9ca49195de2e69dc85e5949f387a701e64cccd99df7137eb77"
+      url "https://github.com/weirdbricks/krikri/releases/download/v1.0.0/krikri-v1.0.0-linux-x86_64.tar.gz"
+      sha256 "3da3b18f5bfd8ed6ee6a04c76ff757436ac6bf6e89438195418e06463e455e88"
     end
   end
 
