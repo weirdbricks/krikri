@@ -9,36 +9,9 @@
 
 ---
 
-## Table of Contents
-
-<table>
-<tr>
-<td valign="top">
-
-- [What is krikri?](#-what-is-krikri)
-- [How krikri differs from Ansible](#-how-krikri-differs-from-ansible)
-- [AWS SSM Session Manager Support](#-aws-ssm-session-manager-support)
-- [Performance](#-performance)
-- [Quick Start](#-quick-start)
-  - [Install via Homebrew](#install-via-homebrew-macoslinux-prebuilt-binaries)
-  - [Build from source](#build-from-source)
-  - [Example playbook](#example-playbook)
-- [Command Reference](#-command-reference)
-  - [Callback plugins](#callback-plugins)
-- [Testing](#-testing)
-- [Contributing](#-contributing)
-- [License](#-license)
-- [Why "krikri"?](#-why-krikri)
-- [Acknowledgments](#-acknowledgments)
-
-</td>
-<td valign="top" align="right">
-
-<img src="docs/krikri-mascot.png" alt="Kri Kri, the Cretan wild goat astronaut sipping iced coffee" width="260">
-
-</td>
-</tr>
-</table>
+<p align="center">
+  <img src="docs/krikri-mascot.png" alt="Kri Kri, the Cretan wild goat astronaut sipping iced coffee" width="260">
+</p>
 
 ---
 
