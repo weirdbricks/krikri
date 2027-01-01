@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [touch template to a fixed mtime] *****************************************
+changed: [localhost]
+
+TASK [render managed template] *************************************************
+changed: [localhost]
+
+TASK [show rendered output] ****************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Built 2026 from managed.j2\n"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: DEFAULT_MANAGED_STR option. Reason: The `ansible_managed` variable can be set just like any other variable, or a different variable can be used.
+Alternatives: Set the `ansible_managed` variable, or use any custom variable in templates. This feature will be removed from ansible-core version 2.23.
+

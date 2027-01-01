@@ -2535,6 +2535,7 @@ test/fixtures/divergence/3903-chain-dict-membership/	divergence-case	corpus:3903
 test/fixtures/divergence/3905-slice-literal-bounds/	divergence-case	corpus:3905-slice-literal-bounds	pending	-	-	-	-	-
 test/fixtures/divergence/3906-slice-key-colon/	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
 test/fixtures/divergence/3910-template-empty-dest-order/	divergence-case	corpus:3910-template-empty-dest-order	pending	-	-	-	-	-
+test/fixtures/divergence/3912-ansible-managed-str/	divergence-case	corpus:3912-ansible-managed-str	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4660,6 +4661,7 @@ test/integration/divergence_cases/3903-chain-dict-membership.cr	divergence-case	
 test/integration/divergence_cases/3905-slice-literal-bounds.cr	divergence-case	corpus:3905-slice-literal-bounds	pending	-	-	-	-	-
 test/integration/divergence_cases/3906-slice-key-colon.cr	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
 test/integration/divergence_cases/3910-template-empty-dest-order.cr	divergence-case	corpus:3910-template-empty-dest-order	pending	-	-	-	-	-
+test/integration/divergence_cases/3912-ansible-managed-str.cr	divergence-case	corpus:3912-ansible-managed-str	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

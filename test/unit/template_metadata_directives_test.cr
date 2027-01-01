@@ -1,6 +1,28 @@
 require "../minitest_helper"
+require "file_utils"
+require "../../src/krikri/ansible_config"
 require "../../src/krikri/plugin_helpers/template_metadata"
 require "../../src/krikri/plugin_helpers/template_directives"
+
+private def with_managed_str_cfg(content : String, & : ->)
+  dir = PluginSpecHelper.tmp_path("template-metadata-cfg-#{Random::Secure.hex(4)}")
+  FileUtils.mkdir_p(dir)
+  File.write(File.join(dir, "ansible.cfg"), content)
+
+  saved = ENV["ANSIBLE_CONFIG"]?
+  ENV["ANSIBLE_CONFIG"] = File.join(dir, "ansible.cfg")
+  begin
+    Krikri::AnsibleConfig.base_dir = dir
+    yield
+  ensure
+    Krikri::AnsibleConfig.base_dir = Dir.current
+    if saved
+      ENV["ANSIBLE_CONFIG"] = saved
+    else
+      ENV.delete("ANSIBLE_CONFIG")
+    end
+  end
+end
 
 describe "template metadata helper" do
   it "generates ansible-core's template metadata variables" do
@@ -36,6 +58,37 @@ describe "template metadata helper" do
     meta.ansible_managed.must_be_nil
     meta.to_json_vars.has_key?("ansible_managed").must_equal(false)
     meta.to_json_vars["template_destpath"].raw.must_be_nil
+  end
+end
+
+describe "template metadata ansible_managed config" do
+  exclusive!
+
+  it "formats [defaults] ansible_managed with named fields and strftime at the template mtime" do
+    path = PluginSpecHelper.tmp_path("template_metadata_configured_test.j2")
+    File.write(path, "hello\n")
+    mtime = Time.local(2020, 5, 6, 7, 8, 9)
+    File.utime(mtime, mtime, path)
+
+    with_managed_str_cfg("[defaults]\nansible_managed = Built %Y from {file} by {uid} on {host}\ndeprecation_warnings = False\n") do
+      meta = Krikri::PluginHelpers::TemplateMetadata.generate(
+        "templates/meta.j2", path, include_ansible_managed: true)
+      meta.ansible_managed.must_equal(
+        "Built 2020 from templates/meta.j2 by #{meta.uid.raw} on #{System.hostname}")
+    end
+  end
+
+  it "escapes doubled braces the way Python str.format does" do
+    path = PluginSpecHelper.tmp_path("template_metadata_escaped_braces_test.j2")
+    File.write(path, "hello\n")
+    mtime = Time.local(2020, 5, 6, 7, 8, 9)
+    File.utime(mtime, mtime, path)
+
+    with_managed_str_cfg("[defaults]\nansible_managed = {{literal}} %Y {file}\ndeprecation_warnings = False\n") do
+      meta = Krikri::PluginHelpers::TemplateMetadata.generate(
+        "managed.j2", path, include_ansible_managed: true)
+      meta.ansible_managed.must_equal("{literal} 2020 managed.j2")
+    end
   end
 end
 
