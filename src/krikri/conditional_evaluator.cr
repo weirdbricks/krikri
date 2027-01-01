@@ -69,6 +69,21 @@ module Krikri
     end
   end
 
+  # The test-plugin twin of FilterPluginTemplateError: a non-strict render
+  # (a template FILE) still has to carry the Origin block and help text an
+  # offending test argument attaches to its plugin failure (issue #3921).
+  class TestPluginTemplateError < KrikriJinja::TemplateError
+    getter cause_text : String
+    getter cause_record : String?
+    getter cause_origin : String?
+    getter cause_help : String?
+
+    def initialize(message : String, @cause_text : String, @cause_record : String? = nil,
+                   @cause_origin : String? = nil, @cause_help : String? = nil)
+      super(message, 0)
+    end
+  end
+
   # A TEST PLUGIN's runtime failure: ansible-core wraps it as
   # "The test plugin '<fqcn>' failed: <cause>" (issue #1365). Only a cause
   # raised inside the plugin's own `except` gets a separate innermost stanza;

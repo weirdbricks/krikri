@@ -1,0 +1,7 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: template bogus match_type
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/tpl.j2"
+        dest: "{{ playbook_dir }}/out.txt"

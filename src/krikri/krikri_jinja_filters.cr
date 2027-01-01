@@ -1696,14 +1696,20 @@ module Krikri
                elsif offending || help_text
                  PluginFailure.value_record(detail, offending, help_text)
                end
+      origin = offending ? "Origin: <unknown>\n\n#{offending}" : nil
+      text = cause_text || detail
       if kind == "test"
         if strict
           raise Krikri::TestPluginError.new(message, nil, record)
         end
+        # The engine re-raises TemplateError subclasses untouched but wraps any
+        # other exception in a plain TemplateError, so the record-bearing type
+        # must be a TemplateError subclass itself to survive the filter call.
+        if record
+          raise Krikri::TestPluginTemplateError.new(message, text, record, origin, help_text)
+        end
         raise KrikriJinja::TemplateError.new(message, 0)
       end
-      origin = offending ? "Origin: <unknown>\n\n#{offending}" : nil
-      text = cause_text || detail
       # The engine re-raises TemplateError subclasses untouched but wraps any
       # other exception in a plain TemplateError, so the record-bearing type
       # must be a TemplateError subclass itself to survive the filter call.

@@ -826,7 +826,14 @@ module Krikri
       # Display chains behind it. A filter's wrapper is already the whole
       # stanza ("The filter plugin 'x' failed: <cause>").
       if detail = TestPluginError.executed_detail(ex.raw_message)
-        @render_error_plugin_failure, @render_error_plugin_cause = PluginFailure.split_chain(detail)
+        if ex.is_a?(Krikri::TestPluginTemplateError)
+          @render_error_plugin_failure = detail.sub(/ failed: .*\z/m, " failed.")
+          @render_error_plugin_cause = ex.cause_text
+          @render_error_plugin_cause_origin = ex.cause_origin
+          @render_error_plugin_cause_help = ex.cause_help
+        else
+          @render_error_plugin_failure, @render_error_plugin_cause = PluginFailure.split_chain(detail)
+        end
       elsif detail = PluginFailure.executed_filter_detail(ex.raw_message)
         if ex.is_a?(Krikri::FilterPluginTemplateError)
           @render_error_plugin_failure = detail.sub(/ failed: .*\z/m, " failed.")
