@@ -863,6 +863,26 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ '192.168.1.1' | ansible.utils.ipaddr(query='address') }}").must_equal("192.168.1.1")
   end
 
+  it "binds value/arg keywords and extra positionals like the real plugins (issue #3887)" do
+    render("{{ '1.2.3.4' | ansible.utils.ipaddr(value='8.8.8.8') }}").must_equal("8.8.8.8")
+    render("{{ '1.2.3.4' | ansible.utils.ip4_hex(arg='8.8.8.8') }}").must_equal("08080808")
+    render("{{ value | ansible.utils.ipaddr(value='8.8.8.8') }}", {"value" => JSON.parse(%({"a": 1}))}).must_equal("8.8.8.8")
+    render("{{ '1.2.3.4' | ansible.utils.ipv4('address', 'extra') }}").must_equal("1.2.3.4")
+    render("{{ '2001:db8::1/64' | ansible.utils.ipwrap('network') }}").must_equal("[2001:db8::1]/64")
+    render("{{ '1.2.3.4' | ansible.utils.ipaddr('address', 4) }}").must_equal("1.2.3.4")
+    render("{{ '2001:db8::1/64' | ansible.utils.ipaddr('address', 4) }}").must_equal("False")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ '1.2.3.4' | ansible.utils.ipaddr('address','extra') }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.utils.ipaddr' failed: ['argument \\'version\\' is of type str and we were unable to convert to int: \"\\'extra\\'\" cannot be converted to an int']")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ '192.168.1.1/24' | ansible.utils.ipsubnet(26, index='bad') }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.utils.ipsubnet' failed: ['argument \\'index\\' is of type str and we were unable to convert to int: \"\\'bad\\'\" cannot be converted to an int']")
+  end
+
   it "parses from_json nested beyond Crystal's default 512-level cap" do
     nested = "[" * 513 + "]" * 513
     render("{{ value | from_json | length }}", {"value" => JSON::Any.new(nested)}).must_equal("1")

@@ -324,42 +324,20 @@ module Krikri
         end
       end
 
-      # ansible.utils ipaddr family option resolution (issue #3798): the
-      # real plugins merge kwargs over the positional args
-      # (`data.update(kwargs)`), so an option's effective value is the
-      # kwarg when spelled `name=...` and the positional argument
-      # otherwise. An int kwarg value (`ipsubnet(query=26)`) coerces to
-      # the text form the core parses, exactly like the positional
-      # spelling's own "26" -> "26" resolution.
-      private def resolved_family_option_text(kwargs : Hash(String, JSON::Any), name : String, positional : String?) : String
-        if (kwarg = kwargs[name]?)
-          return family_kwarg_text(kwarg)
-        end
-        resolved_query_arg(positional)
+      # ansible.utils family option binding (issues #3798, #3887): the real
+      # plugins build `data = dict(zip(keys, args[1:]))` and then
+      # `data.update(kwargs)`, where args[1] is the piped value and later
+      # positionals bind later option names (dropped once the keys list
+      # ends, as ipwrap's positional query is).
+      private def bind_family_options(name : String, value : JSON::Any, positionals : Array(String),
+                                      kwargs : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+        resolved = positionals.map { |arg| resolve_expression(arg) }
+        IpAddrCore.bind_options(name, value, resolved, kwargs)
       end
 
-      # Same, for options that stay absent (nil) when not given at all
-      # (ipsubnet's index), unlike the query-style options that default
-      # to the empty text.
-      private def resolved_family_optional_text(kwargs : Hash(String, JSON::Any), name : String, positional : String?) : String?
-        if (kwarg = kwargs[name]?)
-          return family_kwarg_text?(kwarg)
-        end
-        positional.try { |arg| resolved_query_arg(arg) }
-      end
-
-      # The integer options (ipmath's amount, the nth_usable filters'
-      # offset) plus the text the real plugin's own "not a valid
-      # integer" message interpolates when the value is not an integer.
-      private def resolved_family_int(kwargs : Hash(String, JSON::Any), name : String, positional : String?) : {Int64?, String}
-        if (kwarg = kwargs[name]?)
-          {family_kwarg_int(kwarg), family_kwarg_text(kwarg)}
-        else
-          {resolved_int_arg(positional), positional || ""}
-        end
-      end
-
-      private def family_kwarg_text(arg : JSON::Any) : String
+      private def family_option_text(bound : Hash(String, JSON::Any), name : String) : String
+        arg = bound[name]?
+        return "" unless arg
         case raw = arg.raw
         when String  then raw
         when Int64   then raw.to_s
@@ -368,19 +346,13 @@ module Krikri
         end
       end
 
-      private def family_kwarg_text?(arg : JSON::Any) : String?
+      private def family_option_optional_text(bound : Hash(String, JSON::Any), name : String) : String?
+        arg = bound[name]?
+        return nil unless arg
         case raw = arg.raw
         when String  then raw
         when Int64   then raw.to_s
         when Float64 then raw.to_s
-        end
-      end
-
-      private def family_kwarg_int(arg : JSON::Any) : Int64?
-        case raw = arg.raw
-        when Int64   then raw
-        when Float64 then raw.to_i64
-        when String  then raw.strip.to_i64?
         end
       end
 

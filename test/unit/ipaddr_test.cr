@@ -370,6 +370,27 @@ describe Krikri::IpAddrCore do
     engine.apply(j("192.168.1.1"), "ansible.utils.ipmath(1, amount=5)").must_equal(j("192.168.1.6"))
   end
 
+  it "binds value/arg keywords and extra positionals like the real plugins (issue #3887)" do
+    engine = Krikri::VariableSubstitutor::FilterEngine.new
+    engine.apply(j("1.2.3.4"), "ansible.utils.ipaddr(value='8.8.8.8')").must_equal(j("8.8.8.8"))
+    engine.apply(JSON.parse(%({"a": 1})), "ansible.utils.ipaddr(value='8.8.8.8')").must_equal(j("8.8.8.8"))
+    engine.apply(j("1.2.3.4"), "ansible.utils.ip4_hex(arg='8.8.8.8')").must_equal(j("08080808"))
+    engine.apply(j("1.2.3.4"), "ansible.utils.ipv4('address', 'extra')").must_equal(j("1.2.3.4"))
+    engine.apply(j("2001:db8::1/64"), "ansible.utils.ipwrap('network')").must_equal(j("[2001:db8::1]/64"))
+    engine.apply(j("1.2.3.4"), "ansible.utils.ipaddr('address', 4)").must_equal(j("1.2.3.4"))
+    engine.apply(j("2001:db8::1/64"), "ansible.utils.ipaddr('address', 4)").raw.must_equal(false)
+    ex = assert_raises(Krikri::FilterPluginError) do
+      engine.apply(j("1.2.3.4"), "ansible.utils.ipaddr('address','extra')")
+    end
+    ex.message.must_equal(
+      "The filter plugin 'ansible.utils.ipaddr' failed: ['argument \\'version\\' is of type str and we were unable to convert to int: \"\\'extra\\'\" cannot be converted to an int']")
+    ex = assert_raises(Krikri::FilterPluginError) do
+      engine.apply(j("192.168.1.1/24"), "ansible.utils.ipsubnet(26, index='bad')")
+    end
+    ex.message.must_equal(
+      "The filter plugin 'ansible.utils.ipsubnet' failed: ['argument \\'index\\' is of type str and we were unable to convert to int: \"\\'bad\\'\" cannot be converted to an int']")
+  end
+
   it "rejects unknown keyword arguments like ansible.utils' argspec validator (issue #3799)" do
     engine = Krikri::VariableSubstitutor::FilterEngine.new
     {

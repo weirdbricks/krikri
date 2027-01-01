@@ -1,0 +1,50 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ipaddr value kwarg] ******************************************************
+ok: [localhost] => {
+    "msg": "8.8.8.8"
+}
+
+TASK [ip4_hex arg kwarg] *******************************************************
+ok: [localhost] => {
+    "msg": "08080808"
+}
+
+TASK [ipaddr extra positional] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.utils.ipaddr' failed: ['argument \'version\' is of type str and we were unable to convert to int: "\'extra\'" cannot be converted to an int']
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8       debug:
+ 9         msg: "{{ '1.2.3.4' | ansible.utils.ip4_hex(arg='8.8.8.8') }}"
+10     - name: ipaddr extra positional
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9         msg: "{{ '1.2.3.4' | ansible.utils.ip4_hex(arg='8.8.8.8') }}"
+10     - name: ipaddr extra positional
+11       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.utils.ipaddr' failed: ['argument \'version\' is of type str and we were unable to convert to int: "\'extra\'" cannot be converted to an int']
+Origin: <WORK>/playbook.yml:12:14
+
+10     - name: ipaddr extra positional
+11       debug:
+12         msg: "{{ '1.2.3.4' | ansible.utils.ipaddr('address','extra') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.utils.ipaddr' failed: ['argument \\'version\\' is of type str and we were unable to convert to int: \"\\'extra\\'\" cannot be converted to an int']"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

@@ -2515,6 +2515,7 @@ test/fixtures/divergence/3883-map-empty-arg-order/	divergence-case	corpus:3883-m
 test/fixtures/divergence/3884-subelements-wide-index/	divergence-case	corpus:3884-subelements-wide-index	pending	-	-	-	-	-
 test/fixtures/divergence/3885-dict2items-eager-names/	divergence-case	corpus:3885-dict2items-eager-names	pending	-	-	-	-	-
 test/fixtures/divergence/3886-dict2items-arg-validation/	divergence-case	corpus:3886-dict2items-arg-validation	pending	-	-	-	-	-
+test/fixtures/divergence/3887-utils-family-arg-binding/	divergence-case	corpus:3887-utils-family-arg-binding	pending	-	-	-	-	-
 test/fixtures/divergence/3890-shuffle-unhashable-seed/	divergence-case	corpus:3890-shuffle-unhashable-seed	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4621,6 +4622,7 @@ test/integration/divergence_cases/3883-map-empty-arg-order.cr	divergence-case	co
 test/integration/divergence_cases/3884-subelements-wide-index.cr	divergence-case	corpus:3884-subelements-wide-index	pending	-	-	-	-	-
 test/integration/divergence_cases/3885-dict2items-eager-names.cr	divergence-case	corpus:3885-dict2items-eager-names	pending	-	-	-	-	-
 test/integration/divergence_cases/3886-dict2items-arg-validation.cr	divergence-case	corpus:3886-dict2items-arg-validation	pending	-	-	-	-	-
+test/integration/divergence_cases/3887-utils-family-arg-binding.cr	divergence-case	corpus:3887-utils-family-arg-binding	pending	-	-	-	-	-
 test/integration/divergence_cases/3890-shuffle-unhashable-seed.cr	divergence-case	corpus:3890-shuffle-unhashable-seed	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
