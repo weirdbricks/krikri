@@ -1,6 +1,6 @@
 # Known Missing / Known Limits
 
-Deliberate limits only — decisions already made, with the reasoning attached. Nothing here is
+Deliberate limits only: decisions already made, with the reasoning attached. Nothing here is
 waiting on anyone. Open gaps (defects with an unknown or unfinished fix) live in
 [GitHub issues](https://github.com/weirdbricks/krikri/issues); round narrative lives in `git log`.
 
@@ -14,7 +14,7 @@ Test-suite/harness environment notes (not limits) live in `AGENTS.md`'s
 
 ## Deliberate limits (decided, not defects)
 
-Do not re-litigate without new evidence — open an issue if new evidence turns up.
+Do not re-litigate without new evidence; open an issue if new evidence turns up.
 
 ### `ansible_shell_type` is validated; `ansible_shell_executable` is honored on SSH; `ansible_remote_tmp` is a no-op
 
@@ -46,8 +46,8 @@ no AWS CLI, no `session-manager-plugin`, no S3 bucket.
   (`ssm-user`); `become`/`become_user` is the way to switch privileges.
 - **Linux shells only; Windows will not be added (#1695).** A PowerShell shell type or Windows
   os_family/system fails before a session opens. `winrm`/`psrp` are refused as unsupported
-  connection plugins (not mapped onto ssh — #2881); there is no winrm/psrp transport.
-- **No port forwarding, no SSH-over-SSM, no smux** — non-goals.
+  connection plugins (not mapped onto ssh, #2881); there is no winrm/psrp transport.
+- **No port forwarding, no SSH-over-SSM, no smux** (non-goals).
 - **`async:` works**, session is the job's lifetime: a detached `nohup`/`setsid` worker writes
   `~/.ansible_async/<jid>`; the agent does not reap detached children when the session ends (#1693).
   No controller-side kill on `async:` timeout (same as ssh).
@@ -86,8 +86,8 @@ file) still diverge the old way (missing-file error, rc=1). Issues #934, #945, #
 
 2.21.6 crashes at load (rc=250, uncaught `TypeError`) on nested tag lists/dicts and non-string tags
 in `--list-tasks`/`--list-tags`. Krikri does not reproduce those Python crash surfaces (it flattens
-and stringifies instead). The real behavioral gaps — comma splitting, native-typed tag selection,
-post-validation refusal of float/date tags — are matched byte for byte (`3625-*` cases). Real's
+and stringifies instead). The real behavioral gaps (comma splitting, native-typed tag selection,
+post-validation refusal of float/date tags) are matched byte for byte (`3625-*` cases). Real's
 error chain prints the tag list in Python `set` order (hash-randomized for mixed types); krikri
 prints loaded order, so a multi-tag repr only matches when the order is unambiguous.
 
@@ -196,7 +196,7 @@ callbacks are never executed; listing modes print no callback warning. Consequen
 
 `strategy:` resolves `linear`/`free`/`host_pinned`/`debug`. Any other name found on Ansible's
 strategy loader paths stops at startup with `[ERROR]: Strategy plugin '<name>' (<path>) cannot be
-executed by krikri-playbook; ...` (rc 1) — running it as linear let plays finish with results the
+executed by krikri-playbook; ...` (rc 1); running it as linear let plays finish with results the
 plugin never produced (#1439/#1456/#1657). Unknown names fail with Ansible's own `Invalid play
 strategy specified: <name>`; `debug`'s interactive prompt is not implemented.
 
@@ -234,11 +234,11 @@ accepts several. Run them one at a time or merge the plays.
 
 ### Output-parity tiers: the cosmetic warning tier is best-effort, not a divergence to fix
 
-- **Tier 1 — behavior:** exit code, per-task results, RECAP counters, host state. Every difference
+- **Tier 1 (behavior):** exit code, per-task results, RECAP counters, host state. Every difference
   is a defect.
-- **Tier 2 — structured output:** result fields, JSON shape/key order, `no_log`, fatal wording,
+- **Tier 2 (structured output):** result fields, JSON shape/key order, `no_log`, fatal wording,
   `Origin:` context. A difference gets an issue.
-- **Tier 3 — cosmetic warnings:** `[WARNING]`/`[DEPRECATION WARNING]` text/order/dedup, emulated
+- **Tier 3 (cosmetic warnings):** `[WARNING]`/`[DEPRECATION WARNING]` text/order/dedup, emulated
   Python-internal notices. Fixed opportunistically, never a blocking divergence issue.
 
 The corpus tests stay exact in all tiers for what krikri already matches. Decided 2026-11-18.
@@ -253,9 +253,9 @@ Target is byte-for-byte stdout/stderr/rc, except:
   loops (#355), `filesystem`'s `FSTYPE-SET-ORDER`, `firewalld_info` zone notes (#2621, #1628),
   `unarchive` handler reasons (#255/#112), `openssl_csr`/`postgresql_privs` set orders.
 - `uri:` result's `date` header (server wall clock, unmatchable; masked in `output_parity.sh` and
-  `Compare`, not yet in the generator — kpg #1073).
+  `Compare`, not yet in the generator; kpg #1073).
 - `validate:` stderr with haproxy's PID `(590)` (masked in `output_parity.sh`; role-tester needs its
-  own mask — #1090).
+  own mask (#1090).
 - `-vvv` mechanics lines (no interpreter/module file/staged tmp dir exists), and `copy:`/`template:`
   `-vvv` `invocation.module_args` naming a random staged file (masked).
 - Malformed `-e '{...'` (Ansible exits 4 with a longer chain); `--version`, `--help` and unknown
@@ -310,7 +310,7 @@ is deliberately environment-based. Consequences:
   collections installed only in site-packages are not (see the next subsection, #2831).
 - Load-time refusal happens only where the baked tables prove a miss (BARE redirect to a missing
   collection module, unknown FQCN namespace, missing pinned release, unresolvable `ansible.builtin`
-  leaf, unresolvable bare name) — issues #2895, #1986, #2476, #1909, #2246, #2497, #3131. Escapes
+  leaf, unresolvable bare name); issues #2895, #1986, #2476, #1909, #2246, #2497, #3131. Escapes
   real's loader has stay (`library/`, external plugins, playbook-adjacent collections, lazy
   `action:`/`local_action:`). Anything else falls back to the unavailable-module flow (skip a
   `when:`-gated task; reachable ones report `uses unimplemented plugin` and exit 4; check-mode-only
@@ -397,7 +397,7 @@ including bit-exact `random`, `groupby`, `win_basename`/`win_dirname`).
 
 Six removed in 2026-11: `community.rabbitmq.rabbitmq_user`, `community.general.java_cert`,
 `community.general.maven_artifact`, `community.general.pacman`, `community.general.pkgng`,
-`community.general.elasticsearch_plugin` — each only closed one divergence on unsupported host
+`community.general.elasticsearch_plugin`: each only closed one divergence on unsupported host
 families and cost ~3.4k plugin LOC. They take the normal unavailable-module path. Six others came
 back after live roles: `snap` (#1775), `zypper` (#1850, probe-only), `rabbitmq_plugin` (#2228/#2631,
 full), `zfs` (#2531), `zypper_repository` (#2636), `deploy_helper` (#2003).
@@ -420,7 +420,7 @@ key is deliberately absent. Every other fact key matches.
 - **Arbitrary modules** run on the target via the `py_module` plugin, with sources from role
   `library/`, loaded roles, playbook-adjacent `library/`, `[defaults] library`/`ANSIBLE_LIBRARY`
   and the playbook-adjacent collection tree. A source-less reference warns at parse time and exits
-  4 when reachable (Ansible refuses at parse time and runs nothing — the run-differs half stays).
+  4 when reachable (Ansible refuses at parse time and runs nothing; the run-differs half stays).
 - **Installed collections and collection filters are not executed**: a module reference reports
   "unavailable modules" (not-found direction of #2831); a filter fails with `No filter named 'x'.`
   (`PythonFilterRunner` is role/playbook `filter_plugins/` only). The `bodsch.*` roles keep
@@ -476,7 +476,7 @@ surrogate range because PCRE2 rejects raw surrogates.
   including long aliases. `-M`/`--module-path` is accepted and ignored (compiled modules; kept
   distinct from `--plugin-path`, #1755). `--scp-extra-args` extends scp lines alongside
   `--ssh-common-args`; `--sftp-extra-args` inert; `--flush-cache` behavioral in both CLIs.
-  Short forms match Ansible (`-C` check, `-D` diff, `-c` connection — previously `-c` meant check,
+  Short forms match Ansible (`-C` check, `-D` diff, `-c` connection; previously `-c` meant check,
   now a deliberate breaking change; `-d` is an extra `--diff` alias).
 - **Cloud modules:** only a narrow `amazon.aws`/EC2 slice (`ec2_instance`, `ec2_key`,
   `ec2_security_group`, `ec2_ami_info`, `ec2_vpc_net_info`, `ec2_vpc_subnet_info`,
