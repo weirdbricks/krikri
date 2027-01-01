@@ -821,7 +821,7 @@ module Krikri
           directive_deprecation_spelling = module_deprecation_spelling
           directive_deprecation_origin = deprecation_origin
         elsif deprecated
-          ResultDisplay.emit_module_redirect_deprecation(module_deprecation_spelling, deprecation_origin)
+          ResultDisplay.emit_module_redirect_deprecation(module_deprecation_spelling, deprecation_origin, task_collections)
         end
       end
       TaskDeprecationInfo.new(task_collections, directive_deprecation_spelling, directive_deprecation_origin, module_deprecation_spelling)

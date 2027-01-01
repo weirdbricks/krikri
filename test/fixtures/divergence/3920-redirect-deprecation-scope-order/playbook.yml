@@ -1,0 +1,10 @@
+---
+- hosts: localhost
+  gather_facts: false
+  collections:
+    - ansible.mysql
+  tasks:
+    - name: t1
+      mysql_db:
+        name: test
+      when: false

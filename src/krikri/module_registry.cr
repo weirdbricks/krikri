@@ -596,9 +596,22 @@ module Krikri
     end
 
     private def self.redirect_deprecation_bare_lookup(name : String, collections : Array(String)?) : RedirectDeprecation?
+      # Real's loader tries each scope entry as `{collection}.{name}` before
+      # the last-ditch ansible.legacy builtin-runtime hop, and stops at the
+      # first candidate that resolves. A scoped native module therefore
+      # silences the redirect deprecation the builtin hop would have recorded
+      # (ansible.mysql's mysql_db under collections: [ansible.mysql]).
+      if collections
+        collections.each do |collection|
+          qualified = "#{collection}.#{name}"
+          if entry = redirect_deprecation_at_hop(qualified)
+            return entry
+          end
+          return nil if CollectionIndex.reference_resolves?(qualified)[:resolves] == true
+        end
+      end
       redirect_deprecation_first_hop_lookup(name) ||
         redirect_deprecation_at_hop(name) ||
-        redirect_deprecation_scoped_lookup(name, collections) ||
         redirect_deprecation_aws_lookup(name)
     end
 
@@ -611,17 +624,6 @@ module Krikri
                CollectionIndex.builtin_action_redirect(name) || return nil
       if entry = REDIRECT_DEPRECATIONS[target]?
         return {target, entry}
-      end
-      nil
-    end
-
-    private def self.redirect_deprecation_scoped_lookup(name : String, collections : Array(String)?) : RedirectDeprecation?
-      return nil unless collections
-      collections.each do |collection|
-        qualified = "#{collection}.#{name}"
-        if entry = REDIRECT_DEPRECATIONS[qualified]?
-          return {qualified, entry}
-        end
       end
       nil
     end

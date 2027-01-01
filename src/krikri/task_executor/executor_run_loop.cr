@@ -4305,7 +4305,7 @@ module Krikri
     # block per distinct Origin.
     private def emit_directive_module_deprecation(task : Task) : Nil
       if spelling = task.directive_deprecation_spelling
-        ResultDisplay.emit_module_redirect_deprecation(spelling, task.directive_deprecation_origin)
+        ResultDisplay.emit_module_redirect_deprecation(spelling, task.directive_deprecation_origin, task.collection_scope)
       end
     end
 
@@ -6591,7 +6591,7 @@ module Krikri
     # condition), which is what keeps its entry out.
     private def attach_module_redirect_deprecations(task : Task, result : JSON::Any) : JSON::Any
       entry = PlaybookParser.redirect_deprecation_result_entry(
-        task.module_deprecation_spelling || task.module_name) || return result
+        task.module_deprecation_spelling || task.module_name, task.collection_scope) || return result
       # A task that ran the role's / playbook's own `library/` file rather
       # than the collection module the bare name redirects to carries no
       # load-time deprecation at all in real (issue #2329 - the same shadow

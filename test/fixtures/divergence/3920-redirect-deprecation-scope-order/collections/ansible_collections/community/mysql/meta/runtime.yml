@@ -1,0 +1,10 @@
+# community.mysql 5.0.2's meta/runtime.yml entry for mysql_db (the
+# redirect deprecation the dotted spelling must still trigger). The target
+# module is a stub because the case skips execution.
+plugin_routing:
+  modules:
+    mysql_db:
+      redirect: ansible.mysql.mysql_db
+      deprecation:
+        removal_version: 6.0.0
+        warning_text: Use ansible.mysql.mysql_db instead.

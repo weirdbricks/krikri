@@ -3185,6 +3185,15 @@ describe Krikri::PlaybookParser do
           .must_equal("community.mysql.mysql_role")
       end
 
+      it "prefers the task collections scope over the builtin-runtime redirect hop" do
+        Krikri::PlaybookParser.redirect_deprecation_fqcn("mysql_db", ["ansible.mysql"]).must_be_nil
+        Krikri::PlaybookParser.redirect_deprecation_fqcn("mysql_db", ["community.general", "ansible.mysql"]).must_be_nil
+        Krikri::PlaybookParser.redirect_deprecation_fqcn("mysql_db", ["community.mysql"])
+          .must_equal("community.mysql.mysql_db")
+        Krikri::PlaybookParser.redirect_deprecation_text("mysql_db", ["ansible.mysql"]).must_be_nil
+        Krikri::PlaybookParser.redirect_deprecation_result_entry("mysql_db", ["ansible.mysql"]).must_be_nil
+      end
+
       it "resolves bare x509_certificate through the play's collections: keyword" do
         task = Krikri::PlaybookParser.parse_string(<<-YAML
             - hosts: all
