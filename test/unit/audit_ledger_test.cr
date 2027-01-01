@@ -106,7 +106,7 @@ describe "audit ledger" do
 
   it "builds the audit subcommand's crush invocation" do
     args = AuditLedger.audit_args("/repo", 5, "plugin", nil, nil)
-    args[0, 8].must_equal(["run", "--yolo", "--cwd", "/repo", "--model", "neuralwatt/deepseek-v4.1-flash-flex", "--reasoning-effort", "medium"])
+    args[0, 8].must_equal(["run", "--yolo", "--cwd", "/repo", "--model", "neuralwatt/mimo-v2.6-pro-flex", "--reasoning-effort", "medium"])
     args.last.includes?("audit-sweep").must_equal(true)
     args.last.includes?("--next 5 --kind plugin").must_equal(true)
     with_model = AuditLedger.audit_args("/repo", 5, nil, "m", "/tmp/audit.log")

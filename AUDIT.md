@@ -76,7 +76,7 @@ Stdlib-only Crystal, built by `./build.sh`; no compile lock at run time.
   `audited`/`findings` row whose hash drifted. Coverage is reported, not gated.
 - `audit [N] [--auto] [--kind K] [--model M] [--log-file FILE] [--dry-run]` — launch one
   audit-sweep batch through `crush run --yolo` (default 12 units, model
-  `neuralwatt/deepseek-v4.1-flash-flex`, medium reasoning effort), passing the skill
+  `neuralwatt/mimo-v2.6-pro-flex`, medium reasoning effort), passing the skill
   prompt and printing each target as `Auditing <path> ...` plus `Log: <path>`,
   then `Audit Complete - created X issues`. By default the log path mirrors the
   unit under `.crush/logs/audit/<path>.log` (batch log for multiple units);

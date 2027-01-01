@@ -53,7 +53,7 @@ module AuditLedger
   }
 
   LIVE_CASES          = "test/fixtures/divergence/live/cases.txt"
-  DEFAULT_AUDIT_MODEL = "neuralwatt/deepseek-v4.1-flash-flex"
+  DEFAULT_AUDIT_MODEL = "neuralwatt/mimo-v2.6-pro-flex"
   AUTO_AUDIT_COUNT    = 10
 
   record Unit, path : String, kind : String, group : String
