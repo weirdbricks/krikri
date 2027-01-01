@@ -5514,24 +5514,32 @@ module Krikri
 
     # `value["name"]`'s order: a mapping key comes before a method of the same
     # name, which the engine's attribute lookup answers first. Jinja2's
-    # make_attrgetter runs every segment through Environment.getitem, which
-    # retries an ALL-DIGIT segment as an integer index after the string lookup
-    # fails, so `sort(attribute='0')` indexes each list element (issue #3823);
-    # a segment carrying a sign or a non-digit stays a name (`attribute='-1'`
-    # misses, exactly as real ansible-core 2.21.6 fails it).
+    # make_attrgetter runs every segment through Environment.getitem, whose
+    # _prepare_attribute_parts turns an ALL-DIGIT segment into an INTEGER, so
+    # `sort(attribute='0')` indexes each list element and a mapping is matched
+    # on its INTEGER key alone - its string key "0" is never consulted, and
+    # get_attr (whose mapping fallback would consult it) stays out of an
+    # all-digit segment's path (issues #3823, #3866); a segment carrying a
+    # sign or a non-digit stays a name (`attribute='-1'` misses, exactly as
+    # real ansible-core 2.21.6 fails it).
     private def self.item_or_attr(value : KrikriJinja::AnyValue, name : String) : KrikriJinja::AnyValue?
-      found = value.raw.as?(Hash).try(&.[name]?) || KrikriJinja.get_attr(value, name)
-      if found.nil? || found.raw.is_a?(KrikriJinja::Undefined)
-        if name.matches?(/\A\d+\z/) && (idx = name.to_i64?)
+      if name.matches?(/\A\d+\z/)
+        if idx = name.to_i64?
+          if (hash = value.raw.as?(Hash))
+            return KrikriJinja.dict_lookup(hash, KrikriJinja::AnyValue.new(idx))
+          end
           case raw = value.raw
           when Array
-            found = raw[idx]?
+            return raw[idx]?
           when String
-            found = KrikriJinja::AnyValue.new(raw[idx]?.to_s) if (0...raw.size).covers?(idx)
+            return KrikriJinja::AnyValue.new(raw[idx]?.to_s) if (0...raw.size).covers?(idx)
+          when KrikriJinja::TupleValue
+            return raw.items[idx]?
           end
         end
+        return nil
       end
-      found
+      value.raw.as?(Hash).try(&.[name]?) || KrikriJinja.get_attr(value, name)
     end
 
     private def self.item_or_attr_path(value : KrikriJinja::AnyValue, path : String) : KrikriJinja::AnyValue?

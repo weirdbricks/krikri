@@ -1,0 +1,100 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [a variable-sourced mapping is not indexed by a numeric attribute] ********
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       - [7, 8]
+8   tasks:
+9     - name: a variable-sourced mapping is not indexed by a numeric attribute
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   tasks:
+ 9     - name: a variable-sourced mapping is not indexed by a numeric attribute
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: a variable-sourced mapping is not indexed by a numeric attribute
+10       debug:
+11         msg: "{{ numeric_key_dicts | map(attribute='0') | list }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0"}
+...ignoring
+
+TASK [a working integer index still indexes] ***********************************
+ok: [localhost] => {
+    "msg": [
+        7
+    ]
+}
+
+TASK [a mapping literal with a numeric string key misses the same way] *********
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16         msg: "{{ numeric_key_lists | map(attribute='0') | list }}"
+17
+18     - name: a mapping literal with a numeric string key misses the same way
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17
+18     - name: a mapping literal with a numeric string key misses the same way
+19       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+Origin: <WORK>/playbook.yml:20:14
+
+18     - name: a mapping literal with a numeric string key misses the same way
+19       debug:
+20         msg: "{{ [{'0':'x'}] | map(attribute='0') | list }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0"}
+...ignoring
+
+TASK [a mapping with a true integer key is indexed] ****************************
+ok: [localhost] => {
+    "msg": [
+        "zero"
+    ]
+}
+
+TASK [sort over lists still indexes] *******************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            1
+        ],
+        [
+            2
+        ]
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

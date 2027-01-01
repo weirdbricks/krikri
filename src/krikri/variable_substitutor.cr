@@ -6610,13 +6610,42 @@ module Krikri
       return if name == "hostvars" || name == "play_hosts" || name == "omit"
       raw = vars[name]?
       return unless raw && raw.raw.is_a?(String)
-      resolver.resolve(name)
-    rescue ex : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::PythonLookupRunner::LookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
-      # A recursive loop keeps propagating: swallowing it let the shared
-      # re-templating depth guard's paired exits underflow below its cap
-      # (see Rerender.re_raise_recursion), spinning the cycle forever.
+      depth = (@@frame_open_read_depth[Fiber.current]? || 0) + 1
+      @@frame_open_read_depth[Fiber.current] = depth
+      begin
+        resolver.resolve(name)
+      ensure
+        if depth == 1
+          @@frame_open_read_depth.delete(Fiber.current)
+        else
+          @@frame_open_read_depth[Fiber.current] = depth - 1
+        end
+      end
+    rescue ex : KrikriJinja::TemplateError | VariableSubstitutor::TemplateRecursionError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::PythonLookupRunner::LookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+      # A recursion error reached while speculatively resolving an UNUSED
+      # variable name (an untaken ternary arm or a short-circuited `and`/
+      # `or` operand) is discarded at the OUTERMOST such read: real
+      # resolves the name to a lazy value and never forces the cycle
+      # unless the value is consumed, so `a: "{{ b }}"`/`b: "{{ a }}"` with
+      # `{{ a if false else 'safe' }}` renders 'safe'. A LIVE read still
+      # resolves the name through the engine and fails the task. Inner
+      # speculative reads keep propagating so the re-templating depth
+      # guard's abort unwinds once instead of restarting the cycle. The
+      # template-lookup depth guard's error is EXCLUDED: its wrapped form
+      # carries the same "Recursive loop detected in template" mark, but
+      # #re_raise_recursion must convert it to the template-lookup
+      # failure class (Origin at the template file, RC-001..RC-005) -
+      # swallowing it here would drop that conversion.
+      if VariableSubstitutor::Rerender.recursion_error?(ex) &&
+         !VariableSubstitutor::Rerender.template_lookup_recursion?(ex)
+        return if (@@frame_open_read_depth[Fiber.current]? || 0) == 0
+        VariableSubstitutor::Rerender.re_raise_recursion(ex)
+        return
+      end
       VariableSubstitutor::Rerender.re_raise_recursion(ex)
     end
+
+    @@frame_open_read_depth = {} of Fiber => Int32
 
     # INJECT_FACTS_AS_VARS readings captured while a task's `vars:` values
     # render eagerly at vars-context build (TaskExecutor#render_task_vars):

@@ -1,0 +1,29 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    numeric_key_dicts:
+      - {'0': 'zero'}
+    numeric_key_lists:
+      - [7, 8]
+  tasks:
+    - name: a variable-sourced mapping is not indexed by a numeric attribute
+      debug:
+        msg: "{{ numeric_key_dicts | map(attribute='0') | list }}"
+      ignore_errors: true
+
+    - name: a working integer index still indexes
+      debug:
+        msg: "{{ numeric_key_lists | map(attribute='0') | list }}"
+
+    - name: a mapping literal with a numeric string key misses the same way
+      debug:
+        msg: "{{ [{'0':'x'}] | map(attribute='0') | list }}"
+      ignore_errors: true
+
+    - name: a mapping with a true integer key is indexed
+      debug:
+        msg: "{{ [{0:'zero'}] | map(attribute='0') | list }}"
+
+    - name: sort over lists still indexes
+      debug:
+        msg: "{{ [[2],[1]] | sort(attribute='0') }}"
