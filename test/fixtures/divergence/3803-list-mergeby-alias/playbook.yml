@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: lists_mergeby alias
+      debug:
+        msg: "{{ [{'name':'a'}] | list_mergeby([{'name':'a'}], 'name') }}"

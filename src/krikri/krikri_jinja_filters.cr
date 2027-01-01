@@ -4714,23 +4714,25 @@ module Krikri
         end
       end
 
-      {"lists_mergeby", "list_mergeby"}.each do |filter_name|
-        KrikriJinjaFilters.register_json_filter(filter_name) do |value, args, kwargs|
-          if kwargs.keys.any? { |key| !{"recursive", "list_merge"}.includes?(key) }
-            raise_plugin_failure("filter", "community.general.lists_mergeby",
-              "'recursive' and 'list_merge' are the only valid keyword arguments.")
-          end
-          # Upstream (community.general lists_mergeby.py) raises
-          # AnsibleFilterError("At least one list and index are needed.")
-          # when len(terms) < 2 - the piped list alone is one term with
-          # no merge key (issue #3804).
-          raise KrikriJinja::TemplateError.new("At least one list and index are needed.", 0) if args.empty?
-          VariableSubstitutor::FilterCore.lists_mergeby(
-            [value] + args[0..-2], py_str(args[-1]),
-            py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
-            py_str(kwargs["list_merge"]? || JSON::Any.new("replace"))
-          )
+      # community.general 12.5.0's lists_mergeby filter module exports only
+      # `lists_mergeby`; `list_mergeby` is a Python helper function there, not
+      # a registered filter, so real ansible rejects `list_mergeby` as unknown
+      # (issue #3803).
+      KrikriJinjaFilters.register_json_filter("lists_mergeby") do |value, args, kwargs|
+        if kwargs.keys.any? { |key| !{"recursive", "list_merge"}.includes?(key) }
+          raise_plugin_failure("filter", "community.general.lists_mergeby",
+            "'recursive' and 'list_merge' are the only valid keyword arguments.")
         end
+        # Upstream (community.general lists_mergeby.py) raises
+        # AnsibleFilterError("At least one list and index are needed.")
+        # when len(terms) < 2 - the piped list alone is one term with
+        # no merge key (issue #3804).
+        raise KrikriJinja::TemplateError.new("At least one list and index are needed.", 0) if args.empty?
+        VariableSubstitutor::FilterCore.lists_mergeby(
+          [value] + args[0..-2], py_str(args[-1]),
+          py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
+          py_str(kwargs["list_merge"]? || JSON::Any.new("replace"))
+        )
       end
 
       {"zip" => false, "zip_longest" => true}.each do |filter_name, longest|

@@ -40,10 +40,26 @@ describe "Krikri::VariableSubstitutor::FilterEngine (lists_mergeby_test.cr)" do
       result.as_a[0].as_h["state"].as_i.must_equal(2)
     end
 
-    it "works with the deprecated pre-3.x list_mergeby alias" do
+    it "rejects the nonexistent list_mergeby spelling (bare and FQCN)" do
       value = j(%([{"name": "x", "n": 1}]))
-      result = engine.apply(value, %(list_mergeby([{"name": "x", "m": 2}], "name")))
-      result.as_a[0].as_h["m"].as_i.must_equal(2)
+      assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
+        "No filter named 'list_mergeby'.") do
+        engine.apply(value, %(list_mergeby([{"name": "x", "m": 2}], "name")))
+      end
+      assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
+        "No filter named 'community.general.list_mergeby'.") do
+        engine.apply(value, %(community.general.list_mergeby([{"name": "x", "m": 2}], "name")))
+      end
+    end
+
+    it "leaves the alias unregistered on the krikri-jinja engine" do
+      KrikriJinja.default_known_filter?("list_mergeby").must_equal(false)
+      KrikriJinja.default_known_filter?("community.general.list_mergeby").must_equal(false)
+      renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+      assert_raises_message(KrikriJinja::TemplateError,
+        "No filter named 'list_mergeby'.") do
+        renderer.render!(%({{ [{'name':'a'}] | list_mergeby([{'name':'a'}], 'name') }}))
+      end
     end
 
     it "rejects an unknown keyword argument with community.general's own wording" do

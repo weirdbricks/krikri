@@ -2447,6 +2447,7 @@ test/fixtures/divergence/3799-ansible-utils-unknown-kwargs/	divergence-case	corp
 test/fixtures/divergence/3800-from-json-nesting-depth/	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
 test/fixtures/divergence/3801-from-json-lone-surrogate/	divergence-case	corpus:3801-from-json-lone-surrogate	pending	-	-	-	-	-
 test/fixtures/divergence/3802-from-json-bare-minus/	divergence-case	corpus:3802-from-json-bare-minus	pending	-	-	-	-	-
+test/fixtures/divergence/3803-list-mergeby-alias/	divergence-case	corpus:3803-list-mergeby-alias	pending	-	-	-	-	-
 test/fixtures/divergence/3804-lists-mergeby-error-wording/	divergence-case	corpus:3804-lists-mergeby-error-wording	pending	-	-	-	-	-
 test/fixtures/divergence/3805-lists-mergeby-unknown-kwargs/	divergence-case	corpus:3805-lists-mergeby-unknown-kwargs	pending	-	-	-	-	-
 test/fixtures/divergence/3806-subelements-unknown-kwarg/	divergence-case	corpus:3806-subelements-unknown-kwarg	pending	-	-	-	-	-
@@ -4539,6 +4540,7 @@ test/integration/divergence_cases/3799-ansible-utils-unknown-kwargs.cr	divergenc
 test/integration/divergence_cases/3800-from-json-nesting-depth.cr	divergence-case	corpus:3800-from-json-nesting-depth	pending	-	-	-	-	-
 test/integration/divergence_cases/3801-from-json-lone-surrogate.cr	divergence-case	corpus:3801-from-json-lone-surrogate	pending	-	-	-	-	-
 test/integration/divergence_cases/3802-from-json-bare-minus.cr	divergence-case	corpus:3802-from-json-bare-minus	pending	-	-	-	-	-
+test/integration/divergence_cases/3803-list-mergeby-alias.cr	divergence-case	corpus:3803-list-mergeby-alias	pending	-	-	-	-	-
 test/integration/divergence_cases/3804-lists-mergeby-error-wording.cr	divergence-case	corpus:3804-lists-mergeby-error-wording	pending	-	-	-	-	-
 test/integration/divergence_cases/3805-lists-mergeby-unknown-kwargs.cr	divergence-case	corpus:3805-lists-mergeby-unknown-kwargs	pending	-	-	-	-	-
 test/integration/divergence_cases/3806-subelements-unknown-kwarg.cr	divergence-case	corpus:3806-subelements-unknown-kwarg	pending	-	-	-	-	-

@@ -831,11 +831,10 @@ module Krikri
             "combine", value, jinja_kwargs,
             positional_args.map { |arg_expr| resolve_expression(arg_expr) },
           )
-        when "lists_mergeby", "list_mergeby"
+        when "lists_mergeby"
           # lists_mergeby(list2, list3, ..., 'key', recursive=False,
-          # list_merge='replace') - community.general's own filter (the
-          # pre-3.x `list_mergeby` spelling kept as its deprecated
-          # alias): merges two or more lists of dicts into a single
+          # list_merge='replace') - community.general's own filter:
+          # merges two or more lists of dicts into a single
           # list, resolving items that share the same merge-key value
           # by merging their dicts together (later lists win on
           # collisions, exactly like `combine`'s later-positional-wins;
