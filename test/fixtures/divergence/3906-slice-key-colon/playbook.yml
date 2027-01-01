@@ -1,0 +1,24 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    ns: "2"
+    xq:
+      "a:b": [10, 20, 30]
+      ab: [10, 20, 30]
+  tasks:
+    - name: colon key non-int bound
+      debug:
+        msg: "{{ xq['a:b'][ns:] }}"
+      ignore_errors: true
+    - name: plain key non-int bound
+      debug:
+        msg: "{{ xq['ab'][ns:] }}"
+      ignore_errors: true
+    - name: colon key zero step
+      debug:
+        msg: "{{ xq['a:b'][::0] }}"
+      ignore_errors: true
+    - name: plain key zero step
+      debug:
+        msg: "{{ xq['ab'][::0] }}"
+      ignore_errors: true

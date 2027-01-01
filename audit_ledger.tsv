@@ -617,7 +617,7 @@ src/krikri/unsafe_values.cr	engine	-	pending	-	-	-	-	-
 src/krikri/value_origin_chain.cr	engine	-	pending	-	-	-	-	-
 src/krikri/var_origin.cr	engine	-	pending	-	-	-	-	-
 src/krikri/variable_substitutor.cr	engine	-	pending	-	-	-	-	-
-src/krikri/variable_substitutor/array_slicer.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	5f72296821fb2e9f35594e1757f5975b065056e593ceb33e71bafc1393a87727	#3905,#3906	slice literal bounds and quote-blind colon detection confirmed vs real; unescape candidate refuted
+src/krikri/variable_substitutor/array_slicer.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	5f72296821fb2e9f35594e1757f5975b065056e593ceb33e71bafc1393a87727	#3905,#3906	slice literal bounds and quote-blind colon detection confirmed vs real; unescape candidate refuted
 src/krikri/variable_substitutor/comparison_evaluator.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	e5eed62b978c0f253435cf8dafeb5a06d461eecb39768df6d070212cdede6142	#3907	structured re-type probe lacks the side-effect guard (shared root-cause site)
 src/krikri/variable_substitutor/expression_evaluator.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	484911cbb1cc35bf8ba72d92364dd9f3d568e76753c7031ae409bcff718e2645	#3907,#3930	delta re-audit: ternary-None candidate refuted by real (renders empty); probe side-effect guard gaps; quality: comment drift cluster
 src/krikri/variable_substitutor/expression_read_paths.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	2fedb044a0ac777dda038411feaf914340c25ffdb63b93d19262566797354e8f	#3902,#3903	parenthesized operator gate and chain dict-membership narrowing gaps confirmed vs real
@@ -2530,6 +2530,7 @@ test/fixtures/divergence/3896-log-bigint-rounding/	divergence-case	corpus:3896-l
 test/fixtures/divergence/3897-pow-inf-operand/	divergence-case	corpus:3897-pow-inf-operand	pending	-	-	-	-	-
 test/fixtures/divergence/3898-log-pow-nan/	divergence-case	corpus:3898-log-pow-nan	pending	-	-	-	-	-
 test/fixtures/divergence/3901-rekey-bool-int-collision/	divergence-case	corpus:3901-rekey-bool-int-collision	pending	-	-	-	-	-
+test/fixtures/divergence/3906-slice-key-colon/	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4650,6 +4651,7 @@ test/integration/divergence_cases/3896-log-bigint-rounding.cr	divergence-case	co
 test/integration/divergence_cases/3897-pow-inf-operand.cr	divergence-case	corpus:3897-pow-inf-operand	pending	-	-	-	-	-
 test/integration/divergence_cases/3898-log-pow-nan.cr	divergence-case	corpus:3898-log-pow-nan	pending	-	-	-	-	-
 test/integration/divergence_cases/3901-rekey-bool-int-collision.cr	divergence-case	corpus:3901-rekey-bool-int-collision	pending	-	-	-	-	-
+test/integration/divergence_cases/3906-slice-key-colon.cr	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-
