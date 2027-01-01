@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template literal newline] ************************************************
+changed: [localhost]
+
+TASK [ansible.builtin.command] *************************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "od.stdout": " 61 0d 0a 62 0d 0a"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

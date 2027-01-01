@@ -387,7 +387,7 @@ module Krikri
       rendered_content = if would_render
                            source = template_content
                            source = escape_newline_mark(source) if protect_newlines
-                           render_template(source, src, protect_newlines, metadata_src, metadata_dest)
+                           render_template(source, src, protect_newlines, effective_newline_sequence, metadata_src, metadata_dest)
                          else
                            template_content
                          end
@@ -616,16 +616,16 @@ module Krikri
     # halves are one templating operation, so the values prepared here must
     # still be attributable there.
     private def render_template(template_content : String, template_path : String,
-                                protect_newlines : Bool, metadata_src : String,
-                                metadata_dest : String?) : String?
+                                protect_newlines : Bool, newline_sequence : String,
+                                metadata_src : String, metadata_dest : String?) : String?
       VarSubstitutor.with_prepared_value_scope do
-        render_template_body(template_content, template_path, protect_newlines, metadata_src, metadata_dest)
+        render_template_body(template_content, template_path, protect_newlines, newline_sequence, metadata_src, metadata_dest)
       end
     end
 
     private def render_template_body(template_content : String, template_path : String,
-                                     protect_newlines : Bool, metadata_src : String,
-                                     metadata_dest : String?) : String?
+                                     protect_newlines : Bool, newline_sequence : String,
+                                     metadata_src : String, metadata_dest : String?) : String?
       directive, content = PluginHelpers::TemplateDirectives.parse(template_content)
       option_texts = {
         "block_start_string"    => delimiter_param("block_start_string", "{%"),
@@ -639,6 +639,7 @@ module Krikri
       }
       options = PluginHelpers::TemplateDirectives.lexer_options(option_texts, directive)
       content = rewrite_jinja_compat(content) unless custom_delimiters?(options)
+      content = mark_literal_newlines(content, options) if protect_newlines
       @render_lexer_options = options
 
       # Same deferred filter_plugins trigger as the bridge entries (see
@@ -652,6 +653,7 @@ module Krikri
       parsed_template : KrikriJinja::Nodes::TemplateNode? = nil
       begin
         template = KrikriJinja::Parser.parse(content, options)
+        normalize_literal_newlines(template, newline_sequence) if protect_newlines
         parsed_template = template
         Krikri::PythonFilterRunner.scan_for_filter_use(template, @vars["playbook_dir"]?.try(&.as_s?))
       rescue ex : KrikriJinja::TemplateError
@@ -2918,6 +2920,338 @@ module Krikri
       return [playbook_dir] unless paths && !paths.empty?
       return paths[0...paths.size - 1] if paths.size > 1 && paths.last == playbook_dir
       paths
+    end
+
+    # Jinja's lexer normalizes raw line breaks inside string literals to
+    # newline_sequence before unescaping, while escaped `\n` stays LF and
+    # substituted variable values keep their own bytes (issue #3914).
+    # Engine source is normalized to LF, so every raw literal break gets a
+    # NEWLINE_MARK in front of it; the parsed ConstNode values then swap
+    # the marked break for the real sequence. Marking after the existing
+    # NEWLINE_MARK escape pass keeps user marker characters distinct.
+    private def mark_literal_newlines(template : String, options : KrikriJinja::LexerOptions) : String
+      raw_spans = TemplateDoTagScanner.raw_block_spans(
+        template, options.block_start, options.block_end,
+        options.var_start, options.var_end, options.comment_start, options.comment_end)
+      String.build(template.bytesize) do |io|
+        i = 0
+        span_index = 0
+        while i < template.size
+          if span_index < raw_spans.size && i == raw_spans[span_index][0]
+            stop = raw_spans[span_index][1]
+            io << template[i...stop]
+            i = stop
+            span_index += 1
+            next
+          end
+          opener = next_template_opener(template, i, options)
+          unless opener
+            io << template[i..]
+            break
+          end
+          pos, kind = opener
+          if span_index < raw_spans.size && pos == raw_spans[span_index][0]
+            stop = raw_spans[span_index][1]
+            io << template[i...stop]
+            i = stop
+            span_index += 1
+            next
+          end
+          io << template[i...pos] if pos > i
+          i = copy_template_span(io, template, pos, kind, options)
+        end
+      end
+    end
+
+    private def next_template_opener(template : String, from : Int32,
+                                     options : KrikriJinja::LexerOptions) : {Int32, Symbol}?
+      candidates = [] of {Int32, Symbol}
+      if idx = template.index(options.var_start, from)
+        candidates << {idx, :var}
+      end
+      if idx = template.index(options.block_start, from)
+        candidates << {idx, :block}
+      end
+      if idx = template.index(options.comment_start, from)
+        candidates << {idx, :comment}
+      end
+      candidates.min_by? { |(candidate_pos, _)| candidate_pos }
+    end
+
+    private def copy_template_span(io : String::Builder, template : String, pos : Int32,
+                                   kind : Symbol, options : KrikriJinja::LexerOptions) : Int32
+      opener, closer = case kind
+                       when :var   then {options.var_start, options.var_end}
+                       when :block then {options.block_start, options.block_end}
+                       else             {options.comment_start, options.comment_end}
+                       end
+      content_start = pos + opener.size
+      if kind == :comment
+        close = template.index(closer, content_start)
+        unless close
+          io << template[pos..]
+          return template.size
+        end
+        after = close + closer.size
+        io << template[pos...after]
+        return after
+      end
+      close = find_tag_close(template, content_start, closer)
+      unless close
+        io << template[pos..]
+        return template.size
+      end
+      close_at, after = close
+      io << template[pos...content_start]
+      io << mark_tag_literal_newlines(template[content_start...close_at])
+      io << template[close_at...after]
+      after
+    end
+
+    private def find_tag_close(text : String, from : Int32, closer : String) : {Int32, Int32}?
+      i = from
+      quote : Char? = nil
+      while i < text.size
+        char = text[i]
+        if inner = quote
+          if char == '\\'
+            i += 2
+            next
+          end
+          quote = nil if char == inner
+        elsif char == '\'' || char == '"'
+          quote = char
+        elsif text[i, closer.size] == closer
+          return {i, i + closer.size}
+        end
+        i += 1
+      end
+      nil
+    end
+
+    private def mark_tag_literal_newlines(body : String) : String
+      String.build(body.bytesize) do |io|
+        i = 0
+        quote : Char? = nil
+        while i < body.size
+          char = body[i]
+          if inner = quote
+            if char == '\\' && i + 1 < body.size
+              following = body[i + 1]
+              if following == '\r' || following == '\n'
+                io << char
+                i += 1
+                next
+              end
+              io << char << following
+              i += 2
+              next
+            end
+            if char == inner
+              quote = nil
+              io << char
+              i += 1
+            elsif char == '\r'
+              io << NEWLINE_MARK << char
+              i += 1
+              if body[i]? == '\n'
+                io << '\n'
+                i += 1
+              end
+            elsif char == '\n'
+              io << NEWLINE_MARK << char
+              i += 1
+            else
+              io << char
+              i += 1
+            end
+          else
+            quote = char if char == '\'' || char == '"'
+            io << char
+            i += 1
+          end
+        end
+      end
+    end
+
+    private def normalize_literal_newlines(template : KrikriJinja::Nodes::TemplateNode,
+                                           sequence : String) : Nil
+      normalize_template_nodes(template.body, sequence)
+    end
+
+    private def normalize_template_nodes(nodes : Array(KrikriJinja::Nodes::Node), sequence : String) : Nil
+      nodes.each { |node| normalize_template_node(node, sequence) }
+    end
+
+    private def normalize_template_node(node : KrikriJinja::Nodes::Node, sequence : String) : Nil
+      case node
+      when KrikriJinja::Nodes::TemplateNode
+        normalize_template_nodes(node.body, sequence)
+      when KrikriJinja::Nodes::OutputNode, KrikriJinja::Nodes::DoNode
+        normalize_expr_node(node.expr, sequence)
+      when KrikriJinja::Nodes::IfNode
+        normalize_if_node(node, sequence)
+      when KrikriJinja::Nodes::ForNode
+        normalize_for_node(node, sequence)
+      when KrikriJinja::Nodes::SetNode
+        normalize_set_node(node, sequence)
+      when KrikriJinja::Nodes::BlockNode, KrikriJinja::Nodes::SpacelessNode,
+           KrikriJinja::Nodes::AutoescapeNode
+        normalize_template_nodes(node.body, sequence)
+      when KrikriJinja::Nodes::MacroNode
+        normalize_macro_node(node, sequence)
+      when KrikriJinja::Nodes::CallNode
+        normalize_call_node(node, sequence)
+      when KrikriJinja::Nodes::FilterBlockNode
+        normalize_expr_node(node.filter, sequence)
+        normalize_template_nodes(node.body, sequence)
+      when KrikriJinja::Nodes::WithNode
+        normalize_bindings(node.bindings, sequence)
+        normalize_template_nodes(node.body, sequence)
+      when KrikriJinja::Nodes::IncludeNode, KrikriJinja::Nodes::ExtendsNode,
+           KrikriJinja::Nodes::ImportNode
+        normalize_expr_node(node.template, sequence)
+      when KrikriJinja::Nodes::PrintNode
+        normalize_expr_list(node.exprs, sequence)
+      when KrikriJinja::Nodes::TransNode
+        normalize_trans_node(node, sequence)
+      end
+    end
+
+    private def normalize_if_node(node : KrikriJinja::Nodes::IfNode, sequence : String) : Nil
+      node.branches.each do |(test, body)|
+        normalize_expr_node(test, sequence)
+        normalize_template_nodes(body, sequence)
+      end
+      if orelse = node.orelse
+        normalize_template_nodes(orelse, sequence)
+      end
+    end
+
+    private def normalize_for_node(node : KrikriJinja::Nodes::ForNode, sequence : String) : Nil
+      normalize_expr_node(node.iter, sequence)
+      if test = node.test
+        normalize_expr_node(test, sequence)
+      end
+      normalize_template_nodes(node.body, sequence)
+      if orelse = node.orelse
+        normalize_template_nodes(orelse, sequence)
+      end
+    end
+
+    private def normalize_set_node(node : KrikriJinja::Nodes::SetNode, sequence : String) : Nil
+      normalize_expr_node(node.expr, sequence)
+      if target = node.attr_target
+        normalize_expr_node(target, sequence)
+      end
+      normalize_named_exprs(node.filter_kwargs, sequence)
+      normalize_expr_list(node.filter_args, sequence)
+      if body = node.body
+        normalize_template_nodes(body, sequence)
+      end
+    end
+
+    private def normalize_macro_node(node : KrikriJinja::Nodes::MacroNode, sequence : String) : Nil
+      normalize_optional_exprs(node.params.map { |(_, default)| default }, sequence)
+      normalize_template_nodes(node.body, sequence)
+    end
+
+    private def normalize_call_node(node : KrikriJinja::Nodes::CallNode, sequence : String) : Nil
+      normalize_expr_node(node.macro_expr, sequence)
+      normalize_expr_list(node.args, sequence)
+      normalize_named_exprs(node.kwargs, sequence)
+      normalize_optional_exprs(node.call_params.map { |(_, default)| default }, sequence)
+      if body = node.body
+        normalize_template_nodes(body, sequence)
+      end
+    end
+
+    private def normalize_trans_node(node : KrikriJinja::Nodes::TransNode, sequence : String) : Nil
+      if context = node.context
+        normalize_expr_node(context, sequence)
+      end
+      normalize_named_exprs(node.args, sequence)
+      normalize_template_nodes(node.body, sequence)
+      if plural = node.plural
+        normalize_template_nodes(plural, sequence)
+      end
+    end
+
+    private def normalize_bindings(bindings : Array(Tuple(String, KrikriJinja::Nodes::ExprNode)),
+                                   sequence : String) : Nil
+      bindings.each { |(_, value)| normalize_expr_node(value, sequence) }
+    end
+
+    private def normalize_named_exprs(pairs : Array(Tuple(String, KrikriJinja::Nodes::ExprNode)),
+                                      sequence : String) : Nil
+      pairs.each { |(_, value)| normalize_expr_node(value, sequence) }
+    end
+
+    private def normalize_optional_exprs(exprs : Array(KrikriJinja::Nodes::ExprNode?),
+                                         sequence : String) : Nil
+      exprs.each do |expr|
+        normalize_expr_node(expr, sequence) if expr
+      end
+    end
+
+    private def normalize_expr_list(exprs : Array(KrikriJinja::Nodes::ExprNode), sequence : String) : Nil
+      exprs.each { |expr| normalize_expr_node(expr, sequence) }
+    end
+
+    private def normalize_expr_node(expr : KrikriJinja::Nodes::ExprNode, sequence : String) : Nil
+      case expr
+      when KrikriJinja::Nodes::ConstNode
+        value = expr.value
+        if value.is_a?(String) && value.includes?(NEWLINE_MARK)
+          expr.value = value.gsub("#{NEWLINE_MARK}\n", sequence)
+        end
+      when KrikriJinja::Nodes::NameNode, KrikriJinja::Nodes::InTestNode
+        nil
+      when KrikriJinja::Nodes::ListExprNode, KrikriJinja::Nodes::TupleExprNode
+        normalize_expr_list(expr.items, sequence)
+      when KrikriJinja::Nodes::DictExprNode
+        normalize_expr_list(expr.keys, sequence)
+        normalize_expr_list(expr.values, sequence)
+      when KrikriJinja::Nodes::BinOpNode
+        normalize_expr_node(expr.left, sequence)
+        normalize_expr_node(expr.right, sequence)
+      when KrikriJinja::Nodes::UnaryOpNode
+        normalize_expr_node(expr.operand, sequence)
+      when KrikriJinja::Nodes::CompareNode
+        normalize_expr_node(expr.left, sequence)
+        normalize_expr_list(expr.comparators, sequence)
+      when KrikriJinja::Nodes::ConcatNode
+        normalize_expr_list(expr.parts, sequence)
+      when KrikriJinja::Nodes::GetattrNode
+        normalize_expr_node(expr.obj, sequence)
+      else
+        normalize_compound_expr_node(expr, sequence)
+      end
+    end
+
+    private def normalize_compound_expr_node(expr : KrikriJinja::Nodes::ExprNode, sequence : String) : Nil
+      case expr
+      when KrikriJinja::Nodes::FilterNode, KrikriJinja::Nodes::TestNode
+        normalize_expr_node(expr.target, sequence)
+        normalize_expr_list(expr.args, sequence)
+        normalize_named_exprs(expr.kwargs, sequence)
+      when KrikriJinja::Nodes::GetitemNode
+        normalize_expr_node(expr.obj, sequence)
+        normalize_expr_node(expr.key, sequence)
+      when KrikriJinja::Nodes::SliceNode
+        normalize_expr_node(expr.obj, sequence)
+        normalize_optional_exprs([expr.start, expr.stop, expr.step], sequence)
+      when KrikriJinja::Nodes::CallExprNode
+        normalize_expr_node(expr.func, sequence)
+        normalize_expr_list(expr.args, sequence)
+        normalize_named_exprs(expr.kwargs, sequence)
+      when KrikriJinja::Nodes::CondExprNode
+        normalize_expr_node(expr.test, sequence)
+        normalize_expr_node(expr.truthy, sequence)
+        if falsy = expr.falsy
+          normalize_expr_node(falsy, sequence)
+        end
+      end
     end
 
     # True when any of the six Jinja delimiter strings differs from Jinja's
