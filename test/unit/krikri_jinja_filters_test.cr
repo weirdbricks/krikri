@@ -474,6 +474,51 @@ describe Krikri::KrikriJinjaFilters do
       .must_equal(true)
   end
 
+  # issue #3881: to_nice_json forwards **kwargs to to_json, whose own
+  # signature consumes profile/vault_to_text/preprocess_unsafe before
+  # json.dumps. Real 2.21.6 accepts the deprecated flags as no-ops, rejects
+  # them alongside a truthy profile, and resolves profile names up front.
+  it "accepts to_json's named parameters on to_nice_json and to_json" do
+    render("{{ {'a': 1} | to_nice_json(profile='tagless') }}")
+      .must_equal("{\n    \"a\": 1\n}")
+    render("{{ {'a': 1} | to_nice_json(vault_to_text=true) }}")
+      .must_equal("{\n    \"a\": 1\n}")
+    render("{{ {'a': 1} | to_nice_json(preprocess_unsafe=true) }}")
+      .must_equal("{\n    \"a\": 1\n}")
+    render("{{ {'a': 1} | to_nice_json(profile=none, vault_to_text=true) }}")
+      .must_equal("{\n    \"a\": 1\n}")
+    render("{{ {'a': 1} | to_nice_json(profile='', vault_to_text=true) }}")
+      .must_equal("{\n    \"a\": 1\n}")
+    render("{{ {'a': 1} | to_nice_json(profile='legacy') }}")
+      .must_equal("{\n    \"a\": 1\n}")
+    render("{{ {'a': 1} | to_json(profile='tagless') }}").must_equal("{\"a\": 1}")
+    render("{{ {'a': 1} | to_json(vault_to_text=true) }}").must_equal("{\"a\": 1}")
+    error = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | to_nice_json(profile='tagless', vault_to_text=true) }}")
+    end
+    error.message.to_s.includes?("Only one of `vault_to_text` or `profile` can be specified.")
+      .must_equal(true)
+    error = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | to_nice_json(profile='tagless', preprocess_unsafe=true) }}")
+    end
+    error.message.to_s.includes?("Only one of `preprocess_unsafe` or `profile` can be specified.")
+      .must_equal(true)
+    error = assert_raises(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError) do
+      render("{{ {'a': 1} | to_json(profile='bogus') }}")
+    end
+    error.message.to_s.includes?("Unknown profile name 'bogus'.").must_equal(true)
+    error = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | to_nice_json(profile=1) }}")
+    end
+    error.message.to_s.includes?("Name is <class 'int'> instead of <class 'str'> or <class 'module'>.")
+      .must_equal(true)
+    error = assert_raises(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError) do
+      render("{{ {'a': 1} | to_json(cls=none) }}")
+    end
+    error.message.to_s.includes?("json.dumps() got multiple values for keyword argument 'cls'")
+      .must_equal(true)
+  end
+
   it "registers the string/collection shaping filters" do
     render("{{ 'hello' | b64encode }}").must_equal("aGVsbG8=")
     render("{{ 'aGVsbG8=' | b64decode }}").must_equal("hello")

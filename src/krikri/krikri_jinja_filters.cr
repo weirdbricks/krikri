@@ -3214,6 +3214,23 @@ module Krikri
       end
     end
 
+    # to_json's profile= value as ansible consumes it: a falsy value
+    # (None, false, empty string) selects the default encoder without
+    # conflicting with the legacy flags, while a truthy non-string reaches
+    # get_serialization_module_name's isinstance check and fails there
+    # (live-verified vs 2.21.6, issue #3881).
+    private def self.json_profile_arguments(arg : KrikriJinja::AnyValue?) : {String?, String?}
+      return {nil, nil} unless arg && KrikriJinja.truthy?(arg)
+      case raw = arg.raw
+      when String
+        Krikri.bigint_digits(raw) ? {nil, "int"} : {raw, nil}
+      when KrikriJinja::Markup
+        raw.value.empty? ? {nil, nil} : {raw.value, nil}
+      else
+        {nil, py_raw_type_name(raw)}
+      end
+    end
+
     private def self.parse_to_nice_json_options(args : Array(KrikriJinja::AnyValue),
                                                 kwargs : Hash(String, KrikriJinja::AnyValue))
       if args.size > 2
@@ -3228,11 +3245,19 @@ module Krikri
       if kwargs.has_key?("a")
         to_nice_json_error("to_nice_json() got multiple values for argument 'a'")
       end
+      profile_name, profile_type_name = json_profile_arguments(kwargs["profile"]?)
+      begin
+        VariableSubstitutor::FilterCore.validate_json_profile(profile_name, profile_type_name,
+          kwargs.has_key?("vault_to_text"), kwargs.has_key?("preprocess_unsafe"))
+      rescue ex : Exception
+        to_nice_json_error(ex.message || "")
+      end
       if kwargs.has_key?("cls")
         to_nice_json_error("json.dumps() got multiple values for keyword argument 'cls'")
       end
       allowed = Set{"indent", "sort_keys", "separators", "skipkeys", "ensure_ascii",
-                    "check_circular", "allow_nan", "default", "a", "cls"}
+                    "check_circular", "allow_nan", "default", "a", "cls",
+                    "profile", "vault_to_text", "preprocess_unsafe"}
       kwargs.each_key do |key|
         next if allowed.includes?(key)
         to_nice_json_error("JSONEncoder.__init__() got an unexpected keyword argument '#{key}'")
@@ -3962,9 +3987,11 @@ module Krikri
       end
 
       # Real to_nice_json(a, indent=4, sort_keys=True, **kwargs) pops
-      # separators and forwards the rest to json.dumps, so ensure_ascii and
-      # string indents are honored and an unknown keyword fails inside
-      # JSONEncoder.__init__ (live-verified vs 2.21.6, issue #3664).
+      # separators and forwards the rest to to_json, so ensure_ascii,
+      # string indents and to_json's own profile/vault_to_text/
+      # preprocess_unsafe parameters are honored and an unknown keyword
+      # fails inside JSONEncoder.__init__ (live-verified vs 2.21.6, issues
+      # #3664, #3881).
       KrikriJinja.register_default_filter("to_nice_json") do |value, args, kwargs, _ctx|
         options = parse_to_nice_json_options(args, kwargs)
         native = json_serialization_value(value, "ansible.builtin.to_nice_json")

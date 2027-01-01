@@ -1259,6 +1259,13 @@ module Krikri
           # `{'a': [1, 2]} | to_json(indent=2)` is multi-line in 2.21.6).
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
           FilterSignatures.check!(FilterSignatures::TO_JSON, positional.size, kwargs.keys)
+          profile_name, profile_type_name = json_profile_arguments(kwargs["profile"]? || positional[0]?)
+          FilterCore.validate_json_profile(profile_name, profile_type_name,
+            kwargs.has_key?("vault_to_text") || positional.size >= 2,
+            kwargs.has_key?("preprocess_unsafe") || positional.size >= 3)
+          if kwargs.has_key?("cls")
+            raise "json.dumps() got multiple values for keyword argument 'cls'"
+          end
           indent_string : String? = nil
           if indent_arg = kwargs["indent"]?
             indent_string = case raw = indent_arg.raw
@@ -1543,17 +1550,15 @@ module Krikri
           re_type = re_type_arg ? as_string(re_type_arg) : "python"
           JSON::Any.new(FilterCore.regex_escape(as_simplerepr_text(value), re_type))
         when "to_nice_json"
-          # to_nice_json(indent=4, sort_keys=True) - Ansible filter,
-          # a pretty-printed JSON dump (the mirror of to_nice_yaml).
-          # Real to_nice_json is json.dumps(indent=4, sort_keys=True) -
-          # 4-space indent. Crystal's own JSON::Any#to_pretty_json takes
-          # an indent parameter, so pass 4 spaces rather than hand-rolling
-          # an emitter (the old 2-space output diverged byte-for-byte from
-          # Ansible, found live via modules_data.yml's nested-report
-          # byte-diff). Same scope limit to_nice_yaml's own indent=
-          # already documents.
-          sort_keys = (kw = parse_kwarg_expr(filter_args, "sort_keys")) ? truthy?(kw) : true
-          JSON::Any.new(JSON.parse(FilterCore.to_nice_json(strict_render_deferred_leaves(value), sort_keys)).to_pretty_json(indent: "    "))
+          # to_nice_json(indent=4, sort_keys=True, **kwargs) forwards to
+          # to_json, so its named params and json.dumps options share the
+          # krikri-jinja registration as the single implementation.
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          begin
+            delegate_to_jinja_filter("to_nice_json", strict_render_deferred_leaves(value), kwargs, positional)
+          rescue ex : KrikriJinja::TemplateError
+            raise FilterFailureError.new(ex.raw_message)
+          end
         when "to_nice_yaml"
           # to_nice_yaml(indent=N, sort_keys=True) - Ansible filter.
           # NOT implemented natively here: the serializer itself is the

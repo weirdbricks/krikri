@@ -1318,6 +1318,31 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     result.must_equal(%({\n    "a": 2,\n    "b": 1\n}))
   end
 
+  # issue #3881: the FilterEngine copies of to_json/to_nice_json share
+  # to_json's profile/vault_to_text/preprocess_unsafe parameter handling.
+  it "to_nice_json and to_json accept to_json's named parameters" do
+    engine.apply(JSON.parse(%({"a": 1})), "to_nice_json(profile='tagless')").as_s
+      .must_equal(%({\n    "a": 1\n}))
+    engine.apply(JSON.parse(%({"a": 1})), "to_nice_json(vault_to_text=true)").as_s
+      .must_equal(%({\n    "a": 1\n}))
+    engine.apply(JSON.parse(%({"a": 1})), "to_json(profile='tagless')").as_s
+      .must_equal(%({"a": 1}))
+    engine.apply(JSON.parse(%({"a": 1})), "to_json('tagless')").as_s
+      .must_equal(%({"a": 1}))
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "Only one of `vault_to_text` or `profile` can be specified.") do
+      engine.apply(JSON.parse(%({"a": 1})), "to_json(profile='tagless', vault_to_text=true)")
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "Unknown profile name 'bogus'.") do
+      engine.apply(JSON.parse(%({"a": 1})), "to_nice_json(profile='bogus')")
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "json.dumps() got multiple values for keyword argument 'cls'") do
+      engine.apply(JSON.parse(%({"a": 1})), "to_json(cls=none)")
+    end
+  end
+
   it "human_readable formats a byte count" do
     engine.apply(JSON::Any.new(1024_i64), "human_readable").as_s.must_equal("1.00 KB")
     engine.apply(JSON::Any.new(500_i64), "human_readable").as_s.must_equal("500.00 Bytes")

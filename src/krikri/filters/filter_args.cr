@@ -120,6 +120,19 @@ module Krikri
           "The filter plugin '#{plugin_name}' failed: #{cause}", cause)
       end
 
+      # to_json's profile= value as ansible consumes it: a falsy value
+      # selects the default encoder without conflicting with the legacy
+      # flags, while a truthy non-string reaches get_serialization_module_name's
+      # isinstance check and fails there (live-verified vs 2.21.6, issue #3881).
+      private def json_profile_arguments(arg : JSON::Any?) : {String?, String?}
+        return {nil, nil} unless arg
+        return {nil, nil} unless truthy?(arg)
+        if raw = arg.as_s?
+          return Krikri.bigint_digits(raw) ? {nil, "int"} : {raw, nil}
+        end
+        {nil, python_arg_type_name(arg)}
+      end
+
       # Python's native_type_name(), the spelling validate_arg_type quotes back at the caller. A marked
       # bigint is an int (issue #3529), so it delegates to the shared name instead of reading `str` off
       # its sentinel-string storage.

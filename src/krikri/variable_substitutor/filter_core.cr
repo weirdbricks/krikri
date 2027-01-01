@@ -1672,6 +1672,39 @@ module Krikri
         lines.join("\n")
       end
 
+      # Encoder profiles ansible-core registers for to_json's profile=
+      # parameter (module_utils + controller trees, issue #3881).
+      JSON_ENCODER_PROFILES = Set{
+        "tagless", "legacy", "inventory_legacy", "cache_persistence",
+        "fallback_to_str", "module_legacy_c2m", "module_legacy_m2c",
+        "module_modern_c2m", "module_modern_m2c",
+      }
+
+      # to_json(a, profile=None, vault_to_text=..., preprocess_unsafe=...,
+      # **kwargs) consumes these three before json.dumps. In 2.21.6 the
+      # two legacy flags are deprecated no-ops once accepted, but a truthy
+      # profile is mutually exclusive with either flag, and a profile
+      # name is resolved to an encoder class before json.dumps sees the
+      # remaining kwargs (live-verified vs 2.21.6, issue #3881).
+      def self.validate_json_profile(profile_name : String?, profile_type_name : String?,
+                                     has_vault_to_text : Bool, has_preprocess_unsafe : Bool) : Nil
+        return unless profile_name || profile_type_name
+        if has_vault_to_text
+          raise "Only one of `vault_to_text` or `profile` can be specified."
+        end
+        if has_preprocess_unsafe
+          raise "Only one of `preprocess_unsafe` or `profile` can be specified."
+        end
+        if type_name = profile_type_name
+          raise "Name is <class '#{type_name}'> instead of <class 'str'> or <class 'module'>."
+        end
+        if name = profile_name
+          unless JSON_ENCODER_PROFILES.includes?(name)
+            raise "Unknown profile name '#{name}'."
+          end
+        end
+      end
+
       # to_json(**kwargs) - Python json.dumps() shape: default ", "/
       # ": " item/key separators, not Crystal's compact JSON::Builder.
       # indent/sort_keys/ensure_ascii are json.dumps' own options, which
