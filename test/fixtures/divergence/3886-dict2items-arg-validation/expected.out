@@ -1,0 +1,78 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict_to_list_of_dict_key_value_elements() got an unexpected keyword argument 'bogus'
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict_to_list_of_dict_key_value_elements() got an unexpected keyword argument 'bogus'
+Origin: <WORK>/playbook.yml:5:14
+
+3   tasks:
+4     - debug:
+5         msg: "{{ {'a':1} | dict2items(bogus=1) }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict_to_list_of_dict_key_value_elements() got an unexpected keyword argument 'bogus'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict_to_list_of_dict_key_value_elements() takes from 1 to 3 positional arguments but 4 were given
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5         msg: "{{ {'a':1} | dict2items(bogus=1) }}"
+6       ignore_errors: true
+7     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict_to_list_of_dict_key_value_elements() takes from 1 to 3 positional arguments but 4 were given
+Origin: <WORK>/playbook.yml:8:14
+
+6       ignore_errors: true
+7     - debug:
+8         msg: "{{ {'a':1} | dict2items('k','v','x') }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict_to_list_of_dict_key_value_elements() takes from 1 to 3 positional arguments but 4 were given"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict_to_list_of_dict_key_value_elements() got multiple values for argument 'key_name'
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8         msg: "{{ {'a':1} | dict2items('k','v','x') }}"
+ 9       ignore_errors: true
+10     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict_to_list_of_dict_key_value_elements() got multiple values for argument 'key_name'
+Origin: <WORK>/playbook.yml:11:14
+
+ 9       ignore_errors: true
+10     - debug:
+11         msg: "{{ {'a':1} | dict2items('k', key_name='x') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict_to_list_of_dict_key_value_elements() got multiple values for argument 'key_name'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
