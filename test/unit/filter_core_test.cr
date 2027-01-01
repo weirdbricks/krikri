@@ -978,5 +978,26 @@ describe Krikri::VariableSubstitutor::FilterCore do
       end
       ex.message.must_equal("unhashable type: '_AnsibleLazyTemplateDict'")
     end
+
+    it "reports bool and int member keys as a duplicate" do
+      ex = assert_raises(Krikri::VariableSubstitutor::FilterCore::RekeyOnMemberError) do
+        core.rekey_on_member(JSON.parse(%([{"k": true}, {"k": 1}])), "k")
+      end
+      ex.message.must_equal("Key 1 is not unique, cannot convert to dict.")
+    end
+
+    it "reports bool and integral float member keys as a duplicate" do
+      ex = assert_raises(Krikri::VariableSubstitutor::FilterCore::RekeyOnMemberError) do
+        core.rekey_on_member(JSON.parse(%([{"k": true}, {"k": 1.0}])), "k")
+      end
+      ex.message.must_equal("Key 1.0 is not unique, cannot convert to dict.")
+    end
+
+    it "keeps the first member key type when overwriting an equal bool/int key" do
+      result = core.rekey_on_member(
+        JSON.parse(%([{"k": true, "v": 1}, {"k": 1, "v": 2}])), "k", "overwrite").as_h
+      result.keys.must_equal(["\u0000b:true"])
+      result["\u0000b:true"].as_h["v"].as_i.must_equal(2)
+    end
   end
 end
