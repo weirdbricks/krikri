@@ -495,6 +495,25 @@ describe "copy plugin - parameter coverage (checksum/attributes/SELinux/follow/l
       FileUtils.rm_rf(dest_dir) if dest_dir
     end
 
+    it "applies symbolic X to a created directory after an earlier clause removed execute bits" do
+      src_dir = File.join(Dir.tempdir, "krikri-dm3-src-#{Random.new.hex(8)}")
+      Dir.mkdir_p(src_dir)
+      File.write(File.join(src_dir, "a.txt"), "a\n")
+
+      dest_dir = File.join(Dir.tempdir, "krikri-dm3-dest-#{Random.new.hex(8)}")
+      result = PluginSpecHelper.run(
+        "copy",
+        {"src" => "#{src_dir}/", "dest" => "#{dest_dir}/", "directory_mode" => "a-x,u+X"},
+        umask: 0o022)
+
+      result["changed"].as_bool.must_equal(true)
+      (File.info(dest_dir).permissions.value & 0o777).must_equal(0o744)
+      File.read(File.join(dest_dir, "a.txt")).must_equal("a\n")
+    ensure
+      FileUtils.rm_rf(src_dir) if src_dir
+      FileUtils.rm_rf(dest_dir) if dest_dir
+    end
+
     it "leaves pre-existing directories untouched by directory_mode" do
       src_dir = File.join(Dir.tempdir, "krikri-dm2-src-#{Random.new.hex(8)}")
       Dir.mkdir_p(src_dir)

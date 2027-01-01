@@ -1,0 +1,19 @@
+# #3873: directory X-bit symbolic resolution in the apply_owner_group_mode path.
+#
+# copy's dest-signaled directory (trailing "/") creates the missing directory
+# and applies directory_mode through basic.py's _symbolic_mode_to_octal, whose
+# directory test reads the raw stat.st_mode. Removing execute bits in an earlier
+# clause must not stop u+X from restoring owner execute on the directory.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.copy:
+        src: "{{ playbook_dir }}/src.txt"
+        dest: "{{ playbook_dir }}/newd/"
+        directory_mode: "a-x,u+X"
+    - ansible.builtin.stat:
+        path: "{{ playbook_dir }}/newd"
+      register: st
+    - ansible.builtin.debug:
+        var: st.stat.mode
