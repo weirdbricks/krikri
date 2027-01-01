@@ -794,6 +794,19 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ ['podman'] | symmetric_difference({'podman-plugins': ['5.0']}) | join(',') }}").must_equal("podman,podman-plugins")
   end
 
+  # issue #3948: join/reverse over a dict iterate its keys only, so a
+  # deferred value under one key must not resolve (and fail) when the
+  # filter never reads it.
+  it "does not resolve deferred dict values for key-only join/reverse" do
+    vars = {"u" => JSON.parse(%({"a": "{{ undef_member }}", "b": "plain"}))}
+    sub = Krikri::VarSubstitutor.new(vars: vars)
+    sub.substitute(%({{ u | join(',') }}), strict: true).must_equal("a,b")
+    sub.substitute(%({{ u | reverse | join(',') }}), strict: true).must_equal("b,a")
+    assert_raises_message(Krikri::UndefinedVariableError, /'undef_member' is undefined/) do
+      sub.substitute(%({{ u.values() | list | join(',') }}), strict: true)
+    end
+  end
+
   it "path_join fails like os.path.join on a strict undefined inside a tuple" do
     # ansible's path_join hands a TUPLE operand straight to os.path.join, so
     # a strict undefined crossing it fails THERE, TypeError included in the
