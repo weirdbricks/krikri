@@ -8,7 +8,7 @@
 [![Homebrew](https://img.shields.io/badge/homebrew-tap-blue)](#install-via-homebrew-macoslinux-prebuilt-binaries)
 
 <p align="center">
-  <img src="docs/krikri-mascot.png" alt="KriKri, the Cretan wild goat astronaut sipping iced coffee" width="360">
+  <img src="docs/krikri-mascot.png" alt="Kri Kri, the Cretan wild goat astronaut sipping iced coffee" width="260">
 </p>
 
 ---
