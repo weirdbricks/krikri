@@ -6414,9 +6414,9 @@ module Krikri
     # argspec_validation_result's failure-result construction, moved
     # verbatim out of it (issue #3445).
     private def argspec_build_failure_phase(task : Task, params : Hash(String, String), action_level_only : Bool, failure : ArgspecValidator::Failure) : JSON::Any
-      if failure.key_join_crash? || failure.serialization_crash?
-        # Both are uncaught controller-side Python exceptions (issue
-        # #3627): their fatal msg carries the "Task failed: " brief while
+      if failure.key_join_crash? || failure.serialization_crash? || failure.action_crash?
+        # Uncaught controller-side Python exceptions (issues #3627 and
+        # #3909): their fatal msg carries the "Task failed: " brief while
         # the [ERROR] block shows the bare detail under the task Origin.
         detail = failure.msg
         result = {} of String => JSON::Any

@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template state present without src and dest
+      template:
+        state: present
+      ignore_errors: true
+
+    - name: template src list
+      template:
+        src: [1]
+      ignore_errors: true

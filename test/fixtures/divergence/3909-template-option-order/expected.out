@@ -1,0 +1,30 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template state present without src and dest] *****************************
+[ERROR]: Task failed: 'state' cannot be specified on a template
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: template state present without src and dest
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "'state' cannot be specified on a template"}
+...ignoring
+
+TASK [template src list] *******************************************************
+[ERROR]: Task failed: Invalid value provided for 'string': [1]
+Origin: <WORK>/playbook.yml:10:7
+
+ 8       ignore_errors: true
+ 9
+10     - name: template src list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid value provided for 'string': [1]"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

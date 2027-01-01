@@ -50,7 +50,11 @@ module Krikri
       STRING_OPTIONS.each do |key|
         value = @params[key]?
         next unless value
-        native = Krikri.non_string_scalar(value)
+        native = if members = Krikri.non_string_list_members(value)
+                   JSON::Any.new(members)
+                 else
+                   Krikri.non_string_scalar(value)
+                 end
         next unless native
         detail = case raw = native.raw
                  when String

@@ -109,9 +109,14 @@ module Krikri
       # a non-JSON-serializable mapping key (issue #3627), msg already the
       # bare "Failed to serialize arguments..." detail.
       getter? serialization_crash : Bool
+      # An uncaught exception raised by the action plugin itself (template's
+      # ensure_type ValueError on a container-typed string option, issue
+      # #3909): the fatal msg carries the "Task failed: " wrapper while the
+      # [ERROR] block shows the bare exception detail.
+      getter? action_crash : Bool
 
       def initialize(@msg, @action_level = false, @omit_changed = false, @module_crash = false,
-                     @key_join_crash = false, @serialization_crash = false)
+                     @key_join_crash = false, @serialization_crash = false, @action_crash = false)
       end
     end
 
@@ -556,6 +561,7 @@ module Krikri
       # BEFORE the strip below hides them.
       non_string_natives = collect_non_string_natives(entry, params)
       non_string_lists = collect_non_string_lists(entry, params)
+      raw_params = params
 
       params = prepare_module_params(module_name, params, entry)
 
@@ -568,7 +574,7 @@ module Krikri
       # its original-arg option checks there would mask the module-level
       # spec checks (issue #3631).
       unless module_level_only
-        if failure = action_plugin_option_failures(module_name, params, non_string_natives, non_string_lists)
+        if failure = action_plugin_option_failures(module_name, params, raw_params, non_string_natives, non_string_lists)
           return SpecOutcome.new(failure, false)
         end
       end
@@ -858,10 +864,10 @@ module Krikri
     # The option checks template's, package's and unarchive's own action
     # plugins run before the module validates anything, each in its own
     # order.
-    private def action_plugin_option_failures(module_name : String, params : Hash(String, String), non_string_natives : Hash(String, JSON::Any), non_string_lists : Hash(String, JSON::Any)) : Failure?
+    private def action_plugin_option_failures(module_name : String, params : Hash(String, String), raw_params : Hash(String, String), non_string_natives : Hash(String, JSON::Any), non_string_lists : Hash(String, JSON::Any)) : Failure?
       case module_name
       when "ansible.builtin.template"
-        return template_action_failure(params)
+        return template_action_failure(params, raw_params)
       when "ansible.builtin.package"
         return package_action_failure(params)
       when "ansible.builtin.unarchive"
@@ -1024,6 +1030,38 @@ module Krikri
       end
     end
 
+    # template.py's ensure_type(value, 'string') option loop, in its exact
+    # tuple order, before every other check.
+    TEMPLATE_STRING_OPTIONS = %w[src dest state newline_sequence variable_start_string variable_end_string
+      block_start_string block_end_string comment_start_string comment_end_string]
+
+    # template.py raises ensure_type's ValueError uncaught for a native
+    # container or datetime in any string-typed option (issue #3909). Runs
+    # before state/src-dest because ensure_type's loop precedes them in
+    # template.py; the raw wire is needed because prepare_module_params has
+    # already demoted the parser's native markers to text.
+    private def template_ensure_type_string_failure(raw_params : Hash(String, String)) : Failure?
+      TEMPLATE_STRING_OPTIONS.each do |key|
+        value = raw_params[key]? || next
+        native = if members = Krikri.non_string_list_members(value)
+                   JSON::Any.new(members)
+                 else
+                   Krikri.non_string_scalar(value)
+                 end
+        next unless native
+        detail = case raw = native.raw
+                 when String
+                   if dt = Krikri.datetime_wire_info(raw)
+                     "Invalid value provided for 'string': #{dt[:py_repr]}"
+                   end
+                 when Array, Hash
+                   "Invalid value provided for 'string': #{Krikri::ResultDisplay.python_repr(native)}"
+                 end
+        return Failure.new(detail, action_level: true, action_crash: true) if detail
+      end
+      nil
+    end
+
     # template's controller-side action plugin checks src/dest presence
     # BEFORE any module argument validation (AnsibleActionFail). The
     # check only ever sees the ORIGINAL task params: once the action has
@@ -1045,7 +1083,13 @@ module Krikri
     # "src and dest are required" - null or not (live-verified vs 2.21.6,
     # issue #3631); the post-action pass skips these original-arg checks
     # to reach the spec checks on the injected rendered content.
-    private def template_action_failure(params : Hash(String, String)) : Failure?
+    private def template_action_failure(params : Hash(String, String), raw_params : Hash(String, String)) : Failure?
+      if failure = template_ensure_type_string_failure(raw_params)
+        return failure
+      end
+      if provided_param?(params, "state")
+        return Failure.new("'state' cannot be specified on a template", true)
+      end
       # `source is None or dest is None` in template.py, so an explicitly
       # null src:/dest: counts as absent (live-verified vs 2.21.6: both
       # report "src and dest are required", not a not-found/deploy path) -
@@ -1055,9 +1099,6 @@ module Krikri
            src_present: provided_param?(params, "src"),
            dest_present: provided_param?(params, "dest"))
         return Failure.new(msg, true)
-      end
-      if provided_param?(params, "state")
-        return Failure.new("'state' cannot be specified on a template", true)
       end
       # An empty dest passes template.py's None check and is only rejected
       # by the copy action AFTER the source is found and rendered (see
