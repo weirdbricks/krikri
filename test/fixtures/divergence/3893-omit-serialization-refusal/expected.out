@@ -1,0 +1,198 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile.
+Origin: <WORK>/playbook.yml:6:14
+
+4   tasks:
+5     - debug:
+6         msg: "{{ omit | to_json }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile."}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6         msg: "{{ omit | to_json }}"
+7       ignore_errors: true
+8     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile.
+Origin: <WORK>/playbook.yml:9:14
+
+7       ignore_errors: true
+8     - debug:
+9         msg: "{{ omit | to_nice_json }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile."}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_yaml' failed: ('cannot represent an object', <<Omit>>)
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9         msg: "{{ omit | to_nice_json }}"
+10       ignore_errors: true
+11     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_yaml' failed: ('cannot represent an object', <<Omit>>)
+Origin: <WORK>/playbook.yml:12:14
+
+10       ignore_errors: true
+11     - debug:
+12         msg: "{{ omit | to_yaml }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_yaml' failed: ('cannot represent an object', <<Omit>>)"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_yaml' failed: ('cannot represent an object', <<Omit>>)
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         msg: "{{ omit | to_yaml }}"
+13       ignore_errors: true
+14     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_yaml' failed: ('cannot represent an object', <<Omit>>)
+Origin: <WORK>/playbook.yml:15:14
+
+13       ignore_errors: true
+14     - debug:
+15         msg: "{{ omit | to_nice_yaml }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_yaml' failed: ('cannot represent an object', <<Omit>>)"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: "{{ omit | to_nice_yaml }}"
+16       ignore_errors: true
+17     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile.
+Origin: <WORK>/playbook.yml:18:14
+
+16       ignore_errors: true
+17     - debug:
+18         msg: "{{ [omit] | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile."}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18         msg: "{{ [omit] | to_json }}"
+19       ignore_errors: true
+20     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile.
+Origin: <WORK>/playbook.yml:21:14
+
+19       ignore_errors: true
+20     - debug:
+21         msg: "{{ {'a': omit} | to_nice_json(indent=4) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Object of type '_OmitType' is not JSON serializable by the 'tagless' profile."}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_yaml' failed: ('cannot represent an object', <<Omit>>)
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21         msg: "{{ {'a': omit} | to_nice_json(indent=4) }}"
+22       ignore_errors: true
+23     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_yaml' failed: ('cannot represent an object', <<Omit>>)
+Origin: <WORK>/playbook.yml:24:14
+
+22       ignore_errors: true
+23     - debug:
+24         msg: "{{ [{'a': omit}] | to_yaml }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_yaml' failed: ('cannot represent an object', <<Omit>>)"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_yaml' failed: ('cannot represent an object', <<Omit>>)
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24         msg: "{{ [{'a': omit}] | to_yaml }}"
+25       ignore_errors: true
+26     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_yaml' failed: ('cannot represent an object', <<Omit>>)
+Origin: <WORK>/playbook.yml:27:14
+
+25       ignore_errors: true
+26     - debug:
+27         msg: "{{ [omit] | to_nice_yaml }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_yaml' failed: ('cannot represent an object', <<Omit>>)"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+

@@ -925,6 +925,29 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ (1, 2) | to_nice_yaml }}").must_equal("- 1\n- 2\n")
   end
 
+  it "refuses omit in to_json/to_nice_json/to_yaml/to_nice_yaml like real" do
+    # Real's tagless JSON profile has no encoder for ansible's _OmitType and
+    # PyYAML has no representer, so both filters fail at any nesting depth
+    # instead of serializing the internal sentinel (live-verified vs 2.21.6,
+    # issue #3893).
+    json_error = "The filter plugin 'ansible.builtin.to_json' failed: " \
+                 "Object of type '_OmitType' is not JSON serializable by the 'tagless' profile."
+    yaml_error = "The filter plugin 'ansible.builtin.to_yaml' failed: " \
+                 "('cannot represent an object', <<Omit>>)"
+    errors = {
+      "to_json"      => json_error,
+      "to_nice_json" => json_error.sub("to_json", "to_nice_json"),
+      "to_yaml"      => yaml_error,
+      "to_nice_yaml" => yaml_error.sub("to_yaml", "to_nice_yaml"),
+    }
+    ["{{ omit | %s }}", "{{ [omit] | %s }}", "{{ {'k': omit} | %s }}"].each do |template|
+      errors.each do |filter_name, message|
+        ex = assert_raises(KrikriJinja::TemplateError) { render(template.sub("%s", filter_name)) }
+        ex.raw_message.must_equal(message)
+      end
+    end
+  end
+
   it "passes a non-string from_yaml/from_yaml_all input through, with the deprecation" do
     # ansible-core 2.21 returns the value untouched for a non-string input
     # and deprecates the input itself; `None` is the empty document list for

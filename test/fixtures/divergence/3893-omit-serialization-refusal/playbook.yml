@@ -1,0 +1,28 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ omit | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ omit | to_nice_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ omit | to_yaml }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ omit | to_nice_yaml }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ [omit] | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ {'a': omit} | to_nice_json(indent=4) }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ [{'a': omit}] | to_yaml }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ [omit] | to_nice_yaml }}"
+      ignore_errors: true
