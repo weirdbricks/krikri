@@ -453,7 +453,9 @@ module Krikri
       if native = non_string_param("quadlet_file_mode")
         return native.as_i64.to_i32 if native.raw.is_a?(Int64)
       end
-      return raw.to_i(8) if raw.matches?(/\A0?[0-7]{1,4}\z/)
+      if numeric = PluginHelpers::FileAttrs.parse_mode(raw)
+        return numeric
+      end
       current = lstat_mode_bits(path)
       begin
         resolve_symbolic_mode(current || 0, raw)

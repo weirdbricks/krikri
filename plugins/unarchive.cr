@@ -1274,7 +1274,9 @@ module Krikri
 
     private def zip_inspect_target_mode(perms : String, ztype : Char, path : String, current : Int32) : Int32 | PluginResult
       if mode = @params["mode"]?.presence
-        return mode.to_i(8) if mode.matches?(/\A0?[0-7]{1,4}\z/)
+        if numeric = PluginHelpers::FileAttrs.parse_mode(mode)
+          return numeric
+        end
         begin
           return resolve_symbolic_mode(current, mode)
         rescue InvalidModeError | ArgumentError

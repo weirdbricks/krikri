@@ -2229,14 +2229,8 @@ module Krikri
     end
 
     private def mode_changed?(current_mode_bits : Int32, mode : String) : Bool
-      if mode =~ /^0?\d+$/
-        # perm_octal returns a 3-digit octal for a 0 special digit ("750")
-        # but 4 digits otherwise; the task's mode may be written "0750",
-        # "750", "0644", etc. Strip leading zeros from BOTH sides so target
-        # "0750" vs current "750" compare equal, while setuid/sticky perms
-        # (a 4th digit) still match.
-        current_mode = PluginHelpers::StatFields.perm_octal(current_mode_bits)
-        current_mode.lstrip('0') != mode.lstrip('0')
+      if numeric = parse_numeric_mode(mode)
+        (current_mode_bits & 0o7777) != numeric
       else
         resolve_symbolic_mode(current_mode_bits, mode) != (current_mode_bits & 0o7777)
       end
@@ -2711,8 +2705,7 @@ module Krikri
     end
 
     private def parse_numeric_mode(mode : String) : Int32?
-      return nil unless mode =~ /\A0?[0-7]{3,4}\z/
-      mode.to_i(8)
+      FileAttrs.parse_mode(mode)
     end
 
     # file.py's update_timestamp_for_file for one path, reporting whether it
@@ -3142,7 +3135,7 @@ module Krikri
       if mode = @params["mode"]?
         if mode_param_changed?(info.st_mode.to_i32, mode, skip_mode: skip_mode)
           current_bits = info.st_mode.to_i32 & 0o7777
-          target_bits = mode =~ /^0?\d+$/ ? mode.to_i(8) : resolve_symbolic_mode(info.st_mode.to_i32, mode)
+          target_bits = parse_numeric_mode(mode) || resolve_symbolic_mode(info.st_mode.to_i32, mode)
           before["mode"] = JSON::Any.new("0#{current_bits.to_s(8).rjust(3, '0')}")
           after["mode"] = JSON::Any.new("0#{target_bits.to_s(8).rjust(3, '0')}")
         end

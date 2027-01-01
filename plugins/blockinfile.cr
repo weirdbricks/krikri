@@ -755,7 +755,7 @@ module Krikri
     # it and reporting ok on both sides (issue #2546; lineinfile's #983
     # was the same bug).
     private def mode_target_bits(current : Int32, mode : String) : Int32
-      mode =~ /^0?\d+$/ ? mode.to_i(8) : resolve_symbolic_mode(current, mode)
+      PluginHelpers::FileAttrs.parse_mode(mode) || resolve_symbolic_mode(current, mode)
     end
 
     # basic.py's set_owner_if_different / set_group_if_different: look the

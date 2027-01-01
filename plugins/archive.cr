@@ -500,7 +500,7 @@ module Krikri
       end
       if mode = @params["mode"]?
         current_bits = stat["mode"].as_s.to_i(8)
-        target_bits = mode =~ /\A0?[0-7]{1,4}\z/ ? mode.to_i(8) : resolve_symbolic_mode(current_bits, mode)
+        target_bits = PluginHelpers::FileAttrs.parse_mode(mode) || resolve_symbolic_mode(current_bits, mode)
         return true if current_bits != target_bits
       end
 

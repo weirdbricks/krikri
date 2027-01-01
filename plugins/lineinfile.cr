@@ -900,7 +900,7 @@ module Krikri
     # 0644 here against ansible's 0600 - reported ok on both sides, so
     # only the later stat listings showed the drift (issue #983).
     private def mode_target_bits(current : Int32, mode : String) : Int32
-      mode =~ /^0?\d+$/ ? mode.to_i(8) : resolve_symbolic_mode(current, mode)
+      PluginHelpers::FileAttrs.parse_mode(mode) || resolve_symbolic_mode(current, mode)
     end
 
     # basic.py's set_owner_if_different / set_group_if_different: look the

@@ -637,7 +637,7 @@ module Krikri
           changed = true if before_gid(path) != resolve_group_gid(group)
         end
         if mode = @params["mode"]?
-          if numeric = parse_mode(mode)
+          if numeric = PluginHelpers::FileAttrs.parse_mode(mode)
             changed = true if before_mode(path) != numeric
           end
         end

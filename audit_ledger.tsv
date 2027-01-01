@@ -2505,6 +2505,7 @@ test/fixtures/divergence/3865-ternary-dead-branch-recursion/	divergence-case	cor
 test/fixtures/divergence/3866-numeric-attr-string-keys/	divergence-case	corpus:3866-numeric-attr-string-keys	pending	-	-	-	-	-
 test/fixtures/divergence/3867-unreachable-result-shape/	divergence-case	corpus:3867-unreachable-result-shape	pending	-	-	-	-	-
 test/fixtures/divergence/3871-symbolic-empty-user-clause/	divergence-case	corpus:3871-symbolic-empty-user-clause	pending	-	-	-	-	-
+test/fixtures/divergence/3872-octal-mode-grammar/	divergence-case	corpus:3872-octal-mode-grammar	pending	-	-	-	-	-
 test/fixtures/divergence/3873-symbolic-dir-x/	divergence-case	corpus:3873-symbolic-dir-x	pending	-	-	-	-	-
 test/fixtures/divergence/3874-owner-lookup-failure-block/	divergence-case	corpus:3874-owner-lookup-failure-block	pending	-	-	-	-	-
 test/fixtures/divergence/3880-truthy-arity/	divergence-case	corpus:3880-truthy-arity	pending	-	-	-	-	-
@@ -4603,6 +4604,7 @@ test/integration/divergence_cases/3865-ternary-dead-branch-recursion.cr	divergen
 test/integration/divergence_cases/3866-numeric-attr-string-keys.cr	divergence-case	corpus:3866-numeric-attr-string-keys	pending	-	-	-	-	-
 test/integration/divergence_cases/3867-unreachable-result-shape.cr	divergence-case	corpus:3867-unreachable-result-shape	pending	-	-	-	-	-
 test/integration/divergence_cases/3871-symbolic-empty-user-clause.cr	divergence-case	corpus:3871-symbolic-empty-user-clause	pending	-	-	-	-	-
+test/integration/divergence_cases/3872-octal-mode-grammar.cr	divergence-case	corpus:3872-octal-mode-grammar	pending	-	-	-	-	-
 test/integration/divergence_cases/3873-symbolic-dir-x.cr	divergence-case	corpus:3873-symbolic-dir-x	pending	-	-	-	-	-
 test/integration/divergence_cases/3874-owner-lookup-failure-block.cr	divergence-case	corpus:3874-owner-lookup-failure-block	pending	-	-	-	-	-
 test/integration/divergence_cases/3880-truthy-arity.cr	divergence-case	corpus:3880-truthy-arity	pending	-	-	-	-	-

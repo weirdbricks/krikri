@@ -916,9 +916,9 @@ module Krikri
     # reraised by basic.py, which kills the module (AttributeSyscallCrash).
     private def apply_mode(path : String, mode : String?) : Nil
       return unless mode
-      if mode =~ /\A0?[0-7]{3,4}\z/
+      if numeric = PluginHelpers::FileAttrs.parse_mode(mode)
         begin
-          File.chmod(path, mode.to_i(8))
+          File.chmod(path, numeric)
         rescue ex : File::Error
           errno = ex.os_error
           unless errno && errno.in?(Errno::ENOENT, Errno::ELOOP)

@@ -527,8 +527,8 @@ module Krikri
     # All-digit mode strings parse as octal (leading zero or not); symbolic
     # modes (`u+x`, `a+x`, ...) go to the real chmod binary.
     private def chmod_path(path : String, mode : String) : Nil
-      if mode =~ /\A0?[0-7]{3,4}\z/
-        File.chmod(path, mode.to_i(8))
+      if numeric = PluginHelpers::FileAttrs.parse_mode(mode)
+        File.chmod(path, numeric)
       else
         Process.run("chmod", [mode, path], output: Process::Redirect::Close, error: Process::Redirect::Close)
       end

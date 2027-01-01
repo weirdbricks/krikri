@@ -1403,8 +1403,8 @@ module Krikri
     private def apply_file_attributes(path : String) : Nil
       if mode = @params["mode"]?
         begin
-          if mode =~ /\A0?[0-7]{3,4}\z/
-            File.chmod(path, mode.to_i(8))
+          if numeric = PluginHelpers::FileAttrs.parse_mode(mode)
+            File.chmod(path, numeric)
           else
             Process.run("chmod", [mode, path], output: Process::Redirect::Close, error: Process::Redirect::Close)
           end

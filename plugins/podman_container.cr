@@ -1542,7 +1542,9 @@ module Krikri
         return int_val.to_i32
       end
       if text = raw.as_s?
-        return text.to_i(8) if text.matches?(/\A[+-]?[0-7]{1,5}\z/)
+        if numeric = PluginHelpers::FileAttrs.parse_mode(text)
+          return numeric
+        end
         current = lstat_mode_bits(path) || 0
         begin
           return resolve_symbolic_mode(current, text)
