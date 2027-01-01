@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d_chain:
+      a:
+        k: "{{ lookup('pipe', 'false') }}"
+  tasks:
+    - debug:
+        msg: "model={{ 'k' in d_chain.a }} dquote={{ 'k' in d_chain['a'] }}"
