@@ -23,8 +23,9 @@ built by `./build.sh`. A sweep audits and files issues — it **never fixes**;
 
 ## 1. Pick the batch
 
-`bin/audit_ledger audit [N] [--kind K]` launches this whole skill in a fresh
-`crush run`; the manual equivalent starts here:
+`bin/audit_ledger --auto` (or `bin/audit_ledger audit [N] [--kind K]`) launches
+this whole skill in a fresh `crush run`; `--auto` picks the next 10 units. The
+manual equivalent starts here:
 
 ```bash
 bin/audit_ledger --next 12

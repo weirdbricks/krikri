@@ -59,6 +59,9 @@ Stdlib-only Crystal, built by `./build.sh`; no compile lock at run time.
   remove vanished paths (with a warning when audit metadata is discarded).
   Idempotent; stable row order. Malformed ledger lines need manual repair,
   or `--sync --force` to rebuild from the tree while preserving parseable rows.
+- `--auto` — shorthand for `audit 10`: pick and audit the next 10 units
+  (same ordering as `--next`; `--kind`, `--model`, `--log-file`, `--dry-run`
+  still work).
 - `--next N [--kind K]` — next units to audit: kind order (`engine` core →
   `helper` → `plugin` → `lint-rule` → entrypoint/script → tests), then number
   of files referencing the basename (`git grep -l`), then size.
@@ -71,7 +74,7 @@ Stdlib-only Crystal, built by `./build.sh`; no compile lock at run time.
   `audit_triage.cr`).
 - `--check` — exit 1 on missing row, dead row, malformed ledger, or an
   `audited`/`findings` row whose hash drifted. Coverage is reported, not gated.
-- `audit [N] [--kind K] [--model M] [--log-file FILE] [--dry-run]` — launch one
+- `audit [N] [--auto] [--kind K] [--model M] [--log-file FILE] [--dry-run]` — launch one
   audit-sweep batch through `crush run --yolo` (default 12 units, model
   `neuralwatt/deepseek-v4.1-flash-flex`, medium reasoning effort), passing the skill
   prompt and printing each target as `Auditing <path> ...` plus `Log: <path>`,

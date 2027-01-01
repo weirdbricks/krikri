@@ -5,6 +5,7 @@
 # the committed audit_ledger.tsv, and detects drift with --check.
 #
 #   bin/audit_ledger --sync                 # add new rows / demote drifted rows
+#   bin/audit_ledger --auto                 # audit the next 10 units
 #   bin/audit_ledger --next 12 [--kind K]   # next units to audit
 #   bin/audit_ledger --mark PATH --status S --issues '#N' --note '...'
 #   bin/audit_ledger --stale                # show stale rows + git delta
@@ -53,6 +54,7 @@ module AuditLedger
 
   LIVE_CASES          = "test/fixtures/divergence/live/cases.txt"
   DEFAULT_AUDIT_MODEL = "neuralwatt/deepseek-v4.1-flash-flex"
+  AUTO_AUDIT_COUNT    = 10
 
   record Unit, path : String, kind : String, group : String
   record LiveRow, key : String, line : String
@@ -821,7 +823,7 @@ module AuditLedger
     force = false
 
     parser = OptionParser.new do |option_parser|
-      option_parser.banner = "Usage: audit_ledger [options]\n       audit_ledger audit [N] [--kind K] [--model M] [--dry-run]"
+      option_parser.banner = "Usage: audit_ledger [options]\n       audit_ledger --auto [--model M] [--log-file FILE] [--dry-run]\n       audit_ledger audit [N] [--kind K] [--model M] [--log-file FILE] [--dry-run]"
       option_parser.on("--sync", "Add pending rows for new files; demote drifted audited rows to stale") do
         action = conflict(action, "sync")
       end
@@ -943,7 +945,8 @@ module AuditLedger
     dry_run = false
     show_help = false
     parser = OptionParser.new do |option_parser|
-      option_parser.banner = "Usage: audit_ledger audit [N] [--kind K] [--model M] [--log-file FILE] [--dry-run]"
+      option_parser.banner = "Usage: audit_ledger audit [N] [--auto] [--kind K] [--model M] [--log-file FILE] [--dry-run]"
+      option_parser.on("--auto", "Audit the next #{AUTO_AUDIT_COUNT} units") { count = AUTO_AUDIT_COUNT }
       option_parser.on("--kind K", "Restrict the batch to one kind") { |value| kind_filter = value }
       option_parser.on("--model M", "Model passed to crush run (default #{DEFAULT_AUDIT_MODEL})") { |value| model = value }
       option_parser.on("--log-file FILE", "Write Crush logs to FILE instead of the default") { |value| log_file = value }
@@ -994,6 +997,9 @@ module AuditLedger
   def main(argv : Array(String)) : Int32
     if argv.first? == "audit"
       return cmd_audit(argv[1..], resolve_root)
+    end
+    if argv.first? == "--auto"
+      return cmd_audit([AUTO_AUDIT_COUNT.to_s] + argv[1..], resolve_root)
     end
     options = parse_options(argv)
     if options.show_help || options.action.nil?
