@@ -1422,6 +1422,32 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ [1] is subset(b=[2]) }}").must_equal("False")
   end
 
+  it "applies Python argument binding to subset/superset tests (issue #3879)" do
+    # mathstuff's issubset(a, b)/issuperset(a, b) bind the tested value to a
+    # positionally before the body runs, so CPython rejects an a= keyword
+    # (got multiple values), extra positionals (takes 2 positional arguments
+    # but N were given), a duplicate b=, and unknown keywords, in that
+    # precedence order. Live-verified against ansible-core 2.21.6.
+    [
+      {"subset", "issubset"},
+      {"issubset", "issubset"},
+      {"superset", "issuperset"},
+      {"issuperset", "issuperset"},
+    ].each do |test_name, func|
+      [
+        {"{{ [1] is #{test_name}(a=[1]) }}", "#{func}() got multiple values for argument 'a'"},
+        {"{{ [1] is #{test_name}(1,2) }}", "#{func}() takes 2 positional arguments but 3 were given"},
+        {"{{ [1] is #{test_name}(1, b=[1]) }}", "#{func}() got multiple values for argument 'b'"},
+        {"{{ [1] is #{test_name}(c=1) }}", "#{func}() got an unexpected keyword argument 'c'"},
+        {"{{ [1] is #{test_name}(a=[1], c=2) }}", "#{func}() got multiple values for argument 'a'"},
+        {"{{ [1] is #{test_name}(c=1, a=[1]) }}", "#{func}() got an unexpected keyword argument 'c'"},
+      ].each do |template, detail|
+        ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+        ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: #{detail}")
+      end
+    end
+  end
+
   it "raises the any/all test plugin failure for non-iterable operands" do
     render("{{ [1, 2] is any }} {{ [false, 0, ''] is any }} {{ [] is any }} {{ [] is all }} {{ [1, ''] is all }}")
       .must_equal("True False False True False")

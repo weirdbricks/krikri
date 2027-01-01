@@ -779,6 +779,42 @@ module Krikri
       end
     end
 
+    # mathstuff's `issubset(a, b)` / `issuperset(a, b)` bind the tested value
+    # to `a` and accept `b` either positionally or by keyword. Reproduce
+    # CPython's binding order before either set() runs (issue #3879):
+    # keywords are checked in insertion order for unknown names and duplicate
+    # bindings, then too many positionals, then the missing required `b`.
+    private def self.subset_test_operand(test_name : String,
+                                         args : Array(KrikriJinja::AnyValue),
+                                         kwargs : Hash(String, KrikriJinja::AnyValue)) : KrikriJinja::AnyValue
+      func = test_name.includes?("superset") ? "issuperset" : "issubset"
+      bound_b = !args.empty?
+      kw_b : KrikriJinja::AnyValue? = nil
+      kwargs.each do |key, arg|
+        unless key == "a" || key == "b"
+          raise_subset_test_failure(test_name, "#{func}() got an unexpected keyword argument '#{key}'")
+        end
+        if key == "a" || bound_b
+          raise_subset_test_failure(test_name, "#{func}() got multiple values for argument '#{key}'")
+        end
+        bound_b = true
+        kw_b = arg
+      end
+      if args.size > 1
+        raise_subset_test_failure(test_name,
+          "#{func}() takes 2 positional arguments but #{args.size + 1} were given")
+      end
+      operand_b = args[0]? || kw_b
+      if operand_b.nil?
+        raise_subset_test_failure(test_name, "#{func}() missing 1 required positional argument: 'b'")
+      end
+      operand_b
+    end
+
+    private def self.raise_subset_test_failure(test_name : String, detail : String) : NoReturn
+      raise_plugin_failure("test", "ansible.builtin.#{test_name}", detail)
+    end
+
     # The subset/superset tests' operand iteration. FilterCore decides
     # which operands Python's set() iterates (array elements / string
     # characters / mapping keys) and raises the non-iterable TypeError
@@ -2665,11 +2701,7 @@ module Krikri
           # second operand as a required positional, so omitting it makes
           # CPython raise at call time, before either set() runs; Python
           # binds it as the `b` keyword too (issue #3830).
-          first = args[0]? || kwargs["b"]?
-          if first.nil?
-            raise_plugin_failure("test", "ansible.builtin.#{test_name}",
-              "issubset() missing 1 required positional argument: 'b'")
-          end
+          first = subset_test_operand(test_name, args, kwargs)
           # Python evaluates set(a) before set(b) in `set(a) <= set(b)`,
           # so the tested value is iterated first: when both operands are
           # non-iterable, real reports the value's own TypeError.
@@ -2680,11 +2712,7 @@ module Krikri
       end
       {"superset", "issuperset"}.each do |test_name|
         KrikriJinja.register_default_test(test_name) do |value, args, kwargs, _ctx|
-          first = args[0]? || kwargs["b"]?
-          if first.nil?
-            raise_plugin_failure("test", "ansible.builtin.#{test_name}",
-              "issuperset() missing 1 required positional argument: 'b'")
-          end
+          first = subset_test_operand(test_name, args, kwargs)
           target = set_test_items(test_name, jsonify_test_operand(value), value.ansible_tagged?)
           arg = set_test_items(test_name, jsonify_test_operand(first), first.ansible_tagged?)
           arg.all? { |item| target.includes?(item) }
