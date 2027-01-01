@@ -636,6 +636,7 @@ module Krikri
         "lstrip_blocks"         => jinja_bool_param(@lstrip_blocks_param, default: false).to_s,
       }
       options = PluginHelpers::TemplateDirectives.lexer_options(option_texts, directive)
+      content, options = remap_empty_start_delimiters(content, options)
       content = PluginHelpers::TemplateDirectives.apply_line_prefixes(content, directive, options)
       content = rewrite_jinja_compat(content) unless custom_delimiters?(options)
       content = TemplateNewlineMarkEscape.escape_literal_text(content, options) if protect_newlines
@@ -2831,11 +2832,108 @@ module Krikri
     # `.items() | sort`, jtyr.nsswitch's nsswitch.conf.j2).
     FOR_TUPLE_PARENS = /(\{%-?\s*for\s+)\(([^)]+)\)(\s+in\s+)/
 
+    # krikri-jinja's lexer assumes every tag opener is two characters wide
+    # (`content_start = next_delim + 2`). Real Jinja2 accepts an explicit
+    # empty opener (ansible's template.py keeps `args.get`'s "" instead of
+    # falling back to the default): the empty opener matches at every
+    # position, so the tag's expression starts exactly where it matched and
+    # extends to the next end delimiter. Rewrite those tags to an equivalent
+    # two-character sentinel opener so the engine lexes the same expression
+    # text real does (live-verified against 2.21.6).
+    private def remap_empty_start_delimiters(content : String,
+                                             options : KrikriJinja::LexerOptions)
+      starts = [
+        {"comment_begin", options.comment_start},
+        {"variable_begin", options.var_start},
+        {"block_begin", options.block_start},
+      ]
+      empty_kind = starts.find { |pair| pair[1].empty? }
+      return {content, options} unless empty_kind
+      sentinel = empty_delimiter_sentinel(content, options)
+      ends = {
+        "comment_begin"  => options.comment_end,
+        "variable_begin" => options.var_end,
+        "block_begin"    => options.block_end,
+      }
+      ordered = starts.sort_by { |pair| {pair[1].size, pair[0]} }.reverse!
+      io = String::Builder.new(content.size + 16)
+      pos = 0
+      while pos < content.size
+        kind, opener = ordered.find! do |pair|
+          candidate = pair[1]
+          candidate.empty? || content[pos, candidate.size]? == candidate
+        end
+        empty = opener.empty?
+        start = empty ? pos : pos + opener.size
+        end_delim = ends[kind]
+        close_idx, right_strip, plus_right =
+          KrikriJinja::Lexer.scan_tag_end(content, start, end_delim, kind == "comment_begin")
+        unless close_idx
+          io << sentinel if empty
+          io << content[pos..]
+          break
+        end
+        core_end = close_idx + (right_strip ? 1 : 0) + end_delim.size
+        io << sentinel if empty
+        io << content[pos...core_end]
+        after = core_end
+        if right_strip
+          if matched = content[after..]?.try(&.match(/\A\s+/))
+            consumed = matched[0]
+            io << consumed
+            after += consumed.size
+          end
+        end
+        if (kind == "block_begin" || kind == "comment_begin") && options.trim_blocks && !plus_right
+          if content[after]? == '\n'
+            io << '\n'
+            after += 1
+          elsif content[after, 2]? == "\r\n"
+            io << "\r\n"
+            after += 2
+          end
+        end
+        pos = after
+      end
+      new_options = KrikriJinja::LexerOptions.new(
+        block_start: empty_kind[0] == "block_begin" ? sentinel : options.block_start,
+        block_end: options.block_end,
+        var_start: empty_kind[0] == "variable_begin" ? sentinel : options.var_start,
+        var_end: options.var_end,
+        comment_start: empty_kind[0] == "comment_begin" ? sentinel : options.comment_start,
+        comment_end: options.comment_end,
+        trim_blocks: options.trim_blocks,
+        lstrip_blocks: options.lstrip_blocks,
+        keep_trailing_newline: options.keep_trailing_newline,
+        verbatim_expression_strings: options.verbatim_expression_strings
+      )
+      {io.to_s, new_options}
+    end
+
+    # A two-character sentinel absent from the template and not colliding
+    # with any configured delimiter.
+    private def empty_delimiter_sentinel(content : String,
+                                         options : KrikriJinja::LexerOptions) : String
+      configured = [options.block_start, options.block_end, options.var_start, options.var_end,
+                    options.comment_start, options.comment_end]
+      code = 0xF000
+      loop do
+        candidate = String.build { |io| io << code.chr << (code + 1).chr }
+        return candidate unless content.includes?(candidate) || configured.includes?(candidate)
+        code += 2
+        code = 0xF000 if code >= 0xF8FE
+      end
+    end
+
     # Reads one of the six Jinja delimiter-string task params, falling
-    # back to Jinja2's own default when the key is missing or empty.
+    # back to Jinja2's own default only when the key is missing. Ansible
+    # uses args.get(key, default), so an explicit empty string is kept and
+    # really lexes with an empty delimiter (live-verified on 2.21.6: an
+    # empty variable_start_string makes `{{ 'x' }}` fail with a syntax
+    # error rather than falling back to `{{`).
     private def delimiter_param(name : String, default : String) : String
       raw = @params[name]?
-      (raw.nil? || raw.empty?) ? default : raw
+      raw.nil? ? default : raw
     end
 
     # Whether Ansible's templating engine would compile *content* at all -

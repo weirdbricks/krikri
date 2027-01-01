@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template empty delimiter string] *****************************************
+[ERROR]: Task failed: Syntax error in template: expected token ':', got '}'
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: template empty delimiter string
+        ^ column 7
+
+<<< caused by >>>
+
+Syntax error in template: expected token ':', got '}'
+Origin: <WORK>/templates/empty_delim.j2:1
+
+1 {{ 'x' }}
+  ^^^^^^^^^
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: expected token ':', got '}'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
