@@ -2735,7 +2735,10 @@ module Krikri
           return bigint_log(big, base_ten)
         end
         num = real_number(value, function)
-        raise "math domain error" unless num > 0.0
+        # CPython's loghelper rejects only x <= 0; NaN passes both comparisons
+        # and propagates through log/log10 (real 2.21.6: 'NaN' | from_json |
+        # log -> NaN).
+        raise "math domain error" unless num > 0.0 || num.nan?
         base_ten ? Math.log10(num) : Math.log(num)
       end
 

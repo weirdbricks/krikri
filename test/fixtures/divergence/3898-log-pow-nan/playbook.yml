@@ -1,0 +1,17 @@
+---
+# #3898: log and pow reject NaN where CPython propagates it.
+#
+# math.log(nan) returns nan (so log(nan), log(nan, 10) and log(8, nan) all
+# yield NaN), and math.pow(-2.0, nan) returns nan. krikri's domain checks
+# treated NaN as invalid and raised "math domain error".
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'log and pow propagate NaN #3898'
+      ansible.builtin.debug:
+        msg:
+          - "{{ 'NaN' | from_json | log }}"
+          - "{{ 'NaN' | from_json | log(8) }}"
+          - "{{ '8' | from_json | log('NaN' | from_json) }}"
+          - "{{ '-2' | from_json | pow('NaN' | from_json) }}"

@@ -1433,6 +1433,16 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(JSON::Any.new(2.0), "pow(10)").as_f.must_be_close_to(1024.0, 0.0001)
   end
 
+  it "log and pow propagate NaN like CPython" do
+    nan = JSON::Any.new(Float64::NAN)
+    nan_engine = engine_named(nan: nan)
+    nan_engine.apply(nan, "log").as_f.nan?.must_equal(true)
+    nan_engine.apply(nan, "log(10)").as_f.nan?.must_equal(true)
+    nan_engine.apply(nan, "log(8)").as_f.nan?.must_equal(true)
+    nan_engine.apply(JSON::Any.new(8.0), "log(nan)").as_f.nan?.must_equal(true)
+    nan_engine.apply(JSON::Any.new(-2.0), "pow(nan)").as_f.nan?.must_equal(true)
+  end
+
   it "pow rejects a missing exponent with CPython's binding wording" do
     # Ansible's pow is CPython's power(x, y): the exponent y is a required
     # positional argument, so a call with no exponent fails the binding with
