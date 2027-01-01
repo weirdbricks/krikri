@@ -826,7 +826,7 @@ module Krikri
       # "It will have 0600 mode if mode is not explicitly set" - the
       # module's own documented default for this file, not the umask.
       mode = "0600" if mode.nil? && default_mode
-      numeric = mode && mode.matches?(/\A0?[0-7]{1,4}\z/) ? mode.to_i(8) : nil
+      numeric = mode ? PluginHelpers::FileAttrs.parse_mode(mode) : nil
       current_bits = before.permissions.value.to_i & 0o7777
 
       if mode && numeric.nil?

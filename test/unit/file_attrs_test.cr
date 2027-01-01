@@ -79,4 +79,25 @@ describe Krikri::PluginHelpers::FileAttrs do
     Krikri::PluginHelpers::FileAttrs.invalid_symbolic_clause("u+x,w+x")
       .must_equal("w+x")
   end
+
+  it "parses modes with Python's int(mode, 8) grammar" do
+    {
+      "0644"    => 0o644,
+      "644"     => 0o644,
+      "0o644"   => 0o644,
+      "0O644"   => 0o644,
+      "0000644" => 0o644,
+      "644 "    => 0o644,
+      " 644"    => 0o644,
+      "6_4"     => 0o64,
+      "0o_644"  => 0o644,
+      "77777"   => 0o77777,
+      "0"       => 0,
+    }.each do |text, expected|
+      Krikri::PluginHelpers::FileAttrs.parse_mode(text).must_equal(expected, text)
+    end
+    ["", "   ", "0o", "8", "u+x", "644_", "_644", "6__4"].each do |text|
+      Krikri::PluginHelpers::FileAttrs.parse_mode(text).must_be_nil(text)
+    end
+  end
 end

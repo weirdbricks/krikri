@@ -1797,8 +1797,8 @@ module Krikri
     # shutil.copystat()s the SOURCE over it, so the overwrite takes the
     # source file's mode instead of the dest's (issue #2051).
     private def staging_temp_mode(dest : String, new_file_base : Int32, preserve_dest_mode : Bool = true, apply_task_mode : Bool = true, src_mode : Int32? = nil) : Int32
-      if apply_task_mode && (raw_mode = @params["mode"]?.presence) && raw_mode =~ /\A0?[0-7]{3,4}\z/
-        return raw_mode.to_i(8)
+      if apply_task_mode && (raw_mode = @params["mode"]?.presence) && (numeric = PluginHelpers::FileAttrs.parse_mode(raw_mode))
+        return numeric
       end
 
       dest_mode = begin
@@ -2530,16 +2530,14 @@ module Krikri
     private def apply_owner_group_mode_chmod(path : String, mode : String) : Nil
       raw_mode = lstat_raw_mode(path)
       current = raw_mode.try(&.&(0o7777))
-      if mode =~ /\A0?[0-7]{1,4}\z/
-        target = mode.to_i(8)
-      else
+      target = PluginHelpers::FileAttrs.parse_mode(mode) || begin
         if clause = PluginHelpers::FileAttrs.invalid_symbolic_clause(mode)
           raise FileAttrInvalidModeFailure.new(path, clause)
         end
         # basic.py keeps the raw stat.st_mode (directory type bits included)
         # for the whole symbolic-mode walk, so X still applies to a directory
         # after an earlier clause removed its execute bits.
-        target = resolve_symbolic_mode(raw_mode || 0, mode)
+        resolve_symbolic_mode(raw_mode || 0, mode)
       end
       return if current == target
       # basic.py's symlink branch chmods through the link only to restore the
@@ -3282,7 +3280,7 @@ module Krikri
     private def current_and_target_mode_bits(path : String, info : File::Info, mode : String) : {Int32, Int32}
       raw_mode = lstat_raw_mode(path)
       current_bits = raw_mode ? (raw_mode & 0o7777) : (info.permissions.value.to_i & 0o7777)
-      target_bits = mode =~ /\A0?[0-7]{1,4}\z/ ? mode.to_i(8) : resolve_symbolic_mode(raw_mode || current_bits, mode)
+      target_bits = PluginHelpers::FileAttrs.parse_mode(mode) || resolve_symbolic_mode(raw_mode || current_bits, mode)
       {current_bits, target_bits}
     end
 

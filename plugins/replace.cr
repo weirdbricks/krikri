@@ -44,7 +44,6 @@ module Krikri
     # in the unsupported-parameter message.
     private SUPPORTED_PARAMS        = %w[after attributes backup before encoding group mode owner path regexp replace selevel serole setype seuser unsafe_writes validate]
     private SUPPORTED_PARAM_ALIASES = %w[attr dest destfile name]
-    private OCTAL_MODE              = /\A0?[0-7]{1,4}\z/
 
     # ansible.builtin.replace's `type: bool` options, in argument-spec order.
     protected def bool_params : Array(String)
@@ -921,7 +920,7 @@ module Krikri
       return {false, nil} unless mode = file_attr_param("mode")
 
       current = lstat_mode_bits(path) || (info.permissions.value.to_i & 0o7777)
-      target = mode =~ OCTAL_MODE ? mode.to_i(8) : resolve_symbolic_mode(current, mode)
+      target = PluginHelpers::FileAttrs.parse_mode(mode) || resolve_symbolic_mode(current, mode)
       return {false, nil} if current == target
       return {true, nil} if check_mode
 
@@ -1032,7 +1031,7 @@ module Krikri
     # ValueError - the mode verbatim when no single clause is at fault
     # (an out-of-range octal spelling such as "888").
     private def bad_mode_clause(mode_str : String) : String
-      return mode_str if mode_str =~ OCTAL_MODE
+      return mode_str if PluginHelpers::FileAttrs.parse_mode(mode_str)
       mode_str.split(',').each do |clause|
         next if clause.empty?
         chars = clause.chars

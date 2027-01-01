@@ -632,10 +632,7 @@ module Krikri
     # leading zero or not, and a "0o"/"0O" prefix is accepted. Anything
     # else is a symbolic mode.
     private def python_octal_mode(mode : String) : Int32?
-      text = mode.strip
-      text = text[2..] if text.starts_with?("0o") || text.starts_with?("0O")
-      return nil if text.empty?
-      text.to_i?(8)
+      PluginHelpers::FileAttrs.parse_mode(mode)
     end
 
     # fail_json(path=..., msg='mode must be in octal or symbolic form',

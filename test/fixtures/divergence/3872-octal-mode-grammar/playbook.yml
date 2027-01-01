@@ -1,0 +1,23 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: mode 0o644
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/prefix"
+        state: touch
+        mode: "0o644"
+    - name: mode 0000644
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/zeros"
+        state: touch
+        mode: "0000644"
+    - name: mode trailing space
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/trail"
+        state: touch
+        mode: "644 "
+    - name: mode wide octal
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/wide"
+        state: touch
+        mode: "77777"

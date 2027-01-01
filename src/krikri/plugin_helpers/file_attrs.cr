@@ -164,7 +164,7 @@ module Krikri
         stat = raw_lstat(path)
         current = stat ? (stat.st_mode & 0o7777).to_i32 : nil
 
-        if numeric = parse_mode(mode)
+        if numeric = PluginHelpers::FileAttrs.parse_mode(mode)
           return {false, nil} if current == numeric
           return {true, nil} if check_mode
 
@@ -255,12 +255,51 @@ module Krikri
         {true, nil}
       end
 
-      # Ansible parses ANY octal-digit mode string as octal, leading zero or
-      # not ("640" and "0640" are identical); everything else is a symbolic
-      # mode, resolved against the current mode by #apply_mode.
-      def parse_mode(mode : String) : Int32?
-        return mode.to_i(8) if mode =~ /\A0?[0-7]{1,4}\z/
-        nil
+      # basic.py tries Python's int(mode, 8) before the symbolic branch. int()
+      # strips surrounding whitespace, accepts an optional sign and a 0o/0O
+      # base prefix, and permits underscores between digits - so "0o644",
+      # "0000644", "644 " and a wide "77777" are all octal modes (the kernel
+      # masks the wide value to 07777 on chmod); only a string int() rejects is
+      # resolved as symbolic permissions by #apply_mode.
+      def self.parse_mode(mode : String) : Int32?
+        text = mode.strip
+        return nil if text.empty?
+
+        negative = false
+        if text[0] == '+' || text[0] == '-'
+          negative = text[0] == '-'
+          text = text[1..]
+          return nil if text.empty?
+        end
+
+        prefixed = text.starts_with?("0o") || text.starts_with?("0O")
+        text = text[2..] if prefixed
+        return nil if text.empty?
+
+        value = parse_octal_digits(text, prefixed)
+        return nil if value.nil? || (negative && value != 0)
+        value
+      end
+
+      private def self.parse_octal_digits(text : String, prefixed : Bool) : Int32?
+        value = 0_i64
+        digits = 0
+        last_underscore = false
+        text.each_char do |char|
+          if char == '_'
+            return nil if last_underscore || (digits == 0 && !prefixed)
+            last_underscore = true
+            next
+          end
+          return nil unless char.in?('0', '1', '2', '3', '4', '5', '6', '7')
+          digit = char.ord - 48
+          return nil if value > (Int32::MAX - digit) // 8
+          value = value * 8 + digit
+          digits += 1
+          last_underscore = false
+        end
+        return nil if digits == 0 || last_underscore
+        value.to_i32
       end
 
       # basic.py's user_and_group and set_mode_if_different stat with
