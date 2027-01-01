@@ -269,7 +269,7 @@ src/krikri/jinja_syntax_text.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jmespath.cr	engine	-	pending	-	-	-	-	-
 src/krikri/json_surrogate_refusal.cr	engine	-	pending	-	-	-	-	-
 src/krikri/keyword_message.cr	engine	-	pending	-	-	-	-	-
-src/krikri/krikri_jinja_filters.cr	engine	-	findings	0.9.4485	adb908bd27a	f8f24977d701de4dc5e611153ae184d6d389494443695210fee6162bd0decdc0	#3878,#3879,#3880,#3881,#3882,#3883,#3884,#3885,#3886,#3887,#3888,#3889,#3890,#3893,#3921	delta re-audit: 14 filter/test arg-binding and semantics divergences confirmed vs real 2.21.6; quality: test-failure Origin record discarded
+src/krikri/krikri_jinja_filters.cr	engine	-	stale	0.9.4485	adb908bd27a	f8f24977d701de4dc5e611153ae184d6d389494443695210fee6162bd0decdc0	#3878,#3879,#3880,#3881,#3882,#3883,#3884,#3885,#3886,#3887,#3888,#3889,#3890,#3893,#3921	delta re-audit: 14 filter/test arg-binding and semantics divergences confirmed vs real 2.21.6; quality: test-failure Origin record discarded
 src/krikri/krikri_jinja_lookups.cr	engine	-	pending	-	-	-	-	-
 src/krikri/local_executor.cr	engine	-	pending	-	-	-	-	-
 src/krikri/local_plugin_daemon.cr	engine	-	pending	-	-	-	-	-
@@ -2507,6 +2507,7 @@ test/fixtures/divergence/3867-unreachable-result-shape/	divergence-case	corpus:3
 test/fixtures/divergence/3871-symbolic-empty-user-clause/	divergence-case	corpus:3871-symbolic-empty-user-clause	pending	-	-	-	-	-
 test/fixtures/divergence/3873-symbolic-dir-x/	divergence-case	corpus:3873-symbolic-dir-x	pending	-	-	-	-	-
 test/fixtures/divergence/3874-owner-lookup-failure-block/	divergence-case	corpus:3874-owner-lookup-failure-block	pending	-	-	-	-	-
+test/fixtures/divergence/3880-truthy-arity/	divergence-case	corpus:3880-truthy-arity	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4604,6 +4605,7 @@ test/integration/divergence_cases/3867-unreachable-result-shape.cr	divergence-ca
 test/integration/divergence_cases/3871-symbolic-empty-user-clause.cr	divergence-case	corpus:3871-symbolic-empty-user-clause	pending	-	-	-	-	-
 test/integration/divergence_cases/3873-symbolic-dir-x.cr	divergence-case	corpus:3873-symbolic-dir-x	pending	-	-	-	-	-
 test/integration/divergence_cases/3874-owner-lookup-failure-block.cr	divergence-case	corpus:3874-owner-lookup-failure-block	pending	-	-	-	-	-
+test/integration/divergence_cases/3880-truthy-arity.cr	divergence-case	corpus:3880-truthy-arity	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-
