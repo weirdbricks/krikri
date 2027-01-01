@@ -1,0 +1,8 @@
+- name: rekey_on_member bool/int key collision
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: bool and int member keys collide as one Python dict key
+      debug:
+        msg: "{{ [{'k': true}, {'k': 1}] | rekey_on_member('k') }}"
+      ignore_errors: true

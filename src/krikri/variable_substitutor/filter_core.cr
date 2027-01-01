@@ -2922,6 +2922,7 @@ module Krikri
                   raise RekeyOnMemberError.new("Type is not a valid list, set, or dict")
                 end
         result = {} of String => JSON::Any
+        seen = {} of String => String
         items.each do |item|
           hash = item.as_h? || raise RekeyOnMemberError.new("List item is not a valid dict")
           unless hash.has_key?(member)
@@ -2929,12 +2930,18 @@ module Krikri
           end
           key = hash[member]
           key_text = json_native_key(key)
-          if result.has_key?(key_text)
+          equality = python_key_equality_token(key)
+          if stored = seen[equality]?
             if duplicates == "error"
               raise RekeyOnMemberError.new("Key #{python_repr_value(key)} is not unique, cannot convert to dict.")
             end
+            # Python dict assignment onto an equal key updates the value but
+            # keeps the first key object.
+            result[stored] = item
+          else
+            seen[equality] = key_text
+            result[key_text] = item
           end
-          result[key_text] = item
         end
         JSON::Any.new(result)
       end
@@ -2954,6 +2961,27 @@ module Krikri
         when Float64     then raw.to_s
         when Array, Hash then value.to_json
         else                  raw.to_s
+        end
+      end
+
+      # CPython dict equality for a member key: bool, int and integral float
+      # keys collide numerically (True == 1 == 1.0, False == 0 == 0.0), so
+      # rekey_on_member must see them as one key even though the marked-key
+      # encoding keeps their native types distinct on output.
+      private def self.python_key_equality_token(key : JSON::Any) : String
+        case raw = key.raw
+        when Bool
+          "#{Krikri::KEY_MARKER}#{raw ? 1 : 0}"
+        when Int64
+          "#{Krikri::KEY_MARKER}#{raw}"
+        when Float64
+          if raw == raw.trunc && raw.abs <= Int64::MAX.to_f
+            "#{Krikri::KEY_MARKER}#{raw.trunc.to_i64}"
+          else
+            "#{Krikri::KEY_MARKER}f:#{raw}"
+          end
+        else
+          "s:#{json_native_key(key)}"
         end
       end
 
