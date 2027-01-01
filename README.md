@@ -7,13 +7,13 @@
 [![Language](https://img.shields.io/badge/language-Crystal-black)](https://crystal-lang.org)
 [![Homebrew](https://img.shields.io/badge/homebrew-tap-blue)](#install-via-homebrew-macoslinux-prebuilt-binaries)
 
-<p align="center">
-  <img src="docs/krikri-mascot.png" alt="Kri Kri, the Cretan wild goat astronaut sipping iced coffee" width="260">
-</p>
-
 ---
 
 ## Table of Contents
+
+<table>
+<tr>
+<td valign="top">
 
 - [What is krikri?](#-what-is-krikri)
 - [How krikri differs from Ansible](#-how-krikri-differs-from-ansible)
@@ -30,6 +30,15 @@
 - [License](#-license)
 - [Why "krikri"?](#-why-krikri)
 - [Acknowledgments](#-acknowledgments)
+
+</td>
+<td valign="top" align="right">
+
+<img src="docs/krikri-mascot.png" alt="Kri Kri, the Cretan wild goat astronaut sipping iced coffee" width="260">
+
+</td>
+</tr>
+</table>
 
 ---
 
