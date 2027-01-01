@@ -7,6 +7,10 @@
 [![Language](https://img.shields.io/badge/language-Crystal-black)](https://crystal-lang.org)
 [![Homebrew](https://img.shields.io/badge/homebrew-tap-blue)](#install-via-homebrew-macoslinux-prebuilt-binaries)
 
+<p align="center">
+  <img src="docs/krikri-mascot.png" alt="KriKri, the Cretan wild goat astronaut sipping iced coffee" width="360">
+</p>
+
 ---
 
 ## Table of Contents
