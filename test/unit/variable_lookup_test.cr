@@ -569,6 +569,22 @@ describe Krikri::VariableSubstitutor::VariableLookup do
     error.message.to_s.must_include("The filter plugin 'ansible.builtin.list' failed")
   end
 
+  it "propagates a lookup failure in the indexed-lookup engine fallback (issue #3908)" do
+    # The hand-rolled walk stops at `.copy()`, so the lookup only runs in
+    # the engine fallback; it must not be swallowed into "undefined".
+    v = Hash(String, JSON::Any).new
+    v["d"] = JSON.parse(%({"l": [1, 2]}))
+    lookup = Krikri::VariableSubstitutor::VariableLookup.new(v)
+
+    ["d['l'].copy()[q('file', '/nonexistent-3908')]",
+     "d['l'].copy()[lookup('file', '/nonexistent-3908')]"].each do |expr|
+      error = assert_raises(Krikri::LookupPluginError) do
+        lookup.indexed(expr)
+      end
+      error.message.to_s.must_include("The lookup plugin 'file' failed")
+    end
+  end
+
   it "keeps an escaped quote inside a quoted literal when splitting a dotted path (issue #3714)" do
     # Real ansible-core 2.21.6 reads `"A\".B"` as one string literal, so a
     # method call after it resolves the literal before the `.method` step;
