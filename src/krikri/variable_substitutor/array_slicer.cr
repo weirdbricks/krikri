@@ -23,7 +23,7 @@ module Krikri
         return "undefined" unless open_idx
 
         spec = expr[(open_idx + 1)...-1]
-        return "undefined" unless spec.includes?(':')
+        return "undefined" unless has_unquoted_colon?(spec)
 
         var_value = resolve_path(expr[0...open_idx])
         return "undefined" unless var_value
@@ -70,11 +70,48 @@ module Krikri
       end
 
       private def parse_slice_spec(spec : String) : {String, String, String}
-        parts = spec.split(':', 3)
+        parts = split_unquoted_colons(spec)
         start_str = parts[0]?.try(&.strip) || ""
         stop_str = parts[1]?.try(&.strip) || ""
         step_str = parts[2]?.try(&.strip) || ""
         {start_str, stop_str, step_str}
+      end
+
+      # A colon inside a quoted subscript literal (`xq['a:b']`) is key text,
+      # not slice punctuation: real ansible-core 2.21.6 looks up the key
+      # literally and only splits a slice on unquoted colons.
+      private def has_unquoted_colon?(text : String) : Bool
+        quote_state = QuoteScanState.new
+        text.each_char do |char|
+          if quote_state.quoted?
+            quote_state.feed(char)
+            next
+          end
+          next if quote_state.enter(char)
+          return true if char == ':'
+        end
+        false
+      end
+
+      private def split_unquoted_colons(text : String) : Array(String)
+        parts = [] of String
+        current = String::Builder.new
+        quote_state = QuoteScanState.new
+        text.each_char do |char|
+          if quote_state.quoted?
+            current << char
+            quote_state.feed(char)
+          elsif quote_state.enter(char)
+            current << char
+          elsif char == ':' && parts.size < 2
+            parts << current.to_s
+            current = String::Builder.new
+          else
+            current << char
+          end
+        end
+        parts << current.to_s
+        parts
       end
 
       # CPython's PySlice_GetIndicesEx, the index list `x[start:stop:step]`
@@ -146,7 +183,7 @@ module Krikri
           base = resolve_path(expr[0...open_idx])
           return nil unless base
           key = expr[(open_idx + 1)...-1].strip
-          return nil if key.includes?(':')
+          return nil if has_unquoted_colon?(key)
           if index = key.to_i?
             array = base.as_a?
             return nil unless array

@@ -1,0 +1,142 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [colon key non-int bound] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: slice indices must be integers or None or have an __index__ method
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ab: [10, 20, 30]
+8   tasks:
+9     - name: colon key non-int bound
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   tasks:
+ 9     - name: colon key non-int bound
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: slice indices must be integers or None or have an __index__ method
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: colon key non-int bound
+10       debug:
+11         msg: "{{ xq['a:b'][ns:] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: slice indices must be integers or None or have an __index__ method"}
+...ignoring
+
+TASK [plain key non-int bound] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: slice indices must be integers or None or have an __index__ method
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11         msg: "{{ xq['a:b'][ns:] }}"
+12       ignore_errors: true
+13     - name: plain key non-int bound
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       ignore_errors: true
+13     - name: plain key non-int bound
+14       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: slice indices must be integers or None or have an __index__ method
+Origin: <WORK>/playbook.yml:15:14
+
+13     - name: plain key non-int bound
+14       debug:
+15         msg: "{{ xq['ab'][ns:] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: slice indices must be integers or None or have an __index__ method"}
+...ignoring
+
+TASK [colon key zero step] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: slice step cannot be zero
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: "{{ xq['ab'][ns:] }}"
+16       ignore_errors: true
+17     - name: colon key zero step
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17     - name: colon key zero step
+18       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: slice step cannot be zero
+Origin: <WORK>/playbook.yml:19:14
+
+17     - name: colon key zero step
+18       debug:
+19         msg: "{{ xq['a:b'][::0] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: slice step cannot be zero"}
+...ignoring
+
+TASK [plain key zero step] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: slice step cannot be zero
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19         msg: "{{ xq['a:b'][::0] }}"
+20       ignore_errors: true
+21     - name: plain key zero step
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20       ignore_errors: true
+21     - name: plain key zero step
+22       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: slice step cannot be zero
+Origin: <WORK>/playbook.yml:23:14
+
+21     - name: plain key zero step
+22       debug:
+23         msg: "{{ xq['ab'][::0] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: slice step cannot be zero"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

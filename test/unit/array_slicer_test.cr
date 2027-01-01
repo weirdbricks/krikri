@@ -63,6 +63,29 @@ describe Krikri::VariableSubstitutor::ArraySlicer do
     slicer.slice("n['k'][:2]").must_equal("[7,8]")
   end
 
+  it "treats a quoted colon in a subscript as key text, not slice syntax" do
+    v = Hash(String, JSON::Any).new
+    v["xq"] = JSON.parse(%({"a:b": [10, 20, 30]}))
+    slicer = Krikri::VariableSubstitutor::ArraySlicer.new(v)
+    slicer.slice("xq['a:b'][1:]").must_equal("[20,30]")
+    slicer.slice("xq['a:b']").must_equal("undefined")
+    ex = assert_raises(Krikri::RenderExpressionError) do
+      slicer.slice("xq['a:b'][::0]")
+    end
+    ex.message.must_equal Krikri::VariableSubstitutor::ArraySlicer::SLICE_ZERO_STEP_ERROR
+  end
+
+  it "validates slice bounds after resolving a quoted colon key" do
+    v = Hash(String, JSON::Any).new
+    v["xq"] = JSON.parse(%({"a:b": [10, 20, 30]}))
+    v["ns"] = JSON::Any.new("2")
+    slicer = Krikri::VariableSubstitutor::ArraySlicer.new(v)
+    ex = assert_raises(Krikri::RenderExpressionError) do
+      slicer.slice("xq['a:b'][ns:]")
+    end
+    ex.message.must_equal Krikri::VariableSubstitutor::ArraySlicer::SLICE_INDEX_ERROR
+  end
+
   it "returns 'undefined' for a bare (non-slice) expression" do
     v = Hash(String, JSON::Any).new
     v["s"] = JSON::Any.new("hello")
