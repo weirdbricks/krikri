@@ -298,6 +298,54 @@ describe Krikri::TemplateActionPlugin do
     FileUtils.rm_rf(dir) if dir
   end
 
+  # Issue #3910: an empty dest passes template.py's None check and is only
+  # rejected by the copy action it delegates to AFTER the source is found
+  # and rendered, so a missing or broken template reports its own error
+  # first and dest is required wins over the src/content mutex.
+  it "rejects an empty dest only after the template search and render" do
+    dir = PluginSpecHelper.tmp_path("template-empty-dest-order")
+    Dir.mkdir_p(dir)
+    found = File.join(dir, "found.j2")
+    broken = File.join(dir, "broken.j2")
+    File.write(found, "FROM_SRC")
+    File.write(broken, "{{ broken ")
+
+    missing = Krikri::TemplateActionPlugin.new(
+      {"src" => File.join(dir, "missing.j2"), "dest" => ""} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    ).execute
+    missing.success?.must_equal(false)
+    missing.error_message.must_include("Could not find or access")
+
+    syntax = Krikri::TemplateActionPlugin.new(
+      {"src" => broken, "dest" => ""} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    ).execute
+    syntax.success?.must_equal(false)
+    syntax.error_message.must_include("Syntax error in template")
+
+    empty_dest = Krikri::TemplateActionPlugin.new(
+      {"src" => found, "dest" => ""} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    ).execute
+    final = empty_dest.final_result.not_nil!
+    final["failed"].as_bool.must_equal(true)
+    final["changed"].as_bool.must_equal(false)
+    final["msg"].as_s.must_equal("dest is required")
+
+    with_content = Krikri::TemplateActionPlugin.new(
+      {"src" => found, "dest" => "", "content" => "ignored"} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    ).execute
+    with_content.final_result.not_nil!["msg"].as_s.must_equal("dest is required")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
   it "treats a null content beside src as absent" do
     dir = PluginSpecHelper.tmp_path("template-null-content")
     Dir.mkdir_p(dir)

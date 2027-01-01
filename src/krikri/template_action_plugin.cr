@@ -468,6 +468,12 @@ module Krikri
         end
       end
 
+      # An empty dest passes template.py's own None check, then the source
+      # is found and rendered; the copy action it delegates to rejects it
+      # with its truthiness check only afterwards (copy.py:428-444), so a
+      # missing or broken template still reports its own error first.
+      return template_copy_action_failure("dest is required") if @params["dest"]? == ""
+
       if conflict = template_src_content_conflict
         return conflict
       end
@@ -506,7 +512,13 @@ module Krikri
     private def template_src_content_conflict : ActionResult?
       content = @params["content"]?
       return nil if content.nil? || content == Krikri::NONE_SENTINEL
-      failed = JSON.parse({"changed" => false, "failed" => true, "msg" => "src and content are mutually exclusive"}.to_json)
+      template_copy_action_failure("src and content are mutually exclusive")
+    end
+
+    # A failed result RETURNED by the delegated copy action (not raised),
+    # which real wraps with the "Action failed." middle segment.
+    private def template_copy_action_failure(msg : String) : ActionResult
+      failed = JSON.parse({"changed" => false, "failed" => true, "msg" => msg}.to_json)
       ActionResult.final(failed)
     end
 

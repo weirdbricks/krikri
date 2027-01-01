@@ -127,16 +127,15 @@ describe "error-path parity with Ansible (fuzzer findings)" do
     copy_src.as(Failure).msg.must_equal("src (or content) is required")
   end
 
-  it "template's truthiness check on a present dest follows the copy action it delegates to" do
+  it "template's validator leaves the delegated copy truthiness check to the action plugin" do
     vars = Hash(String, JSON::Any).new
 
-    # A dest that template's own None check lets through is then rejected by
-    # the delegated copy action's truthiness check (live-verified vs
-    # ansible-core 2.21.6: issue #2098's role renders the dest empty under
-    # --check).
+    # An empty dest passes template.py's own None check; the delegated copy
+    # action's truthiness check runs only after the template search and
+    # render (live-verified vs ansible-core 2.21.6, issue #3910), so the
+    # pre-action validator must not reject it here.
     empty = Krikri::ArgspecValidator.validate("template", "ansible.builtin.template", {"src" => "x", "dest" => ""}, vars)
-    empty.as(Failure).msg.must_equal("dest is required")
-    empty.as(Failure).action_level?.must_equal(true)
+    empty.must_be_nil
 
     # template.py's own ensure_type(..., 'string') coercion stringifies a
     # non-string dest before the delegated copy action sees it, so `false`/

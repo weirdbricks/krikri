@@ -1059,20 +1059,9 @@ module Krikri
       if provided_param?(params, "state")
         return Failure.new("'state' cannot be specified on a template", true)
       end
-      # Past its own None check, template.py hands the args to the copy
-      # ACTION plugin (ansible.legacy.copy), whose required-param check is
-      # a Python TRUTHINESS one - so an empty dest fails there with copy's
-      # wording (live-verified vs 2.21.6: robertdebock.php's `dest: "{{
-      # php_ini_location | default(php_found_ini_location.stdout) }}"
-      # renders empty under --check because the finding shell task skips,
-      # and real fails "dest is required" where krikri deployed the
-      # template). A non-string dest like `false`/`0` never trips that
-      # check: template.py's own ensure_type(value, 'string') coercion
-      # (above its checks) stringifies it first, leaving a truthy "False"/
-      # "0" (live-verified vs 2.21.6).
-      if provided_param?(params, "dest") && params["dest"]? == ""
-        return Failure.new("dest is required", true)
-      end
+      # An empty dest passes template.py's None check and is only rejected
+      # by the copy action AFTER the source is found and rendered (see
+      # TemplateActionPlugin#execute), so it must not be checked here.
       nil
     end
 
