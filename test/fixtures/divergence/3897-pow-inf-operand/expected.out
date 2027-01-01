@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [pow non-finite operands return IEEE specials] ****************************
+ok: [localhost] => {
+    "msg": [
+        Infinity,
+        0.0,
+        1.0
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

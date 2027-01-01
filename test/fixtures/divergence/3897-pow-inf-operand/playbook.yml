@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: pow non-finite operands return IEEE specials
+      debug:
+        msg:
+          - "{{ 2.0 | pow('1e400' | from_json) }}"
+          - "{{ -2.0 | pow('-1e400' | from_json) }}"
+          - "{{ '1e400' | from_json | pow(0) }}"
