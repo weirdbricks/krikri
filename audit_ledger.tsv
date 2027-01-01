@@ -212,7 +212,7 @@ src/krikri/async_status_file.cr	engine	-	pending	-	-	-	-	-
 src/krikri/attribute_miss_wording.cr	engine	-	pending	-	-	-	-	-
 src/krikri/aws_profile_credentials.cr	engine	-	pending	-	-	-	-	-
 src/krikri/aws_secret_lookup.cr	engine	-	pending	-	-	-	-	-
-src/krikri/base_action_plugin.cr	engine	-	audited	0.9.4485	adb908bd27a	8231bdb3d215fb03a27c25b6e472587015e1b07e2347bd676639ca394674ff3b	-	clean: delta-empty; upstream claims verified (async opt-ins, failed-key order)
+src/krikri/base_action_plugin.cr	engine	-	stale	0.9.4485	adb908bd27a	8231bdb3d215fb03a27c25b6e472587015e1b07e2347bd676639ca394674ff3b	-	clean: delta-empty; upstream claims verified (async opt-ins, failed-key order)
 src/krikri/base_plugin.cr	engine	-	stale	0.9.4485	adb908bd27a	374da28d42ec69510fc334bef91c6e89ebc1f7db7da4d627c94bd49ba2907a7c	#3868,#3869,#3870,#3871,#3872,#3873,#3874,#3875,#3876,#3877,#3925,#3926,#3927	atomic_move (symlink attrs, creating block, crash wordings), mode grammar, symbolic +x and dir X, owner lookup/order, chdir errno confirmed vs real; file_attrs sites; quality: blanket rescues, duplicate ladder
 src/krikri/batch_script.cr	engine	-	pending	-	-	-	-	-
 src/krikri/become_messages.cr	engine	-	pending	-	-	-	-	-
@@ -2536,6 +2536,7 @@ test/fixtures/divergence/3905-slice-literal-bounds/	divergence-case	corpus:3905-
 test/fixtures/divergence/3906-slice-key-colon/	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
 test/fixtures/divergence/3909-template-option-order/	divergence-case	corpus:3909-template-option-order	pending	-	-	-	-	-
 test/fixtures/divergence/3910-template-empty-dest-order/	divergence-case	corpus:3910-template-empty-dest-order	pending	-	-	-	-	-
+test/fixtures/divergence/3911-template-internal-params/	divergence-case	corpus:3911-template-internal-params	pending	-	-	-	-	-
 test/fixtures/divergence/3912-ansible-managed-str/	divergence-case	corpus:3912-ansible-managed-str	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -2831,6 +2832,7 @@ test/integration/copy_diff_header_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/copy_directory_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/copy_failed_diff_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/copy_force_false_bogus_params_test.cr	test-integration	-	pending	-	-	-	-	-
+test/integration/copy_internal_param_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/copy_key_order_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/copy_local_directory_no_staging_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/copy_missing_src_test.cr	test-integration	-	pending	-	-	-	-	-
@@ -4663,6 +4665,7 @@ test/integration/divergence_cases/3905-slice-literal-bounds.cr	divergence-case	c
 test/integration/divergence_cases/3906-slice-key-colon.cr	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
 test/integration/divergence_cases/3909-template-option-order.cr	divergence-case	corpus:3909-template-option-order	pending	-	-	-	-	-
 test/integration/divergence_cases/3910-template-empty-dest-order.cr	divergence-case	corpus:3910-template-empty-dest-order	pending	-	-	-	-	-
+test/integration/divergence_cases/3911-template-internal-params.cr	divergence-case	corpus:3911-template-internal-params	pending	-	-	-	-	-
 test/integration/divergence_cases/3912-ansible-managed-str.cr	divergence-case	corpus:3912-ansible-managed-str	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-

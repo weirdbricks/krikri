@@ -1,0 +1,9 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template with copy internal param
+      ansible.builtin.template:
+        src: work.j2
+        dest: t42.out
+        _original_basename: z

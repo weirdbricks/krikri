@@ -472,6 +472,13 @@ module Krikri
         end
       end
 
+      # Real delegates the rendered task to copy's action plugin, whose _run
+      # rejects the internal parameters with a raised AnsibleActionFail
+      # before its required/mutex checks.
+      if internal = Krikri.copy_internal_param_name(@params)
+        return ActionResult.action_failure(%(Invalid parameter specified: "#{internal}"))
+      end
+
       # An empty dest passes template.py's own None check, then the source
       # is found and rendered; the copy action it delegates to rejects it
       # with its truthiness check only afterwards (copy.py:428-444), so a

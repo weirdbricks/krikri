@@ -1,6 +1,7 @@
 require "json"
 require "./inventory_parser"
 require "./debug_messages"
+require "./param_sentinels"
 
 module Krikri
   # The REGISTERED key order for a FAILED action-level result's non-lead
@@ -75,6 +76,20 @@ module Krikri
 
   def self.raised_action_exception?(result : JSON::Any) : Bool
     result.as_h?.try(&.[RAISED_ACTION_EXCEPTION_KEY]?.try(&.as_bool?)) == true
+  end
+
+  COPY_INTERNAL_PARAMS = ["_original_basename", "_diff_peek"]
+
+  # Ansible's copy action plugin refuses these internal parameters with a
+  # raised AnsibleActionFail before its required/mutual-exclusion checks;
+  # only an explicit Python None (the wire's NONE_SENTINEL) escapes, since
+  # real tests `is not None`.
+  def self.copy_internal_param_name(params : Hash(String, String)) : String?
+    COPY_INTERNAL_PARAMS.each do |name|
+      value = params[name]?
+      return name if !value.nil? && value != NONE_SENTINEL
+    end
+    nil
   end
 
   # The task failure Ansible's INVENTORY layer produces when an action
