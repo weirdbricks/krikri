@@ -1,0 +1,18 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ [1, 2] is contains(value=1) }}"
+    - debug:
+        msg: "{{ [1] is contains(1, 2) }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ [1] is contains(foo=1) }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ [1] is contains(1, value=1) }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ [1] is contains(seq=1) }}"
+      ignore_errors: true

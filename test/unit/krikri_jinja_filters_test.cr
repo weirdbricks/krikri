@@ -1283,6 +1283,23 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ [none] is contains(none) }}").must_equal("True")
   end
 
+  it "binds contains() arguments like Python's signature (issue #3878)" do
+    # Jinja passes the tested value as `seq`, so `value=` binds the needle,
+    # and Python rejects excess positionals, unknown keywords and duplicate
+    # bindings before `value in seq` runs.
+    render("{{ [1, 2] is contains(value=1) }}").must_equal("True")
+    render("{{ 'abc' is contains(value='b') }}").must_equal("True")
+    [
+      {"{{ [1] is contains(1, 2) }}", "contains() takes 2 positional arguments but 3 were given"},
+      {"{{ [1] is contains(foo=1) }}", "contains() got an unexpected keyword argument 'foo'"},
+      {"{{ [1] is contains(1, value=1) }}", "contains() got multiple values for argument 'value'"},
+      {"{{ [1] is contains(seq=1) }}", "contains() got multiple values for argument 'seq'"},
+    ].each do |template, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.raw_message.must_equal("The test plugin 'ansible.builtin.contains' failed: #{detail}")
+    end
+  end
+
   it "iterates string characters and mapping keys for subset/superset (issue #3828)" do
     # ansible-core's issubset/issuperset are literally `set(a) <= set(b)` /
     # `set(a) >= set(b)` (plugins/test/mathstuff.py), so a string operand

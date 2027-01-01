@@ -2692,8 +2692,12 @@ module Krikri
       end
 
       # `contains(item)`: Python's `item in value` for the value's shape.
-      # Python checks arity before the body runs (issue #3860), so a bare
-      # `is contains()` fails here regardless of the container's shape.
+      # ansible-core's `def contains(seq, value)` receives the tested value as
+      # `seq` (Jinja invokes tests with the tested value as the first
+      # positional), so the needle binds from a single extra positional or
+      # the `value=` keyword. Python rejects unknown keywords, duplicate
+      # bindings and extra positionals before `value in seq` runs (issue
+      # #3878, live-verified against ansible-core 2.21.6).
       # Against a string value Python requires a string needle (issue
       # #3826): every other needle type raises the builtin's TypeError
       # wording as the test plugin's failure, and a bigint-sentinel
@@ -2701,12 +2705,33 @@ module Krikri
       # value raises Python's `argument of type '<type>' is not iterable`
       # (issue #3827), and a bigint-sentinel value is an int on the wire,
       # so it raises the same wording before the string branch.
-      KrikriJinja.register_default_test("contains") do |value, args, _kwargs, _ctx|
-        if args.empty?
+      KrikriJinja.register_default_test("contains") do |value, args, kwargs, _ctx|
+        unknown = kwargs.keys.find { |key| key != "value" && key != "seq" }
+        if unknown
           raise_plugin_failure("test", "ansible.builtin.contains",
-            "contains() missing 1 required positional argument: 'value'")
+            "contains() got an unexpected keyword argument '#{unknown}'")
         end
-        other_any = args[0]? || KrikriJinja::AnyValue.new(nil)
+        kwargs.each_key do |key|
+          duplicate = key == "seq" || (key == "value" && !args.empty?)
+          if duplicate
+            raise_plugin_failure("test", "ansible.builtin.contains",
+              "contains() got multiple values for argument '#{key}'")
+          end
+        end
+        if args.size > 1
+          raise_plugin_failure("test", "ansible.builtin.contains",
+            "contains() takes 2 positional arguments but #{args.size + 1} were given")
+        end
+        other_any = if args.empty?
+                      if kwargs.has_key?("value")
+                        kwargs["value"]
+                      else
+                        raise_plugin_failure("test", "ansible.builtin.contains",
+                          "contains() missing 1 required positional argument: 'value'")
+                      end
+                    else
+                      args[0]
+                    end
         json_value = jsonify_test_operand(value)
         other = jsonify_test_operand(other_any)
         tagged = value.ansible_tagged?
