@@ -61,6 +61,51 @@ module Krikri
         attr.owner? ? "chown failed: failed to look up user #{name}" : "chgrp failed: failed to look up group #{name}"
       end
 
+      # Python's base-10 int() as basic.py applies it before pwd/grp lookups:
+      # surrounding whitespace, a leading sign, and single underscores between
+      # digits are accepted, and any such string is an id even when it would
+      # also match a name (owner: "05" is uid 5, never the name "05").
+      def self.python_int(value : String) : Int32?
+        sign, digits = split_python_int_sign(value.strip)
+        magnitude = parse_python_int_digits(digits)
+        return nil unless magnitude
+        signed = sign * magnitude
+        return nil if signed < Int32::MIN || signed > Int32::MAX
+        signed.to_i32
+      end
+
+      private def self.split_python_int_sign(text : String) : {Int32, String}
+        if text.starts_with?('+')
+          {1, text[1..]}
+        elsif text.starts_with?('-')
+          {-1, text[1..]}
+        else
+          {1, text}
+        end
+      end
+
+      private def self.parse_python_int_digits(text : String) : Int64?
+        magnitude = 0_i64
+        digit_count = 0
+        previous_underscore = false
+        text.each_char do |char|
+          if char == '_'
+            return nil if digit_count == 0 || previous_underscore
+            previous_underscore = true
+          elsif char.ascii_number?
+            digit = char.ord - '0'.ord
+            return nil if magnitude > (Int64::MAX - digit) // 10
+            magnitude = magnitude * 10 + digit
+            digit_count += 1
+            previous_underscore = false
+          else
+            return nil
+          end
+        end
+        return nil if digit_count == 0 || previous_underscore
+        magnitude
+      end
+
       # The exception text a refused syscall hands over - str(OSError), or
       # nil when Ansible passes no exception at all: fail_json's
       # exception= key is display-only past the fatal line, and the

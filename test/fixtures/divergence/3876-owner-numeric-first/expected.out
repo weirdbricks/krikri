@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [touch with numeric owner form] *******************************************
+[ERROR]: Task failed: Module failed: chown failed: [Errno 1] Operation not permitted: b'<WORK>/touched'
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: touch with numeric owner form
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "gid": <ID>, "group": "<GROUP>", "mode": "0664", "msg": "chown failed", "owner": "<USER>", "path": "<WORK>/touched", "size": 0, "state": "file", "uid": <ID>}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

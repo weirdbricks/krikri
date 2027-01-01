@@ -1,0 +1,14 @@
+---
+# #3876: basic.py tries int(owner) before pwd.getpwnam, so "05" is uid 5.
+#
+# Running as a non-root user, the chown to uid 5 is attempted and refused by
+# the kernel (EPERM) rather than reported as an unresolvable user name.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: touch with numeric owner form
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/touched"
+        state: touch
+        owner: "05"
