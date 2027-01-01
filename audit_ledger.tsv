@@ -2518,6 +2518,7 @@ test/fixtures/divergence/3886-dict2items-arg-validation/	divergence-case	corpus:
 test/fixtures/divergence/3887-utils-family-arg-binding/	divergence-case	corpus:3887-utils-family-arg-binding	pending	-	-	-	-	-
 test/fixtures/divergence/3888-ipmath-amount-coercion/	divergence-case	corpus:3888-ipmath-amount-coercion	pending	-	-	-	-	-
 test/fixtures/divergence/3890-shuffle-unhashable-seed/	divergence-case	corpus:3890-shuffle-unhashable-seed	pending	-	-	-	-	-
+test/fixtures/divergence/3893-omit-serialization-refusal/	divergence-case	corpus:3893-omit-serialization-refusal	pending	-	-	-	-	-
 test/fixtures/divergence/3895-set-operand-tagged-names/	divergence-case	corpus:3895-set-operand-tagged-names	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4627,6 +4628,7 @@ test/integration/divergence_cases/3886-dict2items-arg-validation.cr	divergence-c
 test/integration/divergence_cases/3887-utils-family-arg-binding.cr	divergence-case	corpus:3887-utils-family-arg-binding	pending	-	-	-	-	-
 test/integration/divergence_cases/3888-ipmath-amount-coercion.cr	divergence-case	corpus:3888-ipmath-amount-coercion	pending	-	-	-	-	-
 test/integration/divergence_cases/3890-shuffle-unhashable-seed.cr	divergence-case	corpus:3890-shuffle-unhashable-seed	pending	-	-	-	-	-
+test/integration/divergence_cases/3893-omit-serialization-refusal.cr	divergence-case	corpus:3893-omit-serialization-refusal	pending	-	-	-	-	-
 test/integration/divergence_cases/3895-set-operand-tagged-names.cr	divergence-case	corpus:3895-set-operand-tagged-names	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-

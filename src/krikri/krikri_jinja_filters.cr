@@ -1311,10 +1311,40 @@ module Krikri
           PluginFailure.message("filter", default_plugin_name(name),
             "('cannot represent an object', #{range.repr})"), 0)
       end
+      if omit = first_omit(value)
+        # PyYAML's dumper has no representer for ansible's _OmitType either.
+        raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("filter", default_plugin_name(name),
+            "('cannot represent an object', #{omit.repr})"), 0)
+      end
       markup = first_markup(value) || return
       raise KrikriJinja::TemplateError.new(
         PluginFailure.message("filter", default_plugin_name(name),
           "('cannot represent an object', Markup(#{Krikri::PythonRepr.string(markup.value)}))"), 0)
+    end
+
+    private def self.first_omit(value : KrikriJinja::AnyValue) : Krikri::OmitValue?
+      case raw = value.raw
+      when Krikri::OmitValue then raw
+      when Array
+        raw.each do |item|
+          found = first_omit(item)
+          return found if found
+        end
+        nil
+      when KrikriJinja::TupleValue
+        raw.items.each do |item|
+          found = first_omit(item)
+          return found if found
+        end
+        nil
+      when Hash
+        raw.each_value do |item|
+          found = first_omit(item)
+          return found if found
+        end
+        nil
+      end
     end
 
     private def self.first_range(value : KrikriJinja::AnyValue) : KrikriJinja::RangeValue?
@@ -1883,19 +1913,21 @@ module Krikri
     # JSON serialization for to_json/to_nice_json: datetime uses isoformat
     # (while str()/YAML use the space-separated form) and timedelta is the
     # tagless profile's own refusal.
-    private def self.json_serialization_value(value : KrikriJinja::AnyValue, plugin_name : String? = nil) : JSON::Any
+    private def self.json_serialization_value(value : KrikriJinja::AnyValue, plugin_name : String) : JSON::Any
       case raw = value.raw
+      when Krikri::OmitValue
+        # Real's 'tagless' JSON profile refuses the _OmitType singleton rather
+        # than encoding its internal sentinel (issue #3893).
+        raise_plugin_failure("filter", plugin_name,
+          "Object of type '_OmitType' is not JSON serializable by the 'tagless' profile.")
       when JinjaDateTime::Date
         # datetime.date JSON serializes as its ISO "YYYY-MM-DD" (issue #3626).
         JSON::Any.new(raw.isoformat)
       when JinjaDateTime::DateTime
         JSON::Any.new(raw.isoformat)
       when JinjaDateTime::TimeDelta
-        if plugin_name
-          raise_plugin_failure("filter", plugin_name,
-            "Object of type 'timedelta' is not JSON serializable by the 'tagless' profile.")
-        end
-        raise KrikriJinja::TemplateError.new("Type 'timedelta' is unsupported for variable storage.", 0)
+        raise_plugin_failure("filter", plugin_name,
+          "Object of type 'timedelta' is not JSON serializable by the 'tagless' profile.")
       when Array
         JSON::Any.new(raw.map { |item| json_serialization_value(item, plugin_name) })
       when KrikriJinja::TupleValue
