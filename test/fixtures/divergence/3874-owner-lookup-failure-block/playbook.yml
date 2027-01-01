@@ -1,0 +1,26 @@
+---
+# #3874: openssl_publickey writes a file then fails basic.py's owner lookup.
+#
+# set_owner_if_different's fail_json(path=..., msg='chown failed: failed to
+# look up user ...') runs add_path_info, so the result carries the path's stat
+# block (path, uid/gid/owner/group/mode/state/size) beside the msg rather than
+# the bare message apply_owner_group_mode's failure used to drop.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'Generate a private key for #3874'
+      ansible.builtin.command:
+        cmd: openssl genrsa -out {{ playbook_dir }}/priv.pem 2048
+
+    - name: 'Create the public key for #3874'
+      community.crypto.openssl_publickey:
+        path: "{{ playbook_dir }}/pub.pub"
+        privatekey_path: "{{ playbook_dir }}/priv.pem"
+        mode: "0644"
+
+    - name: 'openssl_publickey with unresolvable owner #3874'
+      community.crypto.openssl_publickey:
+        path: "{{ playbook_dir }}/pub.pub"
+        privatekey_path: "{{ playbook_dir }}/priv.pem"
+        owner: no-such-user-xyz

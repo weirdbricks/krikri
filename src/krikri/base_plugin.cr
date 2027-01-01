@@ -379,7 +379,13 @@ module Krikri
   # "chown failed: failed to look up user <name>" (basic.py:789) or
   # "chgrp failed: failed to look up group <name>" (basic.py:830),
   # trailing space included when <name> is empty.
-  class OwnerLookupFailure < Exception; end
+  class OwnerLookupFailure < Exception
+    getter path : String?
+
+    def initialize(message : String, @path : String? = nil)
+      super(message)
+    end
+  end
 
   # Raises InvalidModeError for a mode: string that is neither octal
   # nor a well-formed symbolic mode (see #validate_symbolic_mode).
@@ -1333,9 +1339,11 @@ module Krikri
 
     # A present owner:/group: name lookup failure and the shared
     # apply_owner_group_mode failures all surface basic.py's own fail_json
-    # shape: the lookup text alone is verbatim (same reasoning as file.cr's
-    # dispatch_state_rescued), while the syscall/mode failures carry the
-    # path's stat block and the display-only exception/detail text.
+    # shape: the lookup text is verbatim (same reasoning as file.cr's
+    # dispatch_state_rescued), and when the path is known the result carries
+    # the path's stat block the way fail_json(path=...) + add_path_info does,
+    # while the syscall/mode failures carry the display-only
+    # exception/detail text.
     private def file_attr_failure_json(ex : Exception, remote_tmp_warning : String?) : String
       case ex
       when FileAttrSyscallFailure
@@ -1344,6 +1352,17 @@ module Krikri
         file_attr_invalid_mode_failure_json(ex, remote_tmp_warning)
       when FileAttrModeCrash
         file_attr_mode_crash_json(ex, remote_tmp_warning)
+      when OwnerLookupFailure
+        owner_lookup_failure_json(ex, remote_tmp_warning)
+      else
+        rescued_failure_json(ex.message || "owner lookup failed", remote_tmp_warning)
+      end
+    end
+
+    private def owner_lookup_failure_json(ex : OwnerLookupFailure, remote_tmp_warning : String?) : String
+      if path = ex.path
+        result = file_attr_lookup_failure(path, ex)
+        finalize_result(attach_remote_tmp_warning(result, remote_tmp_warning)).to_json
       else
         rescued_failure_json(ex.message || "owner lookup failed", remote_tmp_warning)
       end
@@ -2369,7 +2388,7 @@ module Krikri
     # an unresolvable name fails the task (see OwnerLookupFailure). All-
     # digit strings are raw uid/gids, matching Ansible's int(owner)
     # fast path (and file.cr's own resolve_uid/resolve_gid).
-    protected def resolve_owner_uid(owner : String) : Int32
+    protected def resolve_owner_uid(owner : String, path : String? = nil) : Int32
       if user = System::User.find_by?(name: owner)
         user.id.to_i
       elsif uid = nss_user_uid(owner)
@@ -2377,11 +2396,11 @@ module Krikri
       elsif owner.matches?(/\A\d+\z/)
         owner.to_i
       else
-        raise OwnerLookupFailure.new(PluginHelpers::FileAttrs.lookup_msg(PluginHelpers::FileAttrs::Attr::Owner, owner))
+        raise OwnerLookupFailure.new(PluginHelpers::FileAttrs.lookup_msg(PluginHelpers::FileAttrs::Attr::Owner, owner), path)
       end
     end
 
-    protected def resolve_group_gid(group : String) : Int32
+    protected def resolve_group_gid(group : String, path : String? = nil) : Int32
       if grp = System::Group.find_by?(name: group)
         grp.id.to_i
       elsif gid = nss_group_gid(group)
@@ -2389,7 +2408,7 @@ module Krikri
       elsif group.matches?(/\A\d+\z/)
         group.to_i
       else
-        raise OwnerLookupFailure.new(PluginHelpers::FileAttrs.lookup_msg(PluginHelpers::FileAttrs::Attr::Group, group))
+        raise OwnerLookupFailure.new(PluginHelpers::FileAttrs.lookup_msg(PluginHelpers::FileAttrs::Attr::Group, group), path)
       end
     end
 
@@ -2482,7 +2501,7 @@ module Krikri
     # than shelling to chmod(1) with the exit status discarded.
     protected def apply_owner_group_mode(path : String, owner : String?, group : String?, mode : String?) : Nil
       if owner
-        uid = resolve_owner_uid(owner)
+        uid = resolve_owner_uid(owner, path)
         current = File.info?(path, follow_symlinks: false)
         if current.nil? || current.owner_id.to_i != uid
           begin
@@ -2494,7 +2513,7 @@ module Krikri
       end
 
       if group
-        gid = resolve_group_gid(group)
+        gid = resolve_group_gid(group, path)
         current = File.info?(path, follow_symlinks: false)
         if current.nil? || current.group_id.to_i != gid
           begin

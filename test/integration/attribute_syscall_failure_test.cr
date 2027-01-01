@@ -2,6 +2,7 @@ require "../minitest_helper"
 require "file_utils"
 require "digest/sha1"
 require "system/user"
+require "system/group"
 
 # A refused chown syscall is a TASK FAILURE in real Ansible: basic.py's
 # set_owner_if_different calls fail_json(path=..., msg='chown failed',
@@ -141,6 +142,55 @@ describe "openssl_publickey plugin - shared file attribute failures" do
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("chown failed")
     result["exception"].as_s.must_match(/Operation not permitted/)
+  end
+
+  it "keeps the path and stat block on an unresolvable owner lookup" do
+    key = PluginSpecHelper.tmp_path("owner-lookup.key")
+    pub = PluginSpecHelper.tmp_path("owner-lookup.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+    PluginSpecHelper.run("openssl_publickey", {"path" => pub, "privatekey_path" => key})
+    info = File.info(pub)
+
+    result = PluginSpecHelper.run("openssl_publickey", {
+      "path"            => pub,
+      "privatekey_path" => key,
+      "owner"           => "kpg_nosuchuser_3874",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("chown failed: failed to look up user kpg_nosuchuser_3874")
+    result["path"].as_s.must_equal(pub)
+    result["uid"].as_i64.must_equal(info.owner_id.to_i64)
+    result["gid"].as_i64.must_equal(info.group_id.to_i64)
+    result["owner"].as_s.must_equal((System::User.find_by?(id: info.owner_id) || raise "unexpected nil").username)
+    result["group"].as_s.must_equal((System::Group.find_by?(id: info.group_id) || raise "unexpected nil").name)
+    result["mode"].as_s.must_equal("0%03o" % (info.permissions.value.to_i & 0o7777))
+    result["state"].as_s.must_equal("file")
+    result["size"].as_i64.must_equal(File.size(pub))
+  end
+
+  it "keeps the path and stat block on an unresolvable group lookup" do
+    key = PluginSpecHelper.tmp_path("group-lookup.key")
+    pub = PluginSpecHelper.tmp_path("group-lookup.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+    PluginSpecHelper.run("openssl_publickey", {"path" => pub, "privatekey_path" => key})
+    info = File.info(pub)
+
+    result = PluginSpecHelper.run("openssl_publickey", {
+      "path"            => pub,
+      "privatekey_path" => key,
+      "group"           => "kpg_nosuchgroup_3874",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("chgrp failed: failed to look up group kpg_nosuchgroup_3874")
+    result["path"].as_s.must_equal(pub)
+    result["uid"].as_i64.must_equal(info.owner_id.to_i64)
+    result["gid"].as_i64.must_equal(info.group_id.to_i64)
+    result["state"].as_s.must_equal("file")
+    result["size"].as_i64.must_equal(File.size(pub))
   end
 
   it "resolves a symbolic mode natively without shelling to chmod(1)" do
