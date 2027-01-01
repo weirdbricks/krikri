@@ -297,7 +297,7 @@ src/krikri/lookups/subelements_lookup.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/lookups/text_decoding.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/loop_item_keys.cr	engine	-	pending	-	-	-	-	-
 src/krikri/loop_resolver.cr	engine	-	pending	-	-	-	-	-
-src/krikri/module_registry.cr	engine	-	findings	0.9.4485	adb908bd27a	a6f4f024679f34d6c3c084508b0c681345f5b8d9ce3d6a6003a02f74b38e4e62	#3920,#3929	redirect-deprecation scope order confirmed vs real (proxmox_kvm probe); quality: stale comments, missing tombstone artifact
+src/krikri/module_registry.cr	engine	-	stale	0.9.4485	adb908bd27a	a6f4f024679f34d6c3c084508b0c681345f5b8d9ce3d6a6003a02f74b38e4e62	#3920,#3929	redirect-deprecation scope order confirmed vs real (proxmox_kvm probe); quality: stale comments, missing tombstone artifact
 src/krikri/module_utils_deprecations.cr	engine	-	pending	-	-	-	-	-
 src/krikri/needle_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/no_else_undefined.cr	engine	-	pending	-	-	-	-	-
@@ -2545,6 +2545,7 @@ test/fixtures/divergence/3915-line-statement-prefix/	divergence-case	corpus:3915
 test/fixtures/divergence/3917-equal-delimiter-validation/	divergence-case	corpus:3917-equal-delimiter-validation	pending	-	-	-	-	-
 test/fixtures/divergence/3918-empty-delimiter-string/	divergence-case	corpus:3918-empty-delimiter-string	pending	-	-	-	-	-
 test/fixtures/divergence/3919-bigint-param-crash/	divergence-case	corpus:3919-bigint-param-crash	pending	-	-	-	-	-
+test/fixtures/divergence/3920-redirect-deprecation-scope-order/	divergence-case	corpus:3920-redirect-deprecation-scope-order	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4681,6 +4682,7 @@ test/integration/divergence_cases/3915-line-statement-prefix.cr	divergence-case	
 test/integration/divergence_cases/3917-equal-delimiter-validation.cr	divergence-case	corpus:3917-equal-delimiter-validation	pending	-	-	-	-	-
 test/integration/divergence_cases/3918-empty-delimiter-string.cr	divergence-case	corpus:3918-empty-delimiter-string	pending	-	-	-	-	-
 test/integration/divergence_cases/3919-bigint-param-crash.cr	divergence-case	corpus:3919-bigint-param-crash	pending	-	-	-	-	-
+test/integration/divergence_cases/3920-redirect-deprecation-scope-order.cr	divergence-case	corpus:3920-redirect-deprecation-scope-order	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

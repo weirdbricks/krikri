@@ -1726,10 +1726,10 @@ module Krikri
     # moved-content notice): one [DEPRECATION WARNING] console block per
     # distinct message per run, exactly like Ansible's Display. nil module
     # names (pseudo-tasks) and non-deprecated modules are no-ops.
-    def self.emit_module_redirect_deprecation(module_name : String?, origin : String? = nil) : Nil
+    def self.emit_module_redirect_deprecation(module_name : String?, origin : String? = nil, collections : Array(String)? = nil) : Nil
       return unless module_name
       return unless Krikri::DeprecationHint.enabled?
-      if text = Krikri::PlaybookParser.redirect_deprecation_text(module_name)
+      if text = Krikri::PlaybookParser.redirect_deprecation_text(module_name, collections)
         # Ansible's Display dedups a deprecation's console line on the
         # WHOLE formatted message, Origin block included - so a positioned
         # block makes each task occurrence distinct (issues #917/#918) and
