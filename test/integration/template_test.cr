@@ -266,6 +266,47 @@ describe "template plugin param coverage" do
       delete_files(raw_src, raw_dest, esc_src, esc_dest, bs_src, bs_dest, playbook)
     end
 
+    it "keeps a literal marker in a string literal verbatim (issue #3913)" do
+      src = tmp_path("nl_expr_mark.j2")
+      dest = tmp_path("nl_expr_mark.out")
+      File.write(src, "{{ \"\u{F8FF}N\" }}\n")
+
+      playbook = render_playbook(src, dest, "newline_sequence: \"\\r\\n\"")
+      run_playbook(playbook)
+
+      File.read(dest).must_equal("\u{F8FF}N\r\n")
+    ensure
+      delete_files(src, dest, playbook)
+    end
+
+    it "keeps a literal marker in an included template verbatim (issue #3913)" do
+      inc = tmp_path("nl_mark_inc.j2")
+      src = tmp_path("nl_include_mark.j2")
+      dest = tmp_path("nl_include_mark.out")
+      File.write(inc, "\u{F8FF}N\n")
+      File.write(src, "{% include 'nl_mark_inc.j2' %}\n")
+
+      playbook = render_playbook(src, dest, "newline_sequence: \"\\r\\n\"")
+      run_playbook(playbook)
+
+      File.read(dest).must_equal("\u{F8FF}N\r\n")
+    ensure
+      delete_files(inc, src, dest, playbook)
+    end
+
+    it "keeps a literal marker in template text verbatim (issue #3913)" do
+      src = tmp_path("nl_text_mark.j2")
+      dest = tmp_path("nl_text_mark.out")
+      File.write(src, "\u{F8FF}N {{ 1 }}\n")
+
+      playbook = render_playbook(src, dest, "newline_sequence: \"\\r\\n\"")
+      run_playbook(playbook)
+
+      File.read(dest).must_equal("\u{F8FF}N 1\r\n")
+    ensure
+      delete_files(src, dest, playbook)
+    end
+
     it "leaves a source with no template syntax untouched (issue #1072)" do
       # Verified against ansible-core 2.21.6 (issue #1072): a source with
       # neither a `#jinja2:` header nor a variable/block/comment marker is

@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [render literal marker in expression] *************************************
+changed: [localhost]
+
+TASK [render literal marker in include] ****************************************
+changed: [localhost]
+
+TASK [render literal marker in template text] **********************************
+changed: [localhost]
+
+TASK [ansible.builtin.command] *************************************************
+changed: [localhost]
+
+TASK [ansible.builtin.command] *************************************************
+changed: [localhost]
+
+TASK [ansible.builtin.command] *************************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "out1= ef a3 bf 4e 0d 0a out2= ef a3 bf 4e 0d 0a out3= ef a3 bf 4e 20 31 0d 0a"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=6    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

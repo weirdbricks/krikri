@@ -1,0 +1,27 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: render literal marker in expression
+      ansible.builtin.template:
+        src: t1.j2
+        dest: "{{ playbook_dir }}/out1.txt"
+        newline_sequence: '\r\n'
+    - name: render literal marker in include
+      ansible.builtin.template:
+        src: t2.j2
+        dest: "{{ playbook_dir }}/out2.txt"
+        newline_sequence: '\r\n'
+    - name: render literal marker in template text
+      ansible.builtin.template:
+        src: t3.j2
+        dest: "{{ playbook_dir }}/out3.txt"
+        newline_sequence: '\r\n'
+    - ansible.builtin.command: "od -An -tx1 {{ playbook_dir }}/out1.txt"
+      register: od1
+    - ansible.builtin.command: "od -An -tx1 {{ playbook_dir }}/out2.txt"
+      register: od2
+    - ansible.builtin.command: "od -An -tx1 {{ playbook_dir }}/out3.txt"
+      register: od3
+    - ansible.builtin.debug:
+        msg: "out1={{ od1.stdout }} out2={{ od2.stdout }} out3={{ od3.stdout }}"

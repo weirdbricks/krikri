@@ -34,7 +34,7 @@ module Krikri
     # source newlines are normalized: Jinja's lexer only normalizes TOKEN_DATA
     # and string literals, so a variable value's own line endings must survive
     # the post-render newline_sequence pass byte-for-byte.
-    NEWLINE_MARK = '\u{F8FF}'
+    NEWLINE_MARK = TemplateNewlineMarkEscape::MARK
 
     # template.py's ensure_type(value, 'string') option list, checked before
     # any src lookup or rendering runs.
@@ -385,9 +385,7 @@ module Krikri
       effective_newline_sequence = PluginHelpers::TemplateDirectives.peek_newline_sequence(template_content) || newline_sequence
       protect_newlines = would_render && effective_newline_sequence != "\n"
       rendered_content = if would_render
-                           source = template_content
-                           source = escape_newline_mark(source) if protect_newlines
-                           render_template(source, src, protect_newlines, effective_newline_sequence, metadata_src, metadata_dest)
+                           render_template(template_content, src, protect_newlines, effective_newline_sequence, metadata_src, metadata_dest)
                          else
                            template_content
                          end
@@ -639,6 +637,7 @@ module Krikri
       }
       options = PluginHelpers::TemplateDirectives.lexer_options(option_texts, directive)
       content = rewrite_jinja_compat(content) unless custom_delimiters?(options)
+      content = TemplateNewlineMarkEscape.escape_literal_text(content, options) if protect_newlines
       content = mark_literal_newlines(content, options) if protect_newlines
       @render_lexer_options = options
 
@@ -679,7 +678,7 @@ module Krikri
       # #emit_template_deprecation_probes); the gate that emission walks
       # needs this render's own engine and scope up front (see
       # #prepare_frame_gate).
-      template_loader = build_template_loader(search_stack)
+      template_loader = build_template_loader(search_stack, protect_newlines ? options : nil)
       @template_loader = template_loader
       engine = KrikriJinja.derive_engine(
         template_loader, options,
@@ -1045,19 +1044,6 @@ module Krikri
         end
       end
       count
-    end
-
-    private def escape_newline_mark(text : String) : String
-      return text unless text.includes?(NEWLINE_MARK)
-      String.build(text.bytesize) do |io|
-        text.each_char do |char|
-          if char == NEWLINE_MARK
-            io << NEWLINE_MARK << 'E'
-          else
-            io << char
-          end
-        end
-      end
     end
 
     private def protect_output_newlines(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
@@ -2382,14 +2368,15 @@ module Krikri
     # wins, so it is built exactly the way ansible-core's template action
     # does (`plugins/action/template.py`): every entry expanded to
     # `<p>/templates` then `<p>`.
-    private def build_template_loader(stack : Array(String)) : TemplateSearchPathLoader
+    private def build_template_loader(stack : Array(String),
+                                      newline_mark_options : KrikriJinja::LexerOptions? = nil) : TemplateSearchPathLoader
       searchpaths = [] of String
       stack.each do |entry|
         expanded = File.expand_path(entry)
         searchpaths << File.join(expanded, "templates")
         searchpaths << expanded
       end
-      TemplateSearchPathLoader.new(searchpaths)
+      TemplateSearchPathLoader.new(searchpaths, newline_mark_options)
     end
 
     # Ansible's `self._loader._basedir`: the directory the playbook was
