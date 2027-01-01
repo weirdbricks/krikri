@@ -713,7 +713,7 @@ module Krikri
       # (fatal report, unreachable count, host halted), and the counted
       # marker keeps HandlerRunner's recording step from recounting it.
       if unreachable_task_result?(result)
-        report_unreachable(handler, host, result["stderr"]?.try(&.as_s?), no_log: resolve_task_no_log(handler, vars_context))
+        report_unreachable(handler, host, PluginManager.unreachable_ssh_error(result), no_log: resolve_task_no_log(handler, vars_context))
         @unreachable_hosts << host.name unless handler.ignore_unreachable?
         return JSON.parse({
           "changed"                     => false,
@@ -890,7 +890,7 @@ module Krikri
         handler_no_log = resolve_task_no_log(handler, base_vars_context)
         delegate_target = delegate_display_target(handler, host, base_vars_context)
         if Krikri::Oneline.enabled? || handler_no_log
-          report_unreachable(handler, host, unreachable_result.try(&.["stderr"]?.try(&.as_s?)), no_log: handler_no_log, delegate_target: delegate_target)
+          report_unreachable(handler, host, unreachable_result.try { |result| PluginManager.unreachable_ssh_error(result) }, no_log: handler_no_log, delegate_target: delegate_target)
         else
           fatal_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
           fatal_json = JSON::Any.new({

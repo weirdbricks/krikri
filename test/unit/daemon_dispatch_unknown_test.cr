@@ -224,7 +224,9 @@ describe "PluginManager.daemon_dispatch_unknown_result" do
     result = Krikri::PluginManager.daemon_dispatch_unknown_result(ex)
     result["unreachable"].as_bool.must_equal(true)
     result["changed"].as_bool.must_equal(false)
-    result["failed"]?.nil?.must_equal(true)
+    result["failed"].as_bool.must_equal(false)
+    result["exception"].as_s.must_equal("(traceback unavailable)")
+    result["stderr"]?.must_be_nil
     result["_connection_failure"]?.nil?.must_equal(true)
     result["msg"].as_s.must_include("Failed to connect to the host via ssh")
     result["msg"].as_s.must_include("response was lost")

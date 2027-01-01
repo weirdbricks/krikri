@@ -107,30 +107,39 @@ module Krikri
       end
     end
 
-    # Ansible's executor wraps every action exception in AnsibleTaskError, so
-    # the result it books (the one register:/failed_when: reads) carries the
+    # Ansible's executor wraps every exception escaping a task in
+    # AnsibleTaskError (task_executor.py's `_execute`), so the result it books
+    # (the one register:/failed_when: reads) always carries the
     # "Task failed: " prefix; the console path recomposes its own block from
-    # stderr instead of using this msg. The executor's inline transport
-    # rescues (async launch, batch resend, looped and raw steps) book the
-    # result without that wrap, so they ask for task_failed: false.
-    def self.transport_unreachable_result(detail : String, vars : Hash(String, JSON::Any)?, host : Host, task_failed : Bool = true) : JSON::Any
-      msg = SSHUnreachableMsg.unreachable_msg(detail, vars, host)
-      msg = "Task failed: #{msg}" if task_failed
-      unreachable_result(detail, msg)
+    # the detail instead of using this msg.
+    def self.transport_unreachable_result(detail : String, vars : Hash(String, JSON::Any)?, host : Host) : JSON::Any
+      unreachable_result(detail, "Task failed: #{SSHUnreachableMsg.unreachable_msg(detail, vars, host)}")
     end
 
-    # The single owner of the UNREACHABLE result dict (issue #3724): every
-    # unreachable booking - the two staging verdicts, the transport failure
-    # and the executor's inline transport rescues - routes through here, so
-    # the shape (changed/msg/stderr/unreachable, in this order) cannot drift
-    # between sites again.
+    # The single owner of the UNREACHABLE result dict (issue #3724, shape
+    # pinned live against 2.21.6 in issue #3867): ansible registers
+    # changed/exception/failed/msg/unreachable, with the controller's
+    # `(traceback unavailable)` placeholder and `failed: false`; the
+    # transport stderr is krikri's own display input, never exported to
+    # register:, so it rides a private `_ansible_` key stripped on export.
     private def self.unreachable_result(detail : String, msg : String) : JSON::Any
       JSON.parse({
-        "changed"     => false,
-        "msg"         => msg,
-        "stderr"      => detail,
-        "unreachable" => true,
+        "changed"            => false,
+        "exception"          => "(traceback unavailable)",
+        "failed"             => false,
+        "msg"                => msg,
+        "unreachable"        => true,
+        "_ansible_ssh_error" => detail,
       }.to_json)
+    end
+
+    # The transport detail an unreachable result carries for display/report
+    # composition; the private key is the builder's, while the fallbacks keep
+    # the other unreachable constructors' existing `stderr` shape readable.
+    def self.unreachable_ssh_error(result : JSON::Any) : String?
+      hash = result.as_h?
+      return nil unless hash
+      hash["_ansible_ssh_error"]?.try(&.as_s?) || hash["stderr"]?.try(&.as_s?)
     end
 
     # Both staging verdicts - the local hardening refusal and the remote

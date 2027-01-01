@@ -499,7 +499,7 @@ src/krikri/plugin_helpers/zfs_commands.cr	helper	module:zfs	pending	-	-	-	-	-
 src/krikri/plugin_helpers/zypper_package.cr	helper	module:zypper	pending	-	-	-	-	-
 src/krikri/plugin_helpers/zypper_repository.cr	helper	module:zypper_repository	pending	-	-	-	-	-
 src/krikri/plugin_load_warning.cr	engine	-	pending	-	-	-	-	-
-src/krikri/plugin_manager.cr	engine	-	findings	0.9.4485	adb908bd27a	2c8740a95d43ee23a62a2a85d9dc812175b7fbfced4517a3653445c345acfe37	#3867,#3923	unreachable result shape (exception key, Task failed wrap, stderr key) confirmed vs real; quality: PREFIX literal duplication
+src/krikri/plugin_manager.cr	engine	-	stale	0.9.4485	adb908bd27a	2c8740a95d43ee23a62a2a85d9dc812175b7fbfced4517a3653445c345acfe37	#3867,#3923	unreachable result shape (exception key, Task failed wrap, stderr key) confirmed vs real; quality: PREFIX literal duplication
 src/krikri/plugin_manager/become_helpers.cr	engine	engine:plugin_manager	pending	-	-	-	-	-
 src/krikri/plugin_manager/daemon_dispatch.cr	engine	engine:plugin_manager	pending	-	-	-	-	-
 src/krikri/plugin_manager/execute_dispatch.cr	engine	engine:plugin_manager	pending	-	-	-	-	-
@@ -2503,6 +2503,7 @@ test/fixtures/divergence/3863-datatag-test-plugin-names/	divergence-case	corpus:
 test/fixtures/divergence/3864-divisibleby-operand-validation/	divergence-case	corpus:3864-divisibleby-operand-validation	pending	-	-	-	-	-
 test/fixtures/divergence/3865-ternary-dead-branch-recursion/	divergence-case	corpus:3865-ternary-dead-branch-recursion	pending	-	-	-	-	-
 test/fixtures/divergence/3866-numeric-attr-string-keys/	divergence-case	corpus:3866-numeric-attr-string-keys	pending	-	-	-	-	-
+test/fixtures/divergence/3867-unreachable-result-shape/	divergence-case	corpus:3867-unreachable-result-shape	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4596,6 +4597,7 @@ test/integration/divergence_cases/3863-datatag-test-plugin-names.cr	divergence-c
 test/integration/divergence_cases/3864-divisibleby-operand-validation.cr	divergence-case	corpus:3864-divisibleby-operand-validation	pending	-	-	-	-	-
 test/integration/divergence_cases/3865-ternary-dead-branch-recursion.cr	divergence-case	corpus:3865-ternary-dead-branch-recursion	pending	-	-	-	-	-
 test/integration/divergence_cases/3866-numeric-attr-string-keys.cr	divergence-case	corpus:3866-numeric-attr-string-keys	pending	-	-	-	-	-
+test/integration/divergence_cases/3867-unreachable-result-shape.cr	divergence-case	corpus:3867-unreachable-result-shape	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-
