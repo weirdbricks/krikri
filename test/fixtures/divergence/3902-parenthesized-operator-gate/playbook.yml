@@ -1,0 +1,14 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d_bad:
+      a: "{{ lookup('pipe', 'false') }}"
+    d_keys:
+      1: "{{ lookup('pipe', 'false') }}"
+  tasks:
+    - name: parenthesized not over a lazy dict
+      ansible.builtin.debug:
+        msg: "{{ not(d_bad) }}"
+    - name: parenthesized membership over a lazy dict
+      ansible.builtin.debug:
+        msg: "{{ 1 in(d_keys) }}"

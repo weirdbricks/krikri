@@ -16,6 +16,17 @@ describe "ExpressionReadPaths whole-value reads (issue #3713)" do
     reads.has_key?("x").must_equal(true)
     reads["x"].must_be_nil
   end
+
+  it "scopes parenthesized operator spellings so lazy members stay unread (issue #3902)" do
+    v = Hash(String, JSON::Any).new
+    v["d"] = JSON.parse(%({"a": "{{ undef_member_z }}"}))
+    Krikri::VariableSubstitutor::ExpressionReadPaths.with_scope("not(d)", v) do
+      Krikri::VariableSubstitutor::ExpressionReadPaths.key_only_read?("d").must_equal(true)
+    end
+    Krikri::VariableSubstitutor::ExpressionReadPaths.with_scope("1 in(d)", v) do
+      Krikri::VariableSubstitutor::ExpressionReadPaths.key_only_read?("d").must_equal(true)
+    end
+  end
 end
 
 describe "ExpressionReadPaths chained dict membership (issue #3903)" do
