@@ -963,6 +963,14 @@ describe Krikri::KrikriJinjaFilters do
     )
   end
 
+  it "returns an empty list for dict2items on an empty dict even with unhashable names" do
+    # Real evaluates key_name/value_name per item, so empty input produces
+    # no result dict and never raises the TypeError (issue #3885).
+    render("{{ {} | dict2items(key_name=[1]) }}").must_equal("[]")
+    render("{{ {} | dict2items(value_name=[1]) }}").must_equal("[]")
+    render("{{ {} | dict2items(key_name={'x': 1}, value_name=[2]) }}").must_equal("[]")
+  end
+
   it "round-trips a regex pattern that contains a double quote through the FilterEngine delegate" do
     # This bridge hands each resolved argument back to FilterEngine as JSON,
     # so a pattern holding a double quote arrives escaped (`"...\"..."`).

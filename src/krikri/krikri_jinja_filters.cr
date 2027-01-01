@@ -5043,13 +5043,15 @@ module Krikri
         end
         key_arg = args[0]? || kwargs["key_name"]?
         value_arg = args[1]? || kwargs["value_name"]?
-        key_name = key_arg ? mapping_field_name(key_arg) : "key"
-        value_name = value_arg ? mapping_field_name(value_arg) : "value"
         # A non-string key reaches the string-keyed JSON model as the
         # engine's type marker (a template dict literal, and any variable
         # whose YAML mapping key was not a string, issue #2801), and
         # ansible reports the Python key here - so decode it back.
         items = hash.map do |key, item|
+          # Real evaluates key_name/value_name only while building each result
+          # dict, so an empty input never touches an unhashable name.
+          key_name = key_arg ? mapping_field_name(key_arg) : "key"
+          value_name = value_arg ? mapping_field_name(value_arg) : "value"
           # Provenance for the payload-form loop item (issue #3786): the
           # key text came from a mapping key, so ansible's result payload
           # keeps it raw while the rendered item (label/args) renders it.
