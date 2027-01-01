@@ -66,7 +66,7 @@ Add to what that skill says:
   with what you found instead of silently dropping it, and tell the user.
 - A new root cause found on the way gets its own issue (ask first, as in
   `triage-round` step 9); do not widen the current fix.
-- Validate and merge one at a time (version bumps collide otherwise).
+- Validate and merge one at a time (merges into `main` are serialized).
 
 ## 4. Confirm with a re-run - by the user
 
@@ -98,7 +98,6 @@ Do this per fix as it lands, not batched at the end.
 ## 5. Close out
 
 When a fix is confirmed: check the issue closed (`gh issue view <N>`); if
-`Fixes #N` did not close it, close it with a comment naming the commit and
-version. Update `ROLES_TESTED.md` rows for the affected roles and bump the
-`README.md` version badge to the final `VERSION` reached, in one commit for
+`Fixes #N` did not close it, close it with a comment naming the commit.
+Update `ROLES_TESTED.md` rows for the affected roles, in one commit for
 the batch, not per issue.

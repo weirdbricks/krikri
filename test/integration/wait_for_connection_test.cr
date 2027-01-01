@@ -78,6 +78,6 @@ describe "wait_for_connection plugin" do
   # against a disposable Docker+sshd target: sshd down at task start,
   # brought up mid-wait (succeeds, picks it up on the next retry) and,
   # separately, never brought up at all (fails at the configured
-  # timeout:, bounded, not hanging). See ROLES_TESTED.md's GROG.reboot
-  # row for the exact timings from that live verification.
+  # timeout:, bounded, not hanging). See AGENTS.md for the round
+  # workflow behind that live verification.
 end

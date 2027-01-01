@@ -1,8 +1,8 @@
 # krikri - Ansible-Compatible Automation Tool
 
-**A single-binary automation tool that runs Ansible playbooks - written in Crystal**
+**A compiled automation tool that runs Ansible playbooks - written in Crystal**
 
-[![Version](https://img.shields.io/badge/version-0.9.4481-blue)](https://github.com/weirdbricks/krikri)
+[![Version](https://img.shields.io/badge/version-1.0.0-blue)](https://github.com/weirdbricks/krikri)
 [![Compatibility](https://img.shields.io/badge/ansible--core-2.21.6-brightgreen)](#-what-is-krikri)
 [![Language](https://img.shields.io/badge/language-Crystal-black)](https://crystal-lang.org)
 [![Homebrew](https://img.shields.io/badge/homebrew-tap-blue)](#install-via-homebrew-macoslinux-prebuilt-binaries)
@@ -32,19 +32,21 @@
 ## 📋 What is krikri?
 
 krikri runs **standard Ansible playbook YAML directly**, unmodified - no
-Python, no `ansible-core`, no `pip`, and no collections install on either the
-controller or the target. Compatibility data is baked into the single compiled
-binary, so it behaves identically whether Ansible is installed or not. A role's
-own `library/*.py` Python modules still run through the target's `python3`.
+Python, no `ansible-core`, and no `pip` on either the controller or the target.
+Compatibility data is baked into the compiled binaries, so it behaves
+identically whether Ansible is installed or not. A role's own `library/*.py`
+Python modules still run through the target's `python3`, and a collection's
+Python plugins are executed from the environment when present; collection
+modules krikri ships natively are listed below.
 
 | By the numbers | |
 |---|---|
 | Compatibility target | ansible-core 2.21.6 (byte-for-byte console output) |
-| Real Galaxy roles tested on real hosts | 9,000+ ([status per role](ROLES_TESTED.md)) |
+| Real Galaxy roles tested | 11,900+ |
 | Open gaps | [GitHub issues](https://github.com/weirdbricks/krikri/issues) |
 | Deliberate scope cuts | [KNOWN_MISSING.md](KNOWN_MISSING.md) |
-| Third-party collection modules natively ported | 115 |
-| Automated tests | 15,500+ passing |
+| Third-party collection modules natively ported | 114 |
+| Automated tests | 18,000+ |
 | Cold run vs. `ansible-playbook` | 2.36x faster |
 | Warm run vs. `ansible-playbook` | 7.17x faster |
 | Fastest of the three benchmarked engines | 57 of 61 roles (93%) |
@@ -60,7 +62,7 @@ What changes when you swap `ansible-playbook` for `krikri-playbook`:
 | Module execution | Modules run as native compiled binaries - one fat multi-call plugin binary hardlinked under each module name, pre-uploaded once per host and cached (md5-deduplicated) - with no per-task Python interpreter startup or module templating. The biggest source of the speedup (see **Performance**). |
 | Target architecture | Module binaries match the controller's CPU architecture. For a different-arch target (an x86_64 controller managing a Raspberry Pi, say), supply a `plugins-<arch>/` directory next to `krikri-playbook` - see [docs/build-from-source.md](docs/build-from-source.md#cross-architecture-targets). Without one, the run fails immediately with instructions. |
 | SSH round trips | Consecutive tasks for the same host are batched into one round trip (`--no-batching` to disable). |
-| Third-party collection modules | Not vendored wholesale: a `community.*` module runs only once ported to a native plugin (list: `AVAILABLE_PLUGINS` in `src/krikri/module_registry.cr`); anything else fails with a load-time `couldn't resolve module/action` refusal. A role's own `library/*.py` modules work as usual. |
+| Third-party collection modules | A `community.*` module runs natively once ported to a plugin (list: `AVAILABLE_PLUGINS` in `src/krikri/module_registry.cr`); otherwise, when the collection is available to the play, its Python plugin and `ansible.module_utils` imports execute from the environment like Ansible's. A module that is neither ported nor present fails with a load-time `couldn't resolve module/action` refusal. A role's own `library/*.py` modules work as usual. |
 | Extra modules | `json_file` - a krikri-only JSON file editor; see [docs/json-file.md](docs/json-file.md). `github_release_install` - a krikri-only GitHub release binary installer (one idempotent task instead of the get_url + file + unarchive + symlink dance); see [docs/github-release-install.md](docs/github-release-install.md). |
 | External modules | Any executable in any language via `--plugin-path DIR` or `KRIKRI_PLUGIN_PATH` - see [docs/external-plugins.md](docs/external-plugins.md). |
 | Cloud provider modules | Out of scope, except AWS/EC2 (`ec2_instance` and its supporting modules, `aws_ec2` inventory). |
@@ -99,11 +101,9 @@ krikri-playbook was the fastest of the three engines in 57 of 61 roles
 78-role set: see
 [ansible-vs-mitogen-vs-krikri.md](ansible-vs-mitogen-vs-krikri.md).
 
-Per-role cold/warm timings: see [ROLES_TESTED.md](ROLES_TESTED.md).
-
 ### Performance - Synthetic Tests
 
-Tested with krikri 0.9.4274.
+Measured with krikri 0.9.4274.
 
 | Engine | Cold total (s) | Cold median (s) | Warm total (s) | Warm median (s) |
 |---|---:|---:|---:|---:|
@@ -140,11 +140,6 @@ for a full example and reference.
 ---
 
 ## 🎯 Command Reference
-
-Four binaries ship: `krikri-playbook` (runs playbooks, the
-`ansible-playbook` equivalent), `krikri` (ad-hoc commands, the `ansible`
-equivalent), `krikri-lint` (the `ansible-lint` equivalent) and `krikri-vault`
-(the `ansible-vault` equivalent).
 
 krikri mirrors Ansible's command-line tools:
 

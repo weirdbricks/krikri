@@ -79,12 +79,11 @@ Your prompt to Crush needs, self-contained:
 - This repo's comment convention: explain WHY (Ansible's observed
   behavior, the round that found it), never WHAT the code does.
 - Explicit instruction: **do not touch `src/krikri/version.cr`**. Version
-  bumps happen once, centrally, at merge time (step 5) - if you're working
-  2 roles interleaved, both worktrees start from the same `main`, so
-  bumping early in either one just produces a collision to untangle later
-  for no benefit (nothing in the test suite checks the number itself, only
-  that `RUNTIME_DEPENDENCY_FORK_NOTES` matches `shard.yml`'s tags - the
-  bump is pure traceability).
+  changes happen only in release commits, never per fix; if you're working
+  2 roles interleaved, both worktrees start from the same `main`, so editing
+  it early in either one just produces a collision to untangle later for no
+  benefit (nothing in the test suite checks the number itself, only that
+  `shard.yml`'s version matches `Krikri::VERSION`).
 
 To fetch the real role source and build the minimal repro yourself before
 calling Crush: `ansible-galaxy role install <role> -p /tmp/galaxy-roles`,
@@ -119,8 +118,8 @@ skip the check.
 1. **Rebase onto current `main` first**, since a sibling fix may have merged
    while this worktree sat: `git rebase main`. The subagent never touched
    `src/krikri/version.cr` (see step 2), so this shouldn't conflict; if it
-   somehow does, take `main`'s value — the actual bump still happens only
-   at step 5, on `main`, right before merging.
+   somehow does, take `main`'s value — version changes happen only in
+   release commits.
 2. `git diff main --stat` then **read the actual diff**, not just the stat —
    check for a dropped `return`, a wrong variable name, or logic that
    doesn't match the stated root cause.
@@ -155,40 +154,33 @@ skip the check.
 
 ## 4. Commit — the `--amend` trap
 
-**`git add -A` before every `git commit --amend`.** Editing a file (e.g.
-bumping `VERSION` after a rebase) and then amending without staging first
-silently drops that edit from the commit — happened twice in one session.
-After any amend, verify with `git show HEAD:src/krikri/version.cr` (or
-whatever file you just edited) that the committed content actually matches
-what's on disk, not just what you intended.
+**`git add -A` before every `git commit --amend`.** Editing a file and then
+amending without staging first silently drops that edit from the commit —
+happened twice in one session. After any amend, verify with `git show
+HEAD:<file>` that the committed content actually matches what's on disk,
+not just what you intended.
 
 No version bump at this stage — the subagent's commit doesn't touch
-`src/krikri/version.cr` at all (see step 2). That happens once, centrally,
-in step 5, right before merging.
+`src/krikri/version.cr` at all (see step 2). Version bumps happen only in
+release commits.
 
 Push: `git push -u origin crush/mismatch-<role-slug>` (or
 `--force-with-lease` if amending after an earlier push, e.g. post-rebase).
 
 ## 5. Merge to main (this is on you, not the subagent)
 
-Bump the version FIRST, directly on `main`, immediately before merging —
-this is the only place `src/krikri/version.cr` gets touched, so there is
-never a collision to untangle:
+Do not bump the version here — version bumps happen only in release
+commits (see AGENTS.md's "Versioning and releases"). Merge the fix as-is:
 
 ```bash
 cd /home/labros/git_work/krikri
 git fetch origin --quiet
-# read src/krikri/version.cr fresh, bump one past it, commit that alone
-git commit -am "Bump version to <next>" # or fold into the merge commit below
-git merge --no-ff origin/crush/mismatch-<role-slug> -m "Merge crush/mismatch-<role-slug>: <summary>, <version>
+git merge --no-ff origin/crush/mismatch-<role-slug> -m "Merge crush/mismatch-<role-slug>: <summary>
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 Claude-Session: <this session's URL>"
 git push
 ```
-
-If two fixes finish close together, whichever you merge first gets the
-next number; re-read `version.cr` before bumping for the second.
 
 Then clean up: `git worktree remove <path> --force`,
 `git branch -d crush/mismatch-<role-slug>`,
@@ -201,6 +193,6 @@ Once ALL roles from a round's triage are either fixed or dispositioned
 `ROLES_TESTED.md` together in one commit — not one
 commit per role. See AGENTS.md's own note on this: `ROLES_TESTED.md`'s
 row for an already-documented divergent role updates from "not yet
-root-caused" to the actual root cause + fix version, and
+root-caused" to the actual root cause + fix commit, and
 the fixing commit says `Fixes #N` for the matching GitHub issue (file
-one first if none exists); no narrative is written. Bump the README version badge in the same commit.
+one first if none exists); no narrative is written.

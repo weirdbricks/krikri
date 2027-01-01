@@ -319,11 +319,12 @@ carries a temporary override for `weirdbricks/krikri-docker#1`
 `build.sh` auto-discovers plugins from `plugins/*.cr`, so the old third-place
 registration (and its past sync drift, e.g. the `apt_key` omission) is gone.
 
-## Version bumping
+## Versioning and releases
 
-`src/krikri/version.cr`'s `VERSION` gets bumped with every commit that changes engine/plugin
-behavior (not doc-only commits). One bump per logical fix or tightly-related group of fixes found in
-the same investigation - not one per file touched.
+krikri uses traditional releases: `src/krikri/version.cr`'s `VERSION` (kept equal to
+`shard.yml`'s `version`) is NOT bumped per commit. It changes only in a release commit that
+cuts a new version - bump both files together, update `README.md`'s version badge, then
+push a `v<VERSION>` tag to trigger `release.yml`.
 
 `1.0.0` is gated on measured parity, not on a feature list: bump to it only once
 `krikri-role-tester`'s `just accuracy` (its `queries/accuracy.sql` over the stats db) shows
@@ -351,9 +352,10 @@ provisions real servers, and babysitting it burned tokens). Claude's part
 starts from the results directory the user hands over - the `triage-round`
 skill's first step is to ask for it, and it documents the layout.
 
-1. **Check `ROLES_TESTED.md` first** for a role shortlist - avoids re-discovering Galaxy-404s
-   (`geerlingguy.mongodb`/`.consul`/`.golang` don't exist anymore) or re-verifying already-clean
-   roles as if new (unless deliberately re-checking after something made a host suspect).
+1. **Check earlier `logs___*` directories and open issues** for a role shortlist - avoids
+   re-discovering Galaxy-404s
+   (`geerlingguy.mongodb`/`.consul`/`.golang` don't exist anymore) or re-verifying roles
+   already recorded with a verdict.
 
 2. **Batch phase (run by the user):** rebuild `bin/krikri-playbook --release` first (the
    run records the binary's version and commit in `versions.txt`, and flags a binary older
@@ -362,8 +364,8 @@ skill's first step is to ask for it, and it documents the layout.
        ./bin/krikri-role-tester --auto-mode --roles=600       # new roles from Galaxy
        ./bin/krikri-role-tester --auto-mode --queue roles.txt # re-run specific roles
 
-   `--auto-mode` skips roles already in `ROLES_TESTED.md` or an earlier `logs___*`
-   dir, drops Galaxy 404s before provisioning, splits ubuntu/rocky 50-50, and writes
+   `--auto-mode` skips roles already in an earlier `logs___*` dir, drops Galaxy 404s before
+   provisioning, splits ubuntu/rocky 50-50, and writes
    everything to a fresh `logs___<epoch>/<role>/`. It is Atlantic.net only; the account's
    server cap is 25 with 2 reserved for Dirless, so `--atlantic-hosts` defaults to 22
    (11 role pairs) - lower it if another batch is running. Each role has staged time
@@ -407,25 +409,17 @@ skill's first step is to ask for it, and it documents the layout.
    its own file under `test/integration/divergence_cases/`) compares exactly, so extra output fails like
    missing output. Real package/service/crontab/pip mutation can't run in-process: those go in
    `test/fixtures/divergence/live/cases.txt` for a real-host round, and only a repro truly
-   inexpressible there gets a plain regression test instead. Bump `VERSION` per logical fix or
-   tightly-related group of fixes, run the full `scripts/minitest.sh` suite (defaults to 8 worker
-   fibers), and `./build.sh`.
+   inexpressible there gets a plain regression test instead. Run the full `scripts/minitest.sh`
+   suite (defaults to 8 worker fibers) and `./build.sh`.
 
 5. **Confirm phase:** ask the user to re-run *only* the roles that diverged
    (`./bin/krikri-role-tester --auto-mode --queue <file>`, queue lines copied from the old
    `queue.txt`) against the rebuilt binary, and triage the new directory, before considering
    any fix done. `versions.txt` shows which krikri commit the re-run used.
 
-6. Update `ROLES_TESTED.md` (the current-status table) and, if a deliberate limit was decided,
-   `KNOWN_MISSING.md`, together in one commit; open/close GitHub issues for gaps (`Fixes #N` in the
-   fixing commit, `gh issue create` for a confirmed unfixed divergence), covering the whole batch at once rather than
-   per-pair; bump `README.md`'s version badge too.
-   **Every role tested gets its own row in `ROLES_TESTED.md`'s table** (one role per row,
-   not bundled into a shared "role / role / role" line even when several fail the same
-   way) **and that row must include its cold/warm timing for both engines** - not just
-   roles picked for a dedicated benchmark comparison. This is the only place per-role
-   timings live (see `ROLES_TESTED.md`'s own note at the top). Older rows predating this
-   convention (bundled entries, missing timings) are left as-is, not backfilled.
+6. If a deliberate limit was decided, update `KNOWN_MISSING.md`; open/close GitHub issues for gaps
+   (`Fixes #N` in the fixing commit, `gh issue create` for a confirmed unfixed divergence),
+   covering the whole batch at once rather than per-pair.
 
 7. If a run was SIGKILLed, the user runs `bin/krikri-role-tester sweep <logs___dir>` (and
    `cleanup-orphans <logs___dir>`) to find rounds whose `run.log` never reached `DONE` and tear
@@ -462,14 +456,11 @@ Atlantic.net API keys used in the real-host benchmark workflow come from.
 - `KNOWN_MISSING.md` - **Deliberate limits** only: decisions already made, with the reasoning attached,
   plus test-environment notes. An item that turns out to be a defect becomes an issue and is deleted
   from here.
-- `ROLES_TESTED.md` - one-line current status per role tested, no history, cold/warm timing
-  included on every row. Also owns the 10-role benchmark comparison table (moved here from
-  `README.md` - detailed per-role numbers belong here, not in the README).
 - `audit_ledger.tsv` - the per-file audit coverage ledger (`AUDIT.md` has the rubric). Regenerate
   with `bin/audit_ledger --sync` after adding/removing files or marking an audit; `--check` gates it.
-- `README.md` - version badge only for round history; no "Recent changes" section (removed - round
-  history lives in `git log`, not here). The README leads with "How this differs from
-  Ansible"/"What's missing"/"Performance" rather than round history - those sections should stay
+- `README.md` - version badge kept current at release; no "Recent changes" section (removed - round
+  history lives in `git log`, not here). The README leads with "What is krikri"/"How this differs from
+  Ansible"/"Performance" rather than round history - those sections should stay
   current-state-focused, not accumulate a changelog.
 
 Don't let these drift from `git log`/reality - they're the first thing a new session (or this one,

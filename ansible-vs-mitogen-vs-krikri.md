@@ -9,7 +9,7 @@ playbooks on matched hosts.
 
 - 140 roles randomly sampled (fixed seed `20260901`, with `20260901424` /
   `2026090142489` for replacement draws when a sampled role turned out to be
-  a dead Galaxy listing) from `ROLES_TESTED.md`'s "✅ Clean" list, so the
+  a dead Galaxy listing) from the previously clean roles, so the
   sample isn't hand-picked.
 - Each role ran on a fresh 3-host triplet (Atlantic.net `G3.2GB`, Ubuntu
   24.04): one host for `ansible-playbook`, one for

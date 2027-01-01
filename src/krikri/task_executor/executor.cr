@@ -57,7 +57,7 @@ module Krikri
   # own version here would make EVERY such min-version check fail
   # unconditionally, a worse outcome than picking one fixed real version.
   # 2.19.11 matches the exact ansible-core release this project's own
-  # benchmark rounds compare against (see AGENTS.md/ROLES_TESTED.md).
+  # benchmark rounds compare against (see AGENTS.md).
   # Key ORDER matters, not just the values: roles that render the bare
   # dict into a debug string (`"ansible_version => {{ ansible_version }}"`,
   # buluma.os_updates' SmokeTests task) stringify it in Python dict

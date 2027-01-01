@@ -8,7 +8,8 @@ to supported owes the same bar; a divergence rooted in an **unsupported** one is
 **Open gaps (defects with an unknown or unfinished fix) live in
 [GitHub issues](https://github.com/weirdbricks/krikri/issues)**, not in this file. Fixes close them
 with `Fixes #N` in the commit; round narrative lives in `git log` (e.g.
-`git log --all --grep=auth_socket`) and per-role status in `ROLES_TESTED.md`.
+`git log --all --grep=auth_socket`), and per-role status lives in the role-tester's stats db
+and `logs___*` round directories.
 
 This file holds **Deliberate limits** (below): decisions already made, with the reasoning attached;
 nothing here is waiting on anyone. An item that turns out to be a defect becomes an issue and is
