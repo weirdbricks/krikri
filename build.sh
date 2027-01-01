@@ -331,8 +331,17 @@ echo -e "${YELLOW}🔍 Checking dependencies...${NC}"
 # launcher's XDG_CACHE_HOME splits host locks).
 shards_lock="$HOME/.cache/krikri-shards.lock"
 mkdir -p "$(dirname "$shards_lock")"
-if ! flock -w 600 "$shards_lock" shards install --frozen; then
-    if ! flock -w 600 "$shards_lock" shards install --frozen --without-development; then
+shards_install_locked() {
+    if ! command -v flock >/dev/null 2>&1; then
+        "$@"
+    elif command -v timeout >/dev/null 2>&1; then
+        timeout 600 flock "$shards_lock" "$@"
+    else
+        flock "$shards_lock" "$@"
+    fi
+}
+if ! shards_install_locked shards install --frozen; then
+    if ! shards_install_locked shards install --frozen --without-development; then
         echo -e "${RED}❌ shards install --frozen failed${NC}"
         exit 1
     fi
