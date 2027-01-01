@@ -781,6 +781,62 @@ describe "template plugin param coverage" do
     ensure
       delete_files(src, dest, playbook)
     end
+
+    it "fails with the bare equal-start-strings error for plain content" do
+      src = tmp_path("delimiters_equal_plain.txt")
+      dest = tmp_path("delimiters_equal_plain.out")
+      File.write(src, "plain text\n")
+
+      playbook = File.tempname("template-param-spec", ".yml")
+      File.write(playbook, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: render
+              ansible.builtin.template:
+                src: #{src}
+                dest: #{dest}
+                block_start_string: '<%'
+                variable_start_string: '<%'
+        YAML
+
+      output = run_playbook(playbook)
+
+      output.must_include("[ERROR]: Task failed: Block, variable and comment start strings must be different.")
+      output.must_include(%("msg": "Task failed: Block, variable and comment start strings must be different."))
+      output.wont_include("Syntax error in template")
+      File.exists?(dest).must_equal(false)
+    ensure
+      delete_files(src, dest, playbook)
+    end
+
+    it "keeps the task-param equal-start-strings error unwrapped for rendered content" do
+      src = tmp_path("delimiters_equal_rendered.j2")
+      dest = tmp_path("delimiters_equal_rendered.out")
+      File.write(src, "<% if true %>body<% endif %>\n")
+
+      playbook = File.tempname("template-param-spec", ".yml")
+      File.write(playbook, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: render
+              ansible.builtin.template:
+                src: #{src}
+                dest: #{dest}
+                block_start_string: '<%'
+                variable_start_string: '<%'
+        YAML
+
+      output = run_playbook(playbook)
+
+      output.must_include("[ERROR]: Task failed: Block, variable and comment start strings must be different.")
+      output.wont_include("Syntax error in template")
+    ensure
+      delete_files(src, dest, playbook)
+    end
   end
 
   describe "mode: (read-only, as the non-root run user)" do

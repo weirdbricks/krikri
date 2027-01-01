@@ -268,8 +268,8 @@ module Krikri
                              directive : Directive) : KrikriJinja::LexerOptions
         resolved = base_lexer_options(option_texts)
         resolved.overlay(directive)
-        if [resolved.block_start, resolved.var_start, resolved.comment_start].uniq.size != 3
-          raise error("Block, variable and comment start strings must be different.")
+        if detail = distinct_start_strings_error(resolved.block_start, resolved.var_start, resolved.comment_start)
+          raise error(detail)
         end
         KrikriJinja::LexerOptions.new(
           block_start: resolved.block_start, block_end: resolved.block_end,
@@ -278,6 +278,17 @@ module Krikri
           trim_blocks: resolved.trim_blocks?, lstrip_blocks: resolved.lstrip_blocks?,
           keep_trailing_newline: resolved.keep_trailing_newline?
         )
+      end
+
+      # Ansible's Templar.from_kwargs raises this bare ValueError when it
+      # merges the task-param override set, before the template body or its
+      # is_possibly_template gate is consulted - so even plain content dies
+      # with it (live-verified vs 2.21.6). The `#jinja2:` header path wraps
+      # the same wording as a template syntax error instead.
+      def self.distinct_start_strings_error(block_start : String, variable_start : String,
+                                            comment_start : String) : String?
+        return nil if [block_start, variable_start, comment_start].uniq.size == 3
+        "Block, variable and comment start strings must be different."
       end
 
       private def self.base_lexer_options(option_texts : Hash(String, String)) : ResolvedLexerOptions

@@ -143,4 +143,10 @@ describe "template directives helper" do
     rewritten = Krikri::PluginHelpers::TemplateDirectives.apply_line_prefixes(content, directive, options)
     rewritten.must_equal(content)
   end
+
+  it "reports equal start delimiter strings before any render" do
+    error = Krikri::PluginHelpers::TemplateDirectives.distinct_start_strings_error("<%", "<%", "{#")
+    error.must_equal("Block, variable and comment start strings must be different.")
+    Krikri::PluginHelpers::TemplateDirectives.distinct_start_strings_error("{%", "{{", "{#").must_be_nil
+  end
 end

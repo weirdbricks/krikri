@@ -370,6 +370,18 @@ module Krikri
       # characters.
       template_content = Krikri.escape_user_markers(template_content)
 
+      # Real merges the task-param override set through Templar.from_kwargs
+      # before is_possibly_template or any header parse, so equal start
+      # strings crash the task with the bare ValueError even for plain
+      # content and even when a `#jinja2:` header would override one of
+      # them.
+      if detail = PluginHelpers::TemplateDirectives.distinct_start_strings_error(
+           delimiter_param("block_start_string", "{%"),
+           delimiter_param("variable_start_string", "{{"),
+           delimiter_param("comment_start_string", "{#"))
+        return ActionResult.crash_failure(detail)
+      end
+
       # Render template on CONTROLLER. A source with no delimiter marker at
       # all is never compiled by real: its templating engine's
       # is_possibly_template gate hands the string back object-for-object,

@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template equal start delimiters
+      ansible.builtin.template:
+        src: plain.txt
+        dest: "{{ playbook_dir }}/out.txt"
+        variable_start_string: "<%"
+        block_start_string: "<%"
