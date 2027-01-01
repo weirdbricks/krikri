@@ -9,21 +9,8 @@ modules** and for community modules explicitly promoted to supported. A divergen
 **unsupported** community module is out of scope (see `krikri-role-tester`'s
 `COMMUNITY_MODULE_MISSING` and `SUPPORTED_COMMUNITY_MODULES`).
 
-## Test-suite environment notes
-
-- Docker plugin tests talk to the user's podman API socket; if `podman.socket` is "listening" but
-  `/run/user/$UID/podman/podman.sock` is missing, run `systemctl --user restart podman.socket`.
-- One `statvfs` test can flake under parallel workers (passes alone).
-- Live PostgreSQL/MySQL tests skip silently without a server. Use `scripts/db_tests.sh` (starts
-  postgres on :15432 and mysql:8.4 on :33306, then tears them down) when touching DB drivers.
-- The PostgreSQL CLI smoke test needs a server no newer than the host's `pg_dump` major (real
-  ansible fails identically, #2659).
-- `docker_image_build`'s nonexistent-`path` test skips where `docker` is podman's shim.
-- The `1961-mysql-connect-timeout` corpus case needs `192.0.2.1:3306` to BLACKHOLE; a host that
-  REJECTS it fails on errno wording.
-- **Running out of disk space diverges by runtime footprint, not behavior** (ansible's python-apt
-  payload vs krikri's plugin upload), so it is environment, not a gap (#1369, #1355). The microvm
-  backend now grows guest disks to 10G.
+Test-suite/harness environment notes (not limits) live in `AGENTS.md`'s
+"Test-suite environment notes".
 
 ## Deliberate limits (decided, not defects)
 
@@ -482,43 +469,6 @@ surrogate range because PCRE2 rejects raw surrogates.
 
 - An erroring task NAME renders an inline `<< error ... >>` banner instead of Ansible's
   `[WARNING]: Encountered 1 template error`; no outcome/recap change.
-
-### Test-environment notes: output that is nondeterministic by nature
-
-- **`samba-tool` stderr** carries log timestamps, pids, ASLR stack addresses and a random repack
-  record (`uspdev.sambadc`; masked in role-tester).
-- **Host-key fingerprints and `stat` timestamps** are per-host (`HomeSecExplorer.sshaudit`).
-- **Mounting tmpfs over `/tmp` kills real's own module run** (`hannseman.raspbian`): ansible unpacks
-  payloads into `/tmp`, krikri's binaries are standalone — an execution-model artifact.
-- **`mount_facts` repeat-mounts warning order** follows `/proc/self/mounts`, which podman randomizes
-  per container (#1236).
-- **Failed `npm install` names a per-run debug log** (`_logs/<timestamp>-debug-0.log`); every other
-  field matches (#1374, #1970).
-- **`file:` `state: touch` `--diff` timestamps** are wall-clock (`atime`/`mtime` pairs); key order,
-  transition and hunks match (#1503/#1759/#1807).
-- **`assemble:` `--diff` header names a per-run staging file**; `backup:` leaves
-  `<dest>.<pid>.<timestamp>~` (#1539).
-- **`copy:` `--diff` with falsy content** names a per-run staging dotfile (`#2050/#2073`).
-- **`known_hosts:`** check-mode diff and `hash_host: true` are salted with `os.urandom(20)` every
-  run; krikri implements the same algorithm (`KnownHostsKey.hash_host_line`) (#2053, #1784/#1785/#1787).
-- **`hostname:` `--diff` before side** is the run host's own name (#1547/#1550).
-- **`yum_versionlock`'s locklist** carries yum's `# Added lock on <date>` comment (#1708/#1712/#1716).
-- **kpg state oracle `#ports`** sees transient guest UDP sockets (#1803 family).
-- **`tempfile`'s random name** is counted as a file-tree change by the state oracle
-  (#1803/#1812/#2357); `mkstemp` name shapes pinned in `test/integration/tempfile_test.cr`.
-- **`cronvar`'s crontab header** embeds staged path + wall clock (#1854, #2160).
-- **`async_status: mode: cleanup` deletes its job file under `--check`** (real does too; #1804,
-  pinned in `test/unit/async_status_plugin_test.cr`).
-- **`kernel_blacklist` creates its file before the check-mode gate** (real does too; #1860).
-- **A parallel `gather_facts:` leaves an async job file** named `j<random>.<pid>` and holding the
-  host's fact dict (#1808/#1809).
-- **Subversion's `.svn/wc.db`** records the fixture repo's random UUID (#1802).
-- **apt's live progress meter** (ANSI/CRLF repaints, `Fetched ... in Ns`) differs between runs
-  (#1728, #1789); krikri gives raw runs a real `-tt` pty and forwards bytes untouched.
-- **dnf's metadata line** carries transfer rate / expiry age (#1762).
-- **Real's `ansible_interfaces` order** is PYTHONHASHSEED-dependent, so check-mode templates
-  iterating it differ run to run (`arillso.motd`, #2353); krikri lists `/sys/class/net` readdir
-  order (stable, #2097).
 
 ### Everything else
 
