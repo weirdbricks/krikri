@@ -244,7 +244,7 @@ module Krikri
 
       # real command.py os.chdir()s BEFORE its creates:/removes: checks, so a
       # bad chdir fails the task even when creates:/removes: would skip it
-      chdir_invalid = !chdir.nil? && !File.directory?(chdir)
+      chdir_invalid = !chdir.nil? && !chdir_failure(chdir).nil?
 
       if !chdir_invalid && (creates = @params["creates"]?)
         if path_or_glob_exists?(resolve_against_chdir(creates, chdir))
@@ -304,7 +304,7 @@ module Krikri
       # shape resurfaced as issue #1407, mcgrof.selftests): ansible
       # fails with "Unable to change directory before execution." and exit
       # code 2, where this engine fell through to the check-mode skip.
-      if chdir && !File.directory?(chdir)
+      if chdir && chdir_failure(chdir)
         # The result keeps the FULL real command-module shape
         # (cmd/stdout/stdout_lines/stderr/stderr_lines/start/end/delta)
         # but carries NO rc key - Ansible's chdir failure happens inside

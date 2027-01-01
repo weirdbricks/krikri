@@ -1,0 +1,29 @@
+---
+# Issue #3942: command/shell perform the real os.chdir, so an existing
+# non-searchable directory (and a path beneath it) fails EACCES before the
+# command spawns or the shell's cd runs. The setup tasks make nosearch 0000
+# so the case works from a plain checkout (git keeps no 000 directory
+# modes); the case needs a non-root user, as CI has.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: create a directory that will not be searchable
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/nosearch/sub"
+        state: directory
+
+    - name: remove search permission from the parent
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/nosearch"
+        mode: "0000"
+
+    - name: command into a non-searchable directory
+      ansible.builtin.command:
+        cmd: pwd
+        chdir: "{{ playbook_dir }}/nosearch"
+      ignore_errors: true
+
+    - name: shell into a path beneath a non-searchable directory
+      ansible.builtin.shell: pwd
+      args:
+        chdir: "{{ playbook_dir }}/nosearch/sub"
