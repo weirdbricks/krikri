@@ -1,0 +1,15 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d: {1: 'x'}
+  tasks:
+    - debug: {msg: x}
+      when: 5 is contains(1)
+      ignore_errors: true
+    - debug: {msg: x}
+      when: d is contains(1)
+      ignore_errors: true
+    - debug: {msg: x}
+      when: "'abc' is contains(1)"
+      ignore_errors: true

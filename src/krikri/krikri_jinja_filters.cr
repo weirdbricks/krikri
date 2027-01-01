@@ -2333,7 +2333,7 @@ module Krikri
     # the needle is looked up by the same candidate encodings the engine's
     # `in` operator uses (issue #3825); an unhashable needle matches nothing
     # here the way stringifying it would have.
-    private def self.dict_member?(raw : Hash(String, JSON::Any), other : JSON::Any) : Bool
+    def self.dict_member?(raw : Hash(String, JSON::Any), other : JSON::Any) : Bool
       needle = KrikriJinja.from_json_any(other)
       candidates = [KrikriJinja.dict_key(needle)]
       if alternate = KrikriJinja.dict_key_alt(needle)
