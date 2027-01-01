@@ -1,0 +1,15 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: unreachable task
+      ansible.builtin.command: /bin/true
+      vars:
+        ansible_connection: ssh
+        ansible_host: 127.0.0.1
+        ansible_port: 1
+        ansible_user: nobody
+      register: r
+      ignore_unreachable: true
+    - name: show registered result
+      ansible.builtin.debug:
+        var: r

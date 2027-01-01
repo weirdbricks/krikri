@@ -2587,7 +2587,7 @@ module Krikri
       # attached), so its message is shown verbatim instead of being
       # re-derived from an ssh transport error that never existed.
       handshake = result["_ansible_become_handshake"]?.try(&.as_bool?) == true
-      report_unreachable(task, host, result["stderr"]?.try(&.as_s?), no_log: resolve_task_no_log(task, vars_context), delegate_target: delegate_host.try(&.name), delegate_host: delegate_host, msg_override: handshake ? result["msg"]?.try(&.as_s?) : nil)
+      report_unreachable(task, host, PluginManager.unreachable_ssh_error(result), no_log: resolve_task_no_log(task, vars_context), delegate_target: delegate_host.try(&.name), delegate_host: delegate_host, msg_override: handshake ? result["msg"]?.try(&.as_s?) : nil)
       # Only a host whose unreachability is FATAL (not
       # ignore_unreachable:'d away) is remembered: an ignored
       # unreachable keeps being retried per task, exactly like

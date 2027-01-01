@@ -3800,6 +3800,7 @@ module Krikri
             # the exception placeholder is what real's aggregate fatal
             # shows per entry.
             result_h.delete("stderr")
+            result_h.delete("_ansible_ssh_error")
             result_h.delete("invocation")
             result_h["msg"] = JSON::Any.new(unreachable_msg)
             result_h["exception"] = JSON::Any.new("(traceback unavailable)")
@@ -4224,7 +4225,7 @@ module Krikri
     # plugin, so the detail is just its `ssh: ...` line (the same detail
     # the non-looped report_unreachable path extracts).
     private def unreachable_loop_item_msg(result : JSON::Any, vars_context : Hash(String, JSON::Any)?, host : Host) : String
-      raw = result["stderr"]?.try(&.as_s?) || result["msg"]?.try(&.as_s?) || ""
+      raw = PluginManager.unreachable_ssh_error(result) || result["msg"]?.try(&.as_s?) || ""
       detail = PluginStagingRefusalError.refusal_text?(raw) || SSHManager::RemoteStagingFailureError.staging_failure_text?(raw) ? raw.strip : ssh_transport_detail(raw)
       inner = PluginStagingRefusalError.refusal_text?(detail) || SSHManager::RemoteStagingFailureError.staging_failure_text?(detail) ? detail : SSHUnreachableMsg.unreachable_msg(detail, vars_context, host)
       "Task failed: #{inner}"
@@ -5006,7 +5007,7 @@ module Krikri
       if unreachable_task_result?(result)
         ResultDisplay.flush_task_deprecation_capture_for_display
         delegate_host = exec_host.name != host.name ? exec_host : nil
-        report_unreachable(task, host, result["stderr"]?.try(&.as_s?), no_log: resolve_task_no_log(task, vars_context), delegate_target: delegate_host.try(&.name), delegate_host: delegate_host)
+        report_unreachable(task, host, PluginManager.unreachable_ssh_error(result), no_log: resolve_task_no_log(task, vars_context), delegate_target: delegate_host.try(&.name), delegate_host: delegate_host)
         @unreachable_hosts << host.name unless task.ignore_unreachable?
         return
       end

@@ -393,7 +393,7 @@ module Krikri
       stderr = result["stderr"]?.try(&.as_s?)
       unreachable = result["unreachable"]?.try(&.as_bool?) == true
       if unreachable
-        return stderr.try(&.strip) || ""
+        return (PluginManager.unreachable_ssh_error(result) || stderr).try(&.strip) || ""
       end
       msg = result["msg"]?.try(&.as_s) || "Unknown error"
       # The transport-unreachable shape carries the ssh stderr inside its

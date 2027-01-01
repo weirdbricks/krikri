@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [unreachable task] ********************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: unreachable task
+        ^ column 7
+
+fatal: [localhost]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused", "unreachable": true}
+...ignoring
+
+TASK [show registered result] **************************************************
+ok: [localhost] => {
+    "r": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": false,
+        "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused",
+        "unreachable": true
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
