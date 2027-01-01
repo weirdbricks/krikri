@@ -5979,11 +5979,6 @@ test/unit/zero_division_wording_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/zfs_commands_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/zypper_package_parity_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/zypper_repository_test.cr	test-unit	-	pending	-	-	-	-	-
-testing/dnf5/run_compare.sh	script	testing	pending	-	-	-	-	-
-testing/kata/build.sh	script	testing	pending	-	-	-	-	-
-testing/kata/kata-host.sh	script	testing	pending	-	-	-	-	-
-testing/kata/run_batch.sh	script	testing	pending	-	-	-	-	-
-testing/kata/run_role.sh	script	testing	pending	-	-	-	-	-
 testing/keyorder_probes/kop_docker_build/files/kop_fake_docker.py	script	testing	pending	-	-	-	-	-
 testing/keyorder_probes/kop_misc2/smoke_inside.sh	script	testing	pending	-	-	-	-	-
 testing/keyorder_probes/smoke_inside.sh	script	testing	pending	-	-	-	-	-

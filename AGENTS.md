@@ -341,8 +341,7 @@ round against a production Ansible role finds more. Read `KNOWN_MISSING.md`'s ow
 
 Rounds are driven by **`krikri-role-tester`** (sibling repo,
 `../krikri-role-tester`), a Crystal app that replaced the old shell drivers
-(`testing/kata/run_role.sh`, `run_batch.sh`, and the various
-`~/scratch/bench/run_role*.sh` scripts). Read its own `README.md` first - it
+(and the various `~/scratch/bench/run_role*.sh` scripts). Read its own `README.md` first - it
 covers the queue-file format, the scheduler model, results layout, and both
 backends in detail. The summary below is only what's specific to using it
 from this repo.
@@ -425,19 +424,13 @@ skill's first step is to ask for it, and it documents the layout.
    `cleanup-orphans <logs___dir>`) to find rounds whose `run.log` never reached `DONE` and tear
    down their leftover terraform state / servers.
 
-## Local Kata test hosts (retired)
+## Local VM test hosts
 
-`testing/kata/` booted real VMs locally (real guest kernel, real systemd) as
-a `krikri-role-tester` backend. **Retired as of 2026-09-12** - not enough
-value for the reliability cost (see `testing/kata/README.md`'s failure
-modes, one of which hangs `ctr` with no timeout that escapes it). Kata
-Containers itself (containerd, `/opt/kata`, the `containerd-shim-kata-v2`
-binary) has been uninstalled from the dev laptop it ran on; the scripts
-under `testing/kata/` are left in place for reference only, not runnable
-without reinstalling Kata. Use Atlantic.net for rounds needing a real
-kernel (`sysctl:`/`os_hardening`, `modprobe`, netfilter, filesystem
-modules); for plain systemd, `podman run --systemd=always` remains
-sufficient and unaffected by this.
+The local Kata VM backend was retired on 2026-09-12 (not enough value for
+the reliability cost; `ctr` could hang with no escaping timeout) and its
+harness has been removed. Use Atlantic.net for rounds needing a real kernel
+(`sysctl:`/`os_hardening`, `modprobe`, netfilter, filesystem modules); for
+plain systemd, `podman run --systemd=always` remains sufficient.
 
 ## Credentials for the benchmark workflow
 

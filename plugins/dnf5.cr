@@ -25,8 +25,8 @@ module Krikri
   # the supported set.)
   #
   # Live-verified against ansible-core 2.21.4 on Fedora 41 (dnf5
-  # 5.2.17): the whole option matrix is checked side-by-side in
-  # testing/dnf5/dnf5_options.yml.
+  # 5.2.17): the whole option matrix was checked side-by-side against
+  # real ansible-playbook.
   class Dnf5Plugin < BasePlugin
     # ansible.builtin.dnf5's `type: bool` options, in the real argument-spec
     # declaration order (ansible-doc -j ansible.builtin.dnf5). Validated at
