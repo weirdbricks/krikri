@@ -1,0 +1,33 @@
+
+PLAY [Repro issue 3910: template empty dest is checked after search and render] ***
+
+TASK [template missing src with empty dest] ************************************
+[ERROR]: Task failed: Could not find or access 'missing.j2'
+Searched in:
+	<WORK>/templates/missing.j2
+	<WORK>/missing.j2
+	<WORK>/templates/missing.j2
+	<WORK>/missing.j2 on the Ansible Controller.
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: template missing src with empty dest
+        ^ column 7
+
+<<< caused by >>>
+
+Could not find or access 'missing.j2'
+Searched in:
+	<WORK>/templates/missing.j2
+	<WORK>/missing.j2
+	<WORK>/templates/missing.j2
+	<WORK>/missing.j2 on the Ansible Controller.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find or access 'missing.j2'\nSearched in:\n\t<WORK>/templates/missing.j2\n\t<WORK>/missing.j2\n\t<WORK>/templates/missing.j2\n\t<WORK>/missing.j2 on the Ansible Controller."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

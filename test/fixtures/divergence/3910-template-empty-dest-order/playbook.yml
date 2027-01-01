@@ -1,0 +1,9 @@
+---
+- name: 'Repro issue 3910: template empty dest is checked after search and render'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: template missing src with empty dest
+      ansible.builtin.template:
+        src: missing.j2
+        dest: ""
