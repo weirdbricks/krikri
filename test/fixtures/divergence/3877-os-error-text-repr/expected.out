@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [File touch #3877 a path with quote and backslash] ************************
+[ERROR]: Task failed: Module failed: Error, could not touch target: [Errno 2] No such file or directory: b"<WORK>/missing-dir/a'b\\c"
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - name: 'File touch #3877 a path with quote and backslash'
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error, could not touch target.", "path": "<WORK>/missing-dir/a'b\\c"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

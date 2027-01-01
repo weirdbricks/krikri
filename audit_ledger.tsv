@@ -2508,6 +2508,7 @@ test/fixtures/divergence/3871-symbolic-empty-user-clause/	divergence-case	corpus
 test/fixtures/divergence/3872-octal-mode-grammar/	divergence-case	corpus:3872-octal-mode-grammar	pending	-	-	-	-	-
 test/fixtures/divergence/3873-symbolic-dir-x/	divergence-case	corpus:3873-symbolic-dir-x	pending	-	-	-	-	-
 test/fixtures/divergence/3874-owner-lookup-failure-block/	divergence-case	corpus:3874-owner-lookup-failure-block	pending	-	-	-	-	-
+test/fixtures/divergence/3877-os-error-text-repr/	divergence-case	corpus:3877-os-error-text-repr	pending	-	-	-	-	-
 test/fixtures/divergence/3880-truthy-arity/	divergence-case	corpus:3880-truthy-arity	pending	-	-	-	-	-
 test/fixtures/divergence/3881-to-nice-json-kwargs/	divergence-case	corpus:3881-to-nice-json-kwargs	pending	-	-	-	-	-
 test/fixtures/divergence/3882-sum-bool-start-type/	divergence-case	corpus:3882-sum-bool-start-type	pending	-	-	-	-	-
@@ -4620,6 +4621,7 @@ test/integration/divergence_cases/3871-symbolic-empty-user-clause.cr	divergence-
 test/integration/divergence_cases/3872-octal-mode-grammar.cr	divergence-case	corpus:3872-octal-mode-grammar	pending	-	-	-	-	-
 test/integration/divergence_cases/3873-symbolic-dir-x.cr	divergence-case	corpus:3873-symbolic-dir-x	pending	-	-	-	-	-
 test/integration/divergence_cases/3874-owner-lookup-failure-block.cr	divergence-case	corpus:3874-owner-lookup-failure-block	pending	-	-	-	-	-
+test/integration/divergence_cases/3877-os-error-text-repr.cr	divergence-case	corpus:3877-os-error-text-repr	pending	-	-	-	-	-
 test/integration/divergence_cases/3880-truthy-arity.cr	divergence-case	corpus:3880-truthy-arity	pending	-	-	-	-	-
 test/integration/divergence_cases/3881-to-nice-json-kwargs.cr	divergence-case	corpus:3881-to-nice-json-kwargs	pending	-	-	-	-	-
 test/integration/divergence_cases/3882-sum-bool-start-type.cr	divergence-case	corpus:3882-sum-bool-start-type	pending	-	-	-	-	-

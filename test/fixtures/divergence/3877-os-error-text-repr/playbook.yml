@@ -1,0 +1,12 @@
+# Issue #3877 - file.py's touch OSError: str(OSError) renders the bytes
+# filename with CPython's repr (quote-switched to double quotes here and with
+# the backslash escaped), not the raw path. The parent directory does not
+# exist, so open() fails with ENOENT and nothing is written.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'File touch #3877 a path with quote and backslash'
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/missing-dir/a'b\\c"
+        state: touch

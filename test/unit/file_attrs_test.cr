@@ -36,6 +36,24 @@ describe Krikri::PluginHelpers::FileAttrs do
       "chown failed: [Errno 2] No such file or directory: b'#{path}'")
   end
 
+  it "escapes the OSError filename with CPython's bytes repr" do
+    error = file_attrs_spec_error
+    path = "/tmp/a'b\\c"
+
+    # CPython switches to double quotes when the path has a single quote
+    # and no double quote, and still escapes the backslash.
+    Krikri::PluginHelpers::FileAttrs.syscall_exception(Krikri::PluginHelpers::FileAttrs::Attr::Owner, path, error).must_equal(
+      %([Errno 2] No such file or directory: b"/tmp/a'b\\\\c"))
+    Krikri::PluginHelpers::FileAttrs.syscall_block_text(Krikri::PluginHelpers::FileAttrs::Attr::Owner, path, error).must_equal(
+      %(chown failed: [Errno 2] No such file or directory: b"/tmp/a'b\\\\c"))
+
+    # The errno-only overload (chmod crash, touch, mode) renders the same repr.
+    Krikri::PluginHelpers::FileAttrs.os_error_text(Errno::ENOENT.value, "/tmp/a'b\\c").must_equal(
+      %([Errno 2] No such file or directory: b"/tmp/a'b\\\\c"))
+    Krikri::PluginHelpers::FileAttrs.os_error_text(Errno::ENOENT.value, "/tmp/a'b\"c").must_equal(
+      "[Errno 2] No such file or directory: b'/tmp/a\\'b\"c'")
+  end
+
   it "words an unresolvable owner/group name the way basic.py does" do
     Krikri::PluginHelpers::FileAttrs.lookup_msg(Krikri::PluginHelpers::FileAttrs::Attr::Owner, "deploy")
       .must_equal("chown failed: failed to look up user deploy")
