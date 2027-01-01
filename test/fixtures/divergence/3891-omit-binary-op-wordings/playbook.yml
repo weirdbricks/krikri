@@ -1,0 +1,27 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: percent s formats omit as str
+      debug:
+        msg: "{{ '%s' % omit }}"
+    - name: percent r formats omit as repr
+      debug:
+        msg: "{{ '%r' % omit }}"
+    - name: str times omit
+      debug:
+        msg: "{{ 'ab' * omit }}"
+      ignore_errors: true
+    - name: omit times str
+      debug:
+        msg: "{{ omit * 'ab' }}"
+      ignore_errors: true
+    - name: omit pow int
+      debug:
+        msg: "{{ omit ** 2 }}"
+      ignore_errors: true
+    - name: int pow omit
+      debug:
+        msg: "{{ 2 ** omit }}"
+      ignore_errors: true

@@ -563,6 +563,32 @@ describe Krikri::KrikriJinjaFilters do
     end
   end
 
+  it "matches real omit binary-op wordings and percent formatting" do
+    render("{{ '%s' % omit }}").must_equal("<<Omit>>")
+    render("{{ '%r' % omit }}").must_equal("<<Omit>>")
+    assert_raises_message(KrikriJinja::TemplateError,
+      "can't multiply sequence by non-int of type '_OmitType'") do
+      render("{{ 'ab' * omit }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "can't multiply sequence by non-int of type '_OmitType'") do
+      render("{{ omit * 'ab' }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "unsupported operand type(s) for ** or pow(): '_OmitType' and 'int'") do
+      render("{{ omit ** 2 }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "unsupported operand type(s) for ** or pow(): 'int' and '_OmitType'") do
+      render("{{ 2 ** omit }}")
+    end
+    bytes = KrikriJinja::AnyValue.new(KrikriJinja::BytesValue.from_string("ab"))
+    assert_raises_message(KrikriJinja::TemplateError,
+      "can't concat _OmitType to bytes") do
+      Krikri::OmitValue::INSTANCE.binary_op("+", bytes, true)
+    end
+  end
+
   it "registers the collection filters and Ansible value helpers" do
     render("{{ [] | mandatory }}").must_equal("[]")
     # A defined null is NOT undefined: Ansible's mandatory passes a null
