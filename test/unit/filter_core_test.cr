@@ -624,16 +624,50 @@ describe Krikri::VariableSubstitutor::FilterCore do
     it "words non-iterable set operands like real's set-filter fallbacks" do
       int = JSON.parse("5")
       assert_raises_message(Exception, "'int' object is not iterable") do
-        core.set_operand_items("difference", int, true)
+        core.set_operand_items(int, true)
       end
       assert_raises_message(Exception, "argument of type 'int' is not iterable") do
-        core.set_operand_items("difference", int, false)
+        core.set_operand_items(int, false)
+      end
+    end
+
+    it "words union operand TypeError from Python's a + b over both sides" do
+      int = JSON.parse("5")
+      float = JSON.parse("5.0")
+      str = JSON.parse(%("x"))
+      none = JSON.parse("null")
+      list = JSON.parse("[1]")
+      dict = JSON.parse(%({"a": 1}))
+
+      assert_raises_message(Exception, "'int' object is not iterable") do
+        core.union_operand_items(int, int)
+      end
+      assert_raises_message(Exception, "'float' object is not iterable") do
+        core.union_operand_items(float, int)
       end
       assert_raises_message(Exception, "'NotImplementedType' object is not iterable") do
-        core.set_operand_items("union", int, true)
+        core.union_operand_items(int, list)
+      end
+      assert_raises_message(Exception, %(can only concatenate str (not "int") to str)) do
+        core.union_operand_items(str, int)
+      end
+      assert_raises_message(Exception, "unsupported operand type(s) for +: 'NoneType' and 'int'") do
+        core.union_operand_items(none, int)
+      end
+      assert_raises_message(Exception, "unsupported operand type(s) for +: 'NoneType' and '_AnsibleLazyTemplateList'") do
+        core.union_operand_items(none, list)
       end
       assert_raises_message(Exception, %(can only concatenate list (not "int") to list)) do
-        core.set_operand_items("union", int, false)
+        core.union_operand_items(list, int)
+      end
+      assert_raises_message(Exception, "unsupported operand type(s) for +: '_AnsibleLazyTemplateDict' and 'int'") do
+        core.union_operand_items(dict, int)
+      end
+      assert_raises_message(Exception, "unsupported operand type(s) for +: 'int' and '_AnsibleLazyTemplateDict'") do
+        core.union_operand_items(int, dict)
+      end
+      assert_raises_message(Exception, "unsupported operand type(s) for +: '_AnsibleTaggedInt' and '_AnsibleTaggedStr'") do
+        core.union_operand_items(int, str, true, true)
       end
     end
 
@@ -641,16 +675,16 @@ describe Krikri::VariableSubstitutor::FilterCore do
       int = JSON.parse("5")
       float = JSON.parse("1.5")
       assert_raises_message(Exception, "'_AnsibleTaggedInt' object is not iterable") do
-        core.set_operand_items("difference", int, true, true)
+        core.set_operand_items(int, true, true)
       end
       assert_raises_message(Exception, "argument of type '_AnsibleTaggedInt' is not iterable") do
-        core.set_operand_items("difference", int, false, true)
+        core.set_operand_items(int, false, true)
       end
       assert_raises_message(Exception, "'_AnsibleTaggedFloat' object is not iterable") do
-        core.set_operand_items("intersect", float, true, true)
+        core.set_operand_items(float, true, true)
       end
       assert_raises_message(Exception, %(can only concatenate list (not "_AnsibleTaggedInt") to list)) do
-        core.set_operand_items("union", int, false, true)
+        core.union_operand_items(JSON.parse("[1]"), int, false, true)
       end
     end
 

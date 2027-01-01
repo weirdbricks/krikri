@@ -1873,39 +1873,114 @@ module Krikri
       end
 
       # Real's set filters try Python's set() operation first and fall back
-      # to a comprehension (`for x in a`) or, for union, to `unique(a + b)`.
-      # Those fallbacks decide the TypeError wording for a non-iterable
-      # operand: iterating the left operand says "'T' object is not
-      # iterable", while a non-iterable right operand fails the membership
-      # test with "argument of type 'T' is not iterable" (issue #3691).
-      # Union's fallback concatenates instead, so a non-list left operand
-      # leaves NotImplemented for unique to iterate (None fails the `+`
-      # itself), and a non-list right operand is Python's list concatenation
-      # error.
-      def self.set_operand_items(filter_name : String, value : JSON::Any,
-                                 first : Bool, tagged : Bool = false) : Array(JSON::Any)
+      # to a comprehension (`for x in a`). That fallback decides the TypeError
+      # wording for a non-iterable operand: iterating the left operand says
+      # "'T' object is not iterable", while a non-iterable right operand fails
+      # the membership test with "argument of type 'T' is not iterable"
+      # (issue #3691). Union's fallback is `unique(a + b)`, so its wording is
+      # Python's `+` result for the actual operand pair (see
+      # union_operand_items).
+      def self.set_operand_items(value : JSON::Any, first : Bool,
+                                 tagged : Bool = false) : Array(JSON::Any)
         if items = iterable_set_items(value)
           return items
         end
         type_name = operand_type_name(value, tagged)
-        chained = true
-        message = if filter_name == "union"
-                    if first
-                      if type_name == "NoneType"
-                        chained = false
-                        "unsupported operand type(s) for +: 'NoneType' and '_AnsibleLazyTemplateList'"
-                      else
-                        "'NotImplementedType' object is not iterable"
-                      end
-                    else
-                      %(can only concatenate list (not "#{type_name}") to list)
-                    end
-                  elsif first
+        message = if first
                     "'#{type_name}' object is not iterable"
                   else
                     "argument of type '#{type_name}' is not iterable"
                   end
-        raise SetOperandError.new(message, chained)
+        raise SetOperandError.new(message, true)
+      end
+
+      # Union's fallback is `unique(a + b)`, so the TypeError comes from
+      # Python's `+` over the two operand types (with templated lists/dicts
+      # arriving as Ansible's lazy container subclasses). The message depends
+      # on both sides: numeric+numeric raises from unique iterating a number,
+      # numeric+lazy-list leaves NotImplemented wrapped by the lazy list's
+      # __radd__, str/list concat names the right operand, and the rest use
+      # Python's generic unsupported-operand wording (issue #3894). Only
+      # NoneType plus a lazy list raises `from None`, hiding the chained cause
+      # (issue #3691). An operand that came from a templated variable keeps
+      # its ansible_tagged class name in the wording (issue #3895).
+      def self.union_operand_items(a : JSON::Any, b : JSON::Any,
+                                   a_tagged : Bool = false,
+                                   b_tagged : Bool = false) : {Array(JSON::Any), Array(JSON::Any)}
+        left = iterable_set_items(a)
+        right = iterable_set_items(b)
+        return {left, right} if left && right
+        raise union_add_error(a, b, a_tagged, b_tagged)
+      end
+
+      private def self.union_add_error(a : JSON::Any, b : JSON::Any,
+                                       a_tagged : Bool, b_tagged : Bool) : SetOperandError
+        lk = union_add_kind(a)
+        rk = union_add_kind(b)
+        if error = union_numeric_add_error(lk, rk)
+          return error
+        end
+        if error = union_concat_add_error(lk, rk, b_tagged)
+          return error
+        end
+        chained = !(lk == :none && rk == :list)
+        SetOperandError.new(
+          "unsupported operand type(s) for +: '#{union_add_type_name(lk, a_tagged)}' and '#{union_add_type_name(rk, b_tagged)}'", chained)
+      end
+
+      private def self.union_numeric_add_error(lk : Symbol, rk : Symbol) : SetOperandError?
+        if numeric_add_kind?(lk) && numeric_add_kind?(rk)
+          result = (lk == :float || rk == :float) ? "float" : "int"
+          return SetOperandError.new("'#{result}' object is not iterable", true)
+        end
+        if numeric_add_kind?(lk) && rk == :list
+          return SetOperandError.new("'NotImplementedType' object is not iterable", true)
+        end
+        nil
+      end
+
+      private def self.union_concat_add_error(lk : Symbol, rk : Symbol,
+                                              rk_tagged : Bool) : SetOperandError?
+        rname = union_add_type_name(rk, rk_tagged)
+        if lk == :str && (numeric_add_kind?(rk) || rk == :none)
+          return SetOperandError.new(
+            %(can only concatenate str (not "#{rname}") to str), true)
+        end
+        if lk == :list && (numeric_add_kind?(rk) || rk == :none)
+          return SetOperandError.new(
+            %(can only concatenate list (not "#{rname}") to list), true)
+        end
+        nil
+      end
+
+      private def self.numeric_add_kind?(kind : Symbol) : Bool
+        kind == :int || kind == :float || kind == :bool
+      end
+
+      private def self.union_add_kind(value : JSON::Any) : Symbol
+        case raw = value.raw
+        when Nil          then :none
+        when Bool         then :bool
+        when Int64, Int32 then :int
+        when Float64      then :float
+        when String       then Krikri.bigint_digits(raw) ? :int : :str
+        when Array        then :list
+        when Hash         then :dict
+        else                   :other
+        end
+      end
+
+      private def self.union_add_type_name(kind : Symbol, tagged : Bool = false) : String
+        case kind
+        when :none  then "NoneType"
+        when :bool  then "bool"
+        when :int   then tagged ? "_AnsibleTaggedInt" : "int"
+        when :float then tagged ? "_AnsibleTaggedFloat" : "float"
+        when :str   then tagged ? "_AnsibleTaggedStr" : "str"
+        when :list  then "_AnsibleLazyTemplateList"
+        when :dict  then "_AnsibleLazyTemplateDict"
+        else             "object"
+        end
       end
 
       private def self.iterable_set_items(value : JSON::Any) : Array(JSON::Any)?
