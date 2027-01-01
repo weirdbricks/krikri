@@ -2528,14 +2528,18 @@ module Krikri
     end
 
     private def apply_owner_group_mode_chmod(path : String, mode : String) : Nil
-      current = lstat_mode_bits(path)
+      raw_mode = lstat_raw_mode(path)
+      current = raw_mode.try(&.&(0o7777))
       if mode =~ /\A0?[0-7]{1,4}\z/
         target = mode.to_i(8)
       else
         if clause = PluginHelpers::FileAttrs.invalid_symbolic_clause(mode)
           raise FileAttrInvalidModeFailure.new(path, clause)
         end
-        target = resolve_symbolic_mode(current || 0, mode)
+        # basic.py keeps the raw stat.st_mode (directory type bits included)
+        # for the whole symbolic-mode walk, so X still applies to a directory
+        # after an earlier clause removed its execute bits.
+        target = resolve_symbolic_mode(raw_mode || 0, mode)
       end
       return if current == target
       # basic.py's symlink branch chmods through the link only to restore the
