@@ -102,7 +102,7 @@ module Krikri
         errno = ex.os_error.try(&.value)
         return ex.message || "OSError" unless errno
         strerror = ex.os_error.try(&.message) || "Unknown error"
-        "[Errno #{errno}] #{strerror}: b'#{path}'"
+        "[Errno #{errno}] #{strerror}: #{python_bytes_repr(path)}"
       end
 
       # The same str(OSError) from the errno alone, for the emitters that
@@ -110,7 +110,38 @@ module Krikri
       # raising one (a probe that answers an errno, not an exception) -
       # Python's str() does not depend on how the errno was learned.
       def self.os_error_text(errno : Int32 | UInt16 | UInt32, path : String) : String
-        "[Errno #{errno}] #{String.new(LibC.strerror(errno))}: b'#{path}'"
+        "[Errno #{errno}] #{String.new(LibC.strerror(errno))}: #{python_bytes_repr(path)}"
+      end
+
+      # Python's repr of a bytes object, which is how an OSError filename
+      # reaches the message: single-quoted unless the path contains a
+      # single quote (and no double quote), where CPython switches to
+      # double quotes - `command: chdir: [/tmp]` renders the converted str
+      # arg as b"['/tmp']" (live-verified vs 2.21.6). Backslashes, control
+      # bytes and non-ASCII bytes are escaped the way bytes_repr does in
+      # CPython (live-verified: chdir '/tmp/a\b' renders b'/tmp/a\\b').
+      def self.python_bytes_repr(path : String) : String
+        quote = path.includes?('\'') && !path.includes?('"') ? '"' : '\''
+        String.build do |io|
+          io << 'b' << quote
+          path.each_byte do |byte|
+            char = byte.unsafe_chr
+            case char
+            when quote then io << '\\' << char
+            when '\\'  then io << "\\\\"
+            when '\n'  then io << "\\n"
+            when '\r'  then io << "\\r"
+            when '\t'  then io << "\\t"
+            else
+              if byte < 0x20 || byte >= 0x7f
+                io << "\\x" << byte.to_s(16).rjust(2, '0')
+              else
+                io << char
+              end
+            end
+          end
+          io << quote
+        end
       end
 
       # Returns {changed, failure}: failure a failed PluginResult when an
