@@ -2496,6 +2496,7 @@ test/fixtures/divergence/3861-when-contains-string-needle-typeerror/	divergence-
 test/fixtures/divergence/3862-when-operand-resolution/	divergence-case	corpus:3862-when-operand-resolution	pending	-	-	-	-	-
 test/fixtures/divergence/3864-divisibleby-operand-validation/	divergence-case	corpus:3864-divisibleby-operand-validation	pending	-	-	-	-	-
 test/fixtures/divergence/3865-ternary-dead-branch-recursion/	divergence-case	corpus:3865-ternary-dead-branch-recursion	pending	-	-	-	-	-
+test/fixtures/divergence/3866-numeric-attr-string-keys/	divergence-case	corpus:3866-numeric-attr-string-keys	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4582,6 +4583,7 @@ test/integration/divergence_cases/3861-when-contains-string-needle-typeerror.cr	
 test/integration/divergence_cases/3862-when-operand-resolution.cr	divergence-case	corpus:3862-when-operand-resolution	pending	-	-	-	-	-
 test/integration/divergence_cases/3864-divisibleby-operand-validation.cr	divergence-case	corpus:3864-divisibleby-operand-validation	pending	-	-	-	-	-
 test/integration/divergence_cases/3865-ternary-dead-branch-recursion.cr	divergence-case	corpus:3865-ternary-dead-branch-recursion	pending	-	-	-	-	-
+test/integration/divergence_cases/3866-numeric-attr-string-keys.cr	divergence-case	corpus:3866-numeric-attr-string-keys	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

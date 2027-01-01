@@ -138,6 +138,30 @@ describe Krikri::KrikriJinjaFilters do
     end
   end
 
+  # issue #3866: jinja's _prepare_attribute_parts turns an all-digit attribute
+  # segment into an INTEGER before Environment.getitem, so a mapping is matched
+  # on its INTEGER key only - its string key "0" is never consulted. A dict
+  # literal missed only via the type-preserving s:0 key encoding; a
+  # variable-sourced dict carries a plain string key that the old plain-key
+  # lookup consulted. Live-verified vs ansible-core 2.21.6.
+  it "matches an all-digit attribute segment on a mapping's integer key only" do
+    # A true integer key is indexed.
+    render("{{ [{0:'zero'}] | map(attribute='0') | list }}").must_equal("['zero']")
+    # A variable-sourced mapping's plain string key "0" is never consulted;
+    # the miss carries the integer-index wording (#3824).
+    assert_raises_message(KrikriJinja::TemplateError,
+      "#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object has no element 0") do
+      render("{{ vlist | map(attribute='0') | list }}",
+        {"vlist" => JSON.parse("[{\"0\":\"zero\"}]")})
+    end
+    # sort shares the resolver, so it misses too instead of silently sorting by
+    # the string key (its miss wording is a separate, pre-existing gap).
+    assert_raises(KrikriJinja::TemplateError) do
+      render("{{ vlist | sort(attribute='0') }}",
+        {"vlist" => JSON.parse("[{\"0\":\"zero\"},{\"0\":\"one\"}]")})
+    end
+  end
+
   # issue #3821: jinja's sync_do_sum(environment, iterable, attribute=None,
   # start=0) binds positionals left-to-right, so sum('a') sums the 'a'
   # attribute and sum('a', 5) starts at 5.
