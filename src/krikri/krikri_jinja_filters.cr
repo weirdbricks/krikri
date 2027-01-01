@@ -3607,20 +3607,27 @@ module Krikri
             next start
           end
         end
-        # CPython's sum() adds item-by-item from the start, so with a
+        # CPython's sum() adds item-by-item from the start itself, so with a
         # numeric (or absent) start the first non-numeric operand fails with
-        # the plugin wrapper naming the controller's lazy container - a float
-        # seen before it flips the left operand's name to 'float' (issue
+        # the plugin wrapper naming the controller's lazy container. The left
+        # operand starts as the start's own type (a bool start fails as 'bool'
+        # until an addition turns bool + numeric into int, issue #3882), and a
+        # float seen before the failing item flips it to 'float' (issue
         # #3822). The engine's own sum would report the plain 'dict'/'list'
         # name with no wrapper, so the scan raises first; an Undefined item
         # is left for the engine to propagate as undefined.
         numeric_start = false
-        any_float = false
+        left_type = "int"
         if start
-          case start_raw = start.raw
-          when Int64, Float64, Bool, KrikriJinja::BigIntValue
+          case start.raw
+          when Float64
             numeric_start = true
-            any_float = start_raw.is_a?(Float64)
+            left_type = "float"
+          when Bool
+            numeric_start = true
+            left_type = "bool"
+          when Int64, KrikriJinja::BigIntValue
+            numeric_start = true
           end
         else
           numeric_start = true
@@ -3628,12 +3635,13 @@ module Krikri
         if numeric_start
           items.each do |item|
             case item_raw = item.raw
-            when Int64, Float64, Bool, KrikriJinja::BigIntValue
-              any_float ||= item_raw.is_a?(Float64)
+            when Float64
+              left_type = "float"
+            when Bool, Int64, KrikriJinja::BigIntValue
+              left_type = "int" if left_type == "bool"
             when KrikriJinja::Undefined
               break
             else
-              left_type = any_float ? "float" : "int"
               raise KrikriJinja::TemplateError.new(
                 PluginFailure.message("filter", "ansible.builtin.sum",
                   "unsupported operand type(s) for +: '#{left_type}' and '#{sum_operand_type(item_raw)}'"), 0)

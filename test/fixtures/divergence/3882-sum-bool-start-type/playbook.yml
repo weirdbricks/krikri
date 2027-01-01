@@ -1,0 +1,41 @@
+# issue #3882: CPython's sum() starts from the start value itself, so a bool
+# start fails with the plugin wrapper naming 'bool' as the left operand until
+# an addition turns it into int, and a float item/start flips it to 'float'.
+- name: sum bool start type
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: bool start with a lazy dict item names bool
+      ansible.builtin.debug:
+        msg: "{{ [{}] | sum(start=true) }}"
+      ignore_errors: true
+
+    - name: false start with a lazy dict item names bool
+      ansible.builtin.debug:
+        msg: "{{ [{}] | sum(start=false) }}"
+      ignore_errors: true
+
+    - name: int addition before the lazy dict names int
+      ansible.builtin.debug:
+        msg: "{{ [1, {}] | sum(start=true) }}"
+      ignore_errors: true
+
+    - name: bool addition before the lazy dict names int
+      ansible.builtin.debug:
+        msg: "{{ [true, {}] | sum(start=true) }}"
+      ignore_errors: true
+
+    - name: float addition before the lazy dict names float
+      ansible.builtin.debug:
+        msg: "{{ [1.5, {}] | sum(start=true) }}"
+      ignore_errors: true
+
+    - name: float start names float
+      ansible.builtin.debug:
+        msg: "{{ [{}] | sum(start=1.0) }}"
+      ignore_errors: true
+
+    - name: implicit int start names int
+      ansible.builtin.debug:
+        msg: "{{ [{}, {}] | sum(start=false) }}"
+      ignore_errors: true

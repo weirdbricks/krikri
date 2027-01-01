@@ -1,0 +1,244 @@
+
+PLAY [sum bool start type] *****************************************************
+
+TASK [bool start with a lazy dict item names bool] *****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'bool' and '_AnsibleLazyTemplateDict'
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: bool start with a lazy dict item names bool
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   tasks:
+8     - name: bool start with a lazy dict item names bool
+9       ansible.builtin.debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'bool' and '_AnsibleLazyTemplateDict'
+Origin: <WORK>/playbook.yml:10:14
+
+ 8     - name: bool start with a lazy dict item names bool
+ 9       ansible.builtin.debug:
+10         msg: "{{ [{}] | sum(start=true) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'bool' and '_AnsibleLazyTemplateDict'"}
+...ignoring
+
+TASK [false start with a lazy dict item names bool] ****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'bool' and '_AnsibleLazyTemplateDict'
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       ignore_errors: true
+12
+13     - name: false start with a lazy dict item names bool
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12
+13     - name: false start with a lazy dict item names bool
+14       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'bool' and '_AnsibleLazyTemplateDict'
+Origin: <WORK>/playbook.yml:15:14
+
+13     - name: false start with a lazy dict item names bool
+14       ansible.builtin.debug:
+15         msg: "{{ [{}] | sum(start=false) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'bool' and '_AnsibleLazyTemplateDict'"}
+...ignoring
+
+TASK [int addition before the lazy dict names int] *****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'int' and '_AnsibleLazyTemplateDict'
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17
+18     - name: int addition before the lazy dict names int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17
+18     - name: int addition before the lazy dict names int
+19       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'int' and '_AnsibleLazyTemplateDict'
+Origin: <WORK>/playbook.yml:20:14
+
+18     - name: int addition before the lazy dict names int
+19       ansible.builtin.debug:
+20         msg: "{{ [1, {}] | sum(start=true) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'int' and '_AnsibleLazyTemplateDict'"}
+...ignoring
+
+TASK [bool addition before the lazy dict names int] ****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'int' and '_AnsibleLazyTemplateDict'
+
+Task failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       ignore_errors: true
+22
+23     - name: bool addition before the lazy dict names int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22
+23     - name: bool addition before the lazy dict names int
+24       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'int' and '_AnsibleLazyTemplateDict'
+Origin: <WORK>/playbook.yml:25:14
+
+23     - name: bool addition before the lazy dict names int
+24       ansible.builtin.debug:
+25         msg: "{{ [true, {}] | sum(start=true) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'int' and '_AnsibleLazyTemplateDict'"}
+...ignoring
+
+TASK [float addition before the lazy dict names float] *************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'float' and '_AnsibleLazyTemplateDict'
+
+Task failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27
+28     - name: float addition before the lazy dict names float
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27
+28     - name: float addition before the lazy dict names float
+29       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'float' and '_AnsibleLazyTemplateDict'
+Origin: <WORK>/playbook.yml:30:14
+
+28     - name: float addition before the lazy dict names float
+29       ansible.builtin.debug:
+30         msg: "{{ [1.5, {}] | sum(start=true) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'float' and '_AnsibleLazyTemplateDict'"}
+...ignoring
+
+TASK [float start names float] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'float' and '_AnsibleLazyTemplateDict'
+
+Task failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32
+33     - name: float start names float
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32
+33     - name: float start names float
+34       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'float' and '_AnsibleLazyTemplateDict'
+Origin: <WORK>/playbook.yml:35:14
+
+33     - name: float start names float
+34       ansible.builtin.debug:
+35         msg: "{{ [{}] | sum(start=1.0) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'float' and '_AnsibleLazyTemplateDict'"}
+...ignoring
+
+TASK [implicit int start names int] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'bool' and '_AnsibleLazyTemplateDict'
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36       ignore_errors: true
+37
+38     - name: implicit int start names int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37
+38     - name: implicit int start names int
+39       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'bool' and '_AnsibleLazyTemplateDict'
+Origin: <WORK>/playbook.yml:40:14
+
+38     - name: implicit int start names int
+39       ansible.builtin.debug:
+40         msg: "{{ [{}, {}] | sum(start=false) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'bool' and '_AnsibleLazyTemplateDict'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+
