@@ -1,0 +1,55 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    n: 5
+    f: 1.5
+    b: true
+    z: null
+    big: 123456789012345678901234567890
+  tasks:
+    - name: difference names tagged int left operand
+      debug:
+        msg: "{{ n | difference([1]) }}"
+      ignore_errors: true
+    - name: intersect names tagged float left operand
+      debug:
+        msg: "{{ f | intersect([1]) }}"
+      ignore_errors: true
+    - name: union keeps NotImplemented for tagged int left operand
+      debug:
+        msg: "{{ n | union([1]) }}"
+      ignore_errors: true
+    - name: difference names tagged bigint left operand
+      debug:
+        msg: "{{ big | difference([1]) }}"
+      ignore_errors: true
+    - name: difference keeps bool plain
+      debug:
+        msg: "{{ b | difference([1]) }}"
+      ignore_errors: true
+    - name: difference keeps none plain
+      debug:
+        msg: "{{ z | difference([1]) }}"
+      ignore_errors: true
+    - name: difference keeps literal int plain
+      debug:
+        msg: "{{ 5 | difference([1]) }}"
+      ignore_errors: true
+    - name: difference names tagged int right operand
+      debug:
+        msg: "{{ [1] | difference(n) }}"
+      ignore_errors: true
+    - name: intersect names tagged float right operand
+      debug:
+        msg: "{{ [1] | intersect(f) }}"
+      ignore_errors: true
+    - name: union concatenation names tagged int right operand
+      debug:
+        msg: "{{ [1] | union(n) }}"
+      ignore_errors: true
+    - name: difference keeps literal right operand plain
+      debug:
+        msg: "{{ [1] | difference(5) }}"
+      ignore_errors: true

@@ -1883,11 +1883,11 @@ module Krikri
       # itself), and a non-list right operand is Python's list concatenation
       # error.
       def self.set_operand_items(filter_name : String, value : JSON::Any,
-                                 first : Bool) : Array(JSON::Any)
+                                 first : Bool, tagged : Bool = false) : Array(JSON::Any)
         if items = iterable_set_items(value)
           return items
         end
-        type_name = operand_type_name(value)
+        type_name = operand_type_name(value, tagged)
         chained = true
         message = if filter_name == "union"
                     if first

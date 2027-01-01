@@ -1426,6 +1426,35 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     ex.raw_message.must_equal("%d format: a real number is required, not str")
   end
 
+  it "words tagged non-iterable set operands with their datatag class (issue #3895)" do
+    vars = {
+      "n"   => JSON::Any.new(5_i64),
+      "f"   => JSON::Any.new(1.5),
+      "b"   => JSON::Any.new(true),
+      "z"   => JSON.parse("null"),
+      "big" => JSON::Any.new(Krikri.bigint_sentinel("123456789012345678901234567890")),
+    }
+    {
+      {"{{ n | difference([1]) }}", "difference", "'_AnsibleTaggedInt' object is not iterable"},
+      {"{{ f | intersect([1]) }}", "intersect", "'_AnsibleTaggedFloat' object is not iterable"},
+      {"{{ big | difference([1]) }}", "difference", "'_AnsibleTaggedInt' object is not iterable"},
+      {"{{ b | difference([1]) }}", "difference", "'bool' object is not iterable"},
+      {"{{ z | difference([1]) }}", "difference", "'NoneType' object is not iterable"},
+      {"{{ n | union([1]) }}", "union", "'NotImplementedType' object is not iterable"},
+      {"{{ [1] | difference(n) }}", "difference", "argument of type '_AnsibleTaggedInt' is not iterable"},
+      {"{{ [1] | intersect(f) }}", "intersect", "argument of type '_AnsibleTaggedFloat' is not iterable"},
+      {"{{ [1] | union(n) }}", "union", %(can only concatenate list (not "_AnsibleTaggedInt") to list)},
+    }.each do |template, filter_name, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) { render_tagged(template, vars) }
+      ex.raw_message.must_equal("The filter plugin 'ansible.builtin.#{filter_name}' failed: #{detail}")
+    end
+    # Literal operands keep plain names.
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 5 | difference([1]) }}") }
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.difference' failed: 'int' object is not iterable")
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ [1] | difference(5) }}") }
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.difference' failed: argument of type 'int' is not iterable")
+  end
+
   it "iterates mapping operands over their keys for any/all" do
     render("{{ {'a': false} is any }} {{ {'a': false} is all }}").must_equal("True True")
     render("{{ {'a': false, 'b': true} is any }} {{ {'a': false, 'b': true} is all }}")

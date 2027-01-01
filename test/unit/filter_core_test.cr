@@ -637,6 +637,23 @@ describe Krikri::VariableSubstitutor::FilterCore do
       end
     end
 
+    it "names tagged set operands with their datatag class (issue #3895)" do
+      int = JSON.parse("5")
+      float = JSON.parse("1.5")
+      assert_raises_message(Exception, "'_AnsibleTaggedInt' object is not iterable") do
+        core.set_operand_items("difference", int, true, true)
+      end
+      assert_raises_message(Exception, "argument of type '_AnsibleTaggedInt' is not iterable") do
+        core.set_operand_items("difference", int, false, true)
+      end
+      assert_raises_message(Exception, "'_AnsibleTaggedFloat' object is not iterable") do
+        core.set_operand_items("intersect", float, true, true)
+      end
+      assert_raises_message(Exception, %(can only concatenate list (not "_AnsibleTaggedInt") to list)) do
+        core.set_operand_items("union", int, false, true)
+      end
+    end
+
     it "set ops use Python equality for bool, int and float" do
       bools = JSON.parse(%([true])).as_a
       ints = JSON.parse(%([1])).as_a
