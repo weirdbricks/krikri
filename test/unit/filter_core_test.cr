@@ -803,6 +803,15 @@ describe Krikri::VariableSubstitutor::FilterCore do
       core.log(huge, JSON::Any.new(10_i64)).must_equal(400.0)
     end
 
+    # _PyLong_Frexp rounds the mantissa to nearest-even, so truncating the low
+    # bits drifts one ulp (issue #3896). Real 2.21.6 renders these exact values.
+    it "rounds the big integer log mantissa to nearest like _PyLong_Frexp" do
+      value = (BigInt.new(2) ** 1329) - 1
+      number = JSON::Any.new(Krikri.bigint_sentinel(value.to_s))
+      core.log(number).must_equal(921.1926029641673)
+      core.log(number, JSON::Any.new(10_i64)).must_equal(400.06886423743106)
+    end
+
     it "pow rejects big integers wider than Float64 with CPython's OverflowError text" do
       huge = JSON::Any.new(Krikri.bigint_sentinel((BigInt.new(10) ** 400).to_s))
       assert_raises_message(Exception, "int too large to convert to float") do

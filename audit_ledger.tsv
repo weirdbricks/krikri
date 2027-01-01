@@ -2523,6 +2523,7 @@ test/fixtures/divergence/3891-omit-binary-op-wordings/	divergence-case	corpus:38
 test/fixtures/divergence/3893-omit-serialization-refusal/	divergence-case	corpus:3893-omit-serialization-refusal	pending	-	-	-	-	-
 test/fixtures/divergence/3894-union-operand-wordings/	divergence-case	corpus:3894-union-operand-wordings	pending	-	-	-	-	-
 test/fixtures/divergence/3895-set-operand-tagged-names/	divergence-case	corpus:3895-set-operand-tagged-names	pending	-	-	-	-	-
+test/fixtures/divergence/3896-log-bigint-rounding/	divergence-case	corpus:3896-log-bigint-rounding	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4636,6 +4637,7 @@ test/integration/divergence_cases/3891-omit-binary-op-wordings.cr	divergence-cas
 test/integration/divergence_cases/3893-omit-serialization-refusal.cr	divergence-case	corpus:3893-omit-serialization-refusal	pending	-	-	-	-	-
 test/integration/divergence_cases/3894-union-operand-wordings.cr	divergence-case	corpus:3894-union-operand-wordings	pending	-	-	-	-	-
 test/integration/divergence_cases/3895-set-operand-tagged-names.cr	divergence-case	corpus:3895-set-operand-tagged-names	pending	-	-	-	-	-
+test/integration/divergence_cases/3896-log-bigint-rounding.cr	divergence-case	corpus:3896-log-bigint-rounding	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-
