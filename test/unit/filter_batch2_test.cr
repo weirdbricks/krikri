@@ -163,6 +163,15 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
         .must_include("list index out of range")
     end
 
+    # A wide int is still a Python int to the subscript, so CPython's index
+    # conversion fails with IndexError's overflow wording, not TypeError.
+    it "raises the index overflow error for a wide-int field item" do
+      filter_batch2_jinja_render("{{ [{'a':[1]}] | subelements(['a', 18446744073709551616]) }}")
+        .must_include("cannot fit 'int' into an index-sized integer")
+      filter_batch2_jinja_render("{{ [{'a':'abc'}] | subelements(['a', 18446744073709551616]) }}")
+        .must_include("cannot fit 'int' into an index-sized integer")
+    end
+
     it "reports unhashable list/dict field items with Python's TypeError" do
       list_field = filter_batch2_jinja_render("{{ [{'a':[1]}] | subelements([['a']]) }}")
       list_field.must_include("the key ['a'] should point to a dictionary, got '{'a': [1]}': unhashable type: '_AnsibleLazyTemplateList'")

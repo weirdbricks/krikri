@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: wide int list index
+      debug:
+        msg: "{{ [{'a':[1]}] | subelements(['a', 18446744073709551616]) }}"
+      ignore_errors: true
+
+    - name: wide int string index
+      debug:
+        msg: "{{ [{'a':'abc'}] | subelements(['a', 18446744073709551616]) }}"
+      ignore_errors: true
