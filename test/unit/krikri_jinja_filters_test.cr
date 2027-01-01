@@ -293,6 +293,26 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ ['x'] | map('upper') | list }}").must_equal("['X']")
   end
 
+  # Issue #3883: Jinja's prepare_map indexes args[0] before iterating, so
+  # map() with no filter argument and no attribute= fails with "map requires
+  # a filter argument" even when the operand is non-iterable.
+  it "requires map's filter argument before iterating" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "map requires a filter argument") do
+      render("{{ 1 | map() | list }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "map requires a filter argument") do
+      render("{{ 5 | map(default='x') | list }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "map requires a filter argument") do
+      render("{{ [1, 2] | map() | list }}")
+    end
+    # A falsy operand never reaches prepare_map (Jinja's `if value:`).
+    render("{{ [] | map() | list }}").must_equal("[]")
+  end
+
   it "registers comment with the plain style default" do
     render("{{ 'managed' | comment }}").must_equal("#\n# managed\n#")
     render("{{ 'managed' | comment('c') }}").must_equal("//\n// managed\n//")
