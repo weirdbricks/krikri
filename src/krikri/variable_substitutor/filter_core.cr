@@ -2746,17 +2746,33 @@ module Krikri
       # (10 ** 400) | log(10) -> 400.0).
       private def self.bigint_log(big : BigInt, base_ten : Bool) : Float64
         if float_overflow_bigint?(big)
-          bits = big.bit_length
-          mantissa = (big >> (bits - 53)).to_f / (1_u64 << 53).to_f
+          mantissa, exponent = bigint_frexp(big)
           if base_ten
-            Math.log10(mantissa) + bits.to_f * Math.log10(2.0)
+            Math.log10(mantissa) + exponent.to_f * Math.log10(2.0)
           else
-            Math.log(mantissa) + bits.to_f * Math.log(2.0)
+            Math.log(mantissa) + exponent.to_f * Math.log(2.0)
           end
         else
           float = big.to_f
           base_ten ? Math.log10(float) : Math.log(float)
         end
+      end
+
+      # _PyLong_Frexp rounds the top 53 bits to nearest with ties to even, so
+      # the log result matches CPython's 1-ulp rounding rather than truncating.
+      private def self.bigint_frexp(big : BigInt) : {Float64, Int32}
+        bits = big.bit_length
+        shift = bits - 53
+        quotient = big >> shift
+        remainder = big & ((BigInt.new(1) << shift) - 1)
+        half = BigInt.new(1) << (shift - 1)
+        if remainder > half || (remainder == half && quotient.odd?)
+          quotient += 1
+        end
+        if quotient == (BigInt.new(1) << 53)
+          return {0.5, bits + 1}
+        end
+        {quotient.to_f / (1_u64 << 53).to_f, bits}
       end
 
       private def self.float_overflow_bigint?(big : BigInt) : Bool

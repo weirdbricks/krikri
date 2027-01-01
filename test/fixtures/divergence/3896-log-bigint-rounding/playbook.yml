@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: log rounded big int
+      debug:
+        msg: "{{ (2**1329 - 1) | log }}"
+    - name: log10 rounded big int
+      debug:
+        msg: "{{ (2**1329 - 1) | log(10) }}"
