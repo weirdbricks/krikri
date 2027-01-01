@@ -85,7 +85,7 @@ What changes when you swap `ansible-playbook` for `krikri-playbook`:
 | SSH round trips | Consecutive tasks for the same host are batched into one round trip (`--no-batching` to disable). |
 | Third-party collection modules | A `community.*` module runs natively once ported to a plugin (list: `AVAILABLE_PLUGINS` in `src/krikri/module_registry.cr`); otherwise, when the collection is available to the play, its Python plugin and `ansible.module_utils` imports execute from the environment like Ansible's. A module that is neither ported nor present fails with a load-time `couldn't resolve module/action` refusal. A role's own `library/*.py` modules work as usual. |
 | Extra modules | <ul><li>`json_file` - a krikri-only JSON file editor; see [docs/json-file.md](docs/json-file.md).</li><li>`github_release_install` - a krikri-only GitHub release binary installer (one idempotent task instead of the get_url + file + unarchive + symlink sequence); see [docs/github-release-install.md](docs/github-release-install.md).</li></ul> |
-| External modules | Any executable in any language via `--plugin-path DIR` or `KRIKRI_PLUGIN_PATH` - see [docs/external-plugins.md](docs/external-plugins.md). |
+| External module support | Any executable in any language via `--plugin-path DIR` or `KRIKRI_PLUGIN_PATH` - see [docs/external-plugins.md](docs/external-plugins.md). |
 | Cloud provider modules | Out of scope, except AWS/EC2 (`ec2_instance` and its supporting modules, `aws_ec2` inventory). |
 
 ---
