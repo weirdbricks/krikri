@@ -1312,7 +1312,9 @@ module Krikri
 
     private def invalid_symbolic_clause(mode : String) : String?
       mode.split(',').each do |clause|
-        sections = clause.split(/[+=-]/, remove_empty: true)
+        # Keep the empty leading section of a clause like "+x", ansible's
+        # implicit all-users scope.
+        sections = clause.split(/[+=-]/)
         users = sections.shift? || ""
         users = "ugo" if users.empty? || users == "a"
         return clause unless users.matches?(/\A[ugo]+\z/)

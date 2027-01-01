@@ -209,10 +209,13 @@ module Krikri
       # basic.py's _symbolic_mode_to_octal validation: USERS_RE ^[ugo]+$ (an
       # empty user list or "a" means all) and PERMS_RE ^[rwxXstugo]*$ for each
       # operator-separated permission section. Returns the offending clause,
-      # which the ValueError text names verbatim.
+      # which the ValueError text names verbatim. The empty leading section of
+      # a clause like "+x" is real ansible's implicit "all users" and must be
+      # kept; dropping it turns those perms into the user list and rejects
+      # every mode with no explicit user list.
       def self.invalid_symbolic_clause(mode : String) : String?
         mode.split(',').each do |clause|
-          sections = clause.split(/[+=-]/, remove_empty: true)
+          sections = clause.split(/[+=-]/)
           users = sections.shift? || ""
           users = "ugo" if users.empty? || users == "a"
           return clause unless users.matches?(/\A[ugo]+\z/)
