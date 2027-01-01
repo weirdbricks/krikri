@@ -325,6 +325,27 @@
       transform:translateY(-1px);
     }
 
+    /* Hero heading row */
+    .hero-heading{
+      display:grid;
+      grid-template-columns:minmax(0,1fr) auto;
+      gap:clamp(1.5rem,4vw,3rem);
+      align-items:center;
+      margin-bottom:clamp(1.5rem,3vw,2rem);
+    }
+
+    .hero-heading-copy{min-width:0}
+    .hero-heading h1{margin-bottom:0}
+
+    .hero-mascot{
+      display:block;
+      width:min(190px,32vw);
+      height:auto;
+      border-radius:16px;
+      border:1px solid rgba(124,196,245,.28);
+      box-shadow:0 18px 42px rgba(0,10,30,.35);
+    }
+
     /* Terminal */
     .terminal{
       margin:0;
@@ -751,6 +772,8 @@
     }
 
     @media (max-width:900px){
+      .hero-heading{grid-template-columns:1fr}
+      .hero-mascot{justify-self:center;width:min(190px,45vw)}
       .hero-grid{grid-template-columns:1fr}
       .hero h1{max-width:18em}
       .terminal{max-width:640px}
@@ -825,10 +848,16 @@
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
       <div class="wrap">
-        <div class="hero-grid">
-          <div class="hero-copy">
+        <div class="hero-heading">
+          <div class="hero-heading-copy">
             <p class="eyebrow">Ansible-compatible · single-binary automation</p>
             <h1 id="hero-title">Ansible playbooks, unmodified. <span class="hl">One single binary.</span></h1>
+          </div>
+          <img class="hero-mascot" src="krikri-mascot.png" alt="Kri Kri, the Cretan wild goat astronaut sipping iced coffee" width="864" height="1152">
+        </div>
+
+        <div class="hero-grid">
+          <div class="hero-copy">
             <p class="hero-lead">
               krikri is a single-binary automation tool written in Crystal that runs standard Ansible playbooks unmodified - with no Python, ansible-core install, or collections install needed on the controller or target.
             </p>
