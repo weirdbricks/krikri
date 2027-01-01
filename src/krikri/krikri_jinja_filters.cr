@@ -610,6 +610,23 @@ module Krikri
       KrikriJinja.to_json_any(VariableSubstitutor::JinjaRenderer.restore_deferred_members(value))
     end
 
+    # The second operand of a set filter plus whether it came from an
+    # ansible-tagged variable. FilterCore.set_second_arg validates the
+    # signature and picks args[0] over the b= keyword the same way.
+    private def self.set_filter_other(filter_name : String,
+                                      args : Array(KrikriJinja::AnyValue),
+                                      kwargs : Hash(String, KrikriJinja::AnyValue)) : {JSON::Any, Bool}
+      json_args = args.map { |arg| jsonify_deferred(arg) }
+      json_kwargs = kwargs.transform_values { |arg| jsonify_deferred(arg) }
+      other = VariableSubstitutor::FilterCore.set_second_arg(filter_name, json_args, json_kwargs)
+      tagged = if args.empty?
+                 kwargs["b"]?.try(&.ansible_tagged?) || false
+               else
+                 args[0].ansible_tagged?
+               end
+      {other, tagged}
+    end
+
     def self.register_json_filter(name : String, &block : KrikriJinja::JsonFilterFn) : KrikriJinja::Engine
       KrikriJinja.register_default_filter(name) do |value, args, kwargs, _ctx|
         begin
@@ -4373,21 +4390,26 @@ module Krikri
       # unique-preserving implementations), shared with FilterEngine.
       # Operands go through FilterCore.to_set_items: Python's set() over a
       # dict iterates its keys, so Ansible treats a dict operand as its
-      # key list rather than an empty list.
+      # key list rather than an empty list. Registered natively so
+      # AnyValue's ansible_tagged provenance survives jsonification: real
+      # names _AnsibleTaggedInt/_AnsibleTaggedFloat/_AnsibleTaggedStr in a
+      # variable-sourced TypeError while literals stay plain (issue #3895).
       {"union", "intersect", "difference", "symmetric_difference"}.each do |filter_name|
-        KrikriJinjaFilters.register_json_filter(filter_name) do |value, args, kwargs|
+        KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, _ctx|
           begin
-            other = VariableSubstitutor::FilterCore.set_second_arg(filter_name, args, kwargs)
-            left = VariableSubstitutor::FilterCore.set_operand_items(filter_name, value, true)
-            right = VariableSubstitutor::FilterCore.set_operand_items(filter_name, other, false)
+            other, other_tagged = set_filter_other(filter_name, args, kwargs)
+            left = VariableSubstitutor::FilterCore.set_operand_items(
+              filter_name, jsonify_deferred(value), true, value.ansible_tagged?)
+            right = VariableSubstitutor::FilterCore.set_operand_items(
+              filter_name, other, false, other_tagged)
             result = case filter_name
                      when "union"      then VariableSubstitutor::FilterCore.union(left, right)
                      when "intersect"  then VariableSubstitutor::FilterCore.intersect(left, right)
                      when "difference" then VariableSubstitutor::FilterCore.difference(left, right)
                      else                   VariableSubstitutor::FilterCore.symmetric_difference(left, right)
                      end
-            JSON::Any.new(result)
-          rescue ex : KrikriJinja::TemplateError
+            KrikriJinja.from_json_any(JSON::Any.new(result))
+          rescue ex : KrikriJinja::TemplateError | Krikri::FilterPluginError
             raise ex
           rescue ex : VariableSubstitutor::FilterCore::SetOperandError
             raise_plugin_failure("filter", "ansible.builtin.#{filter_name}",

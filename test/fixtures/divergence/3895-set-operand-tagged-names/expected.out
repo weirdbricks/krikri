@@ -1,0 +1,424 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [difference names tagged int left operand] ********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: '_AnsibleTaggedInt' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10     big: 123456789012345678901234567890
+11   tasks:
+12     - name: difference names tagged int left operand
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11   tasks:
+12     - name: difference names tagged int left operand
+13       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed.
+Origin: <WORK>/playbook.yml:14:14
+
+12     - name: difference names tagged int left operand
+13       debug:
+14         msg: "{{ n | difference([1]) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'_AnsibleTaggedInt' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: '_AnsibleTaggedInt' object is not iterable"}
+...ignoring
+
+TASK [intersect names tagged float left operand] *******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.intersect' failed: '_AnsibleTaggedFloat' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14         msg: "{{ n | difference([1]) }}"
+15       ignore_errors: true
+16     - name: intersect names tagged float left operand
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       ignore_errors: true
+16     - name: intersect names tagged float left operand
+17       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.intersect' failed.
+Origin: <WORK>/playbook.yml:18:14
+
+16     - name: intersect names tagged float left operand
+17       debug:
+18         msg: "{{ f | intersect([1]) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'_AnsibleTaggedFloat' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.intersect' failed: '_AnsibleTaggedFloat' object is not iterable"}
+...ignoring
+
+TASK [union keeps NotImplemented for tagged int left operand] ******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.union' failed: 'NotImplementedType' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18         msg: "{{ f | intersect([1]) }}"
+19       ignore_errors: true
+20     - name: union keeps NotImplemented for tagged int left operand
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20     - name: union keeps NotImplemented for tagged int left operand
+21       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.union' failed.
+Origin: <WORK>/playbook.yml:22:14
+
+20     - name: union keeps NotImplemented for tagged int left operand
+21       debug:
+22         msg: "{{ n | union([1]) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'NotImplementedType' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.union' failed: 'NotImplementedType' object is not iterable"}
+...ignoring
+
+TASK [difference names tagged bigint left operand] *****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: '_AnsibleTaggedInt' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22         msg: "{{ n | union([1]) }}"
+23       ignore_errors: true
+24     - name: difference names tagged bigint left operand
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24     - name: difference names tagged bigint left operand
+25       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed.
+Origin: <WORK>/playbook.yml:26:14
+
+24     - name: difference names tagged bigint left operand
+25       debug:
+26         msg: "{{ big | difference([1]) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'_AnsibleTaggedInt' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: '_AnsibleTaggedInt' object is not iterable"}
+...ignoring
+
+TASK [difference keeps bool plain] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: 'bool' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26         msg: "{{ big | difference([1]) }}"
+27       ignore_errors: true
+28     - name: difference keeps bool plain
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       ignore_errors: true
+28     - name: difference keeps bool plain
+29       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed.
+Origin: <WORK>/playbook.yml:30:14
+
+28     - name: difference keeps bool plain
+29       debug:
+30         msg: "{{ b | difference([1]) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'bool' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: 'bool' object is not iterable"}
+...ignoring
+
+TASK [difference keeps none plain] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: 'NoneType' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30         msg: "{{ b | difference([1]) }}"
+31       ignore_errors: true
+32     - name: difference keeps none plain
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32     - name: difference keeps none plain
+33       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed.
+Origin: <WORK>/playbook.yml:34:14
+
+32     - name: difference keeps none plain
+33       debug:
+34         msg: "{{ z | difference([1]) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'NoneType' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: 'NoneType' object is not iterable"}
+...ignoring
+
+TASK [difference keeps literal int plain] **************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: 'int' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34         msg: "{{ z | difference([1]) }}"
+35       ignore_errors: true
+36     - name: difference keeps literal int plain
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35       ignore_errors: true
+36     - name: difference keeps literal int plain
+37       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed.
+Origin: <WORK>/playbook.yml:38:14
+
+36     - name: difference keeps literal int plain
+37       debug:
+38         msg: "{{ 5 | difference([1]) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'int' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: 'int' object is not iterable"}
+...ignoring
+
+TASK [difference names tagged int right operand] *******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: argument of type '_AnsibleTaggedInt' is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38         msg: "{{ 5 | difference([1]) }}"
+39       ignore_errors: true
+40     - name: difference names tagged int right operand
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39       ignore_errors: true
+40     - name: difference names tagged int right operand
+41       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed.
+Origin: <WORK>/playbook.yml:42:14
+
+40     - name: difference names tagged int right operand
+41       debug:
+42         msg: "{{ [1] | difference(n) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+argument of type '_AnsibleTaggedInt' is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: argument of type '_AnsibleTaggedInt' is not iterable"}
+...ignoring
+
+TASK [intersect names tagged float right operand] ******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.intersect' failed: argument of type '_AnsibleTaggedFloat' is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42         msg: "{{ [1] | difference(n) }}"
+43       ignore_errors: true
+44     - name: intersect names tagged float right operand
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:45:7
+
+43       ignore_errors: true
+44     - name: intersect names tagged float right operand
+45       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.intersect' failed.
+Origin: <WORK>/playbook.yml:46:14
+
+44     - name: intersect names tagged float right operand
+45       debug:
+46         msg: "{{ [1] | intersect(f) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+argument of type '_AnsibleTaggedFloat' is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.intersect' failed: argument of type '_AnsibleTaggedFloat' is not iterable"}
+...ignoring
+
+TASK [union concatenation names tagged int right operand] **********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.union' failed: can only concatenate list (not "_AnsibleTaggedInt") to list
+
+Task failed.
+Origin: <WORK>/playbook.yml:48:7
+
+46         msg: "{{ [1] | intersect(f) }}"
+47       ignore_errors: true
+48     - name: union concatenation names tagged int right operand
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:49:7
+
+47       ignore_errors: true
+48     - name: union concatenation names tagged int right operand
+49       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.union' failed.
+Origin: <WORK>/playbook.yml:50:14
+
+48     - name: union concatenation names tagged int right operand
+49       debug:
+50         msg: "{{ [1] | union(n) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+can only concatenate list (not "_AnsibleTaggedInt") to list
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.union' failed: can only concatenate list (not \"_AnsibleTaggedInt\") to list"}
+...ignoring
+
+TASK [difference keeps literal right operand plain] ****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: argument of type 'int' is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:52:7
+
+50         msg: "{{ [1] | union(n) }}"
+51       ignore_errors: true
+52     - name: difference keeps literal right operand plain
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:53:7
+
+51       ignore_errors: true
+52     - name: difference keeps literal right operand plain
+53       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed.
+Origin: <WORK>/playbook.yml:54:14
+
+52     - name: difference keeps literal right operand plain
+53       debug:
+54         msg: "{{ [1] | difference(5) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+argument of type 'int' is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: argument of type 'int' is not iterable"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=11  
+
