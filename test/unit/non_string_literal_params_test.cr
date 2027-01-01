@@ -123,6 +123,19 @@ describe "non-string YAML literal param marker" do
     Krikri.non_string_native_scalar(Krikri::NON_STRING_PARAM_PREFIX + "89").try(&.as_i64).must_equal(89)
   end
 
+  it "treats a wide integer's bigint sentinel as a tagged int parameter" do
+    digits = "99999999999999999999999999"
+    sentinel = Krikri.bigint_sentinel(digits)
+    Krikri.non_string_native_scalar(sentinel).try(&.as_s).must_equal(sentinel)
+    marked = Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(sentinel).to_json
+    native = Krikri.non_string_native_scalar(marked)
+    native.try(&.as_s).must_equal(sentinel)
+    resolved = native || raise "expected a native scalar for the marked bigint"
+    Krikri.python_value_type_name(resolved).must_equal("_AnsibleTaggedInt")
+    Krikri.python_join_type_name(resolved).must_equal("int")
+    Krikri.python_str_scalar(resolved).must_equal(digits)
+  end
+
   it "renders Python str() spellings for non-integral floats in [1e15, 1e16)" do
     # Python keeps plain decimal up to 1e16; Crystal's to_s switches to
     # e-notation at 1e15 (repr(1234567890123456.7) == "1234567890123456.8").
