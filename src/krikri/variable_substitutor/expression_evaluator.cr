@@ -2000,19 +2000,19 @@ module Krikri
           end
           # A wide repeat count overflows CPython's index conversion before any repeat happens, in either
           # operand order (issue #3529, live-verified vs 2.21.6); `python_repeat` itself stays Int64-only.
-          if bigint_arith_operand?(b) && (a.raw.is_a?(String) || a.raw.is_a?(Array)) && !bigint_arith_operand?(a)
+          if bigint_arith_operand?(b) && sequence_operand?(a) && !bigint_arith_operand?(a)
             raise PlusMinusOperandError.new("cannot fit '_AnsibleTaggedInt' into an index-sized integer")
           end
-          if bigint_arith_operand?(a) && (b.raw.is_a?(String) || b.raw.is_a?(Array)) && !bigint_arith_operand?(b)
+          if bigint_arith_operand?(a) && sequence_operand?(b) && !bigint_arith_operand?(b)
             raise PlusMinusOperandError.new("cannot fit '_AnsibleTaggedInt' into an index-sized integer")
           end
           # A sequence operand repeated by a non-int (no repeat possible):
           # Python words this as the sequence-multiply TypeError, not the
           # generic unsupported-operand pair (`"a" * "b"`, `s * none`).
-          if a.raw.is_a?(String) || a.raw.is_a?(Array)
+          if sequence_operand?(a)
             raise PlusMinusOperandError.new("can't multiply sequence by non-int of type '#{python_type_name(b)}'")
           end
-          if b.raw.is_a?(String) || b.raw.is_a?(Array)
+          if sequence_operand?(b)
             raise PlusMinusOperandError.new("can't multiply sequence by non-int of type '#{python_type_name(a)}'")
           end
         when "**"
@@ -2081,7 +2081,7 @@ module Krikri
       MAX_REPEAT_ELEMENTS = 10_000_000
 
       private def python_repeat(value : JSON::Any, count : JSON::Any) : JSON::Any?
-        return nil unless value.raw.is_a?(String) || value.raw.is_a?(Array)
+        return nil unless sequence_operand?(value)
         times = python_repeat_count(count) || return nil
         if value.raw.is_a?(String)
           return JSON::Any.new(times <= 0 ? "" : value.as_s * times)
@@ -2221,7 +2221,9 @@ module Krikri
       end
 
       private def sequence_operand?(value : JSON::Any) : Bool
-        (value.raw.is_a?(String) && !bigint_arith_operand?(value)) || value.raw.is_a?(Array)
+        raw = value.raw
+        return false if raw == OMIT_SENTINEL || raw == UNDEFINED_MARKER_SENTINEL
+        (raw.is_a?(String) && !bigint_arith_operand?(value)) || raw.is_a?(Array)
       end
 
       # Crystal's BigInt#tdiv truncates toward zero; Python floors (issue #3529).
@@ -2454,16 +2456,11 @@ module Krikri
         value = resolve_plus_operand_recursive(expr)
         return value if value
 
-        # Strict +/- mode (only `+`/`-` pass strict: true;
-        # `~` and mult/div's operand fallback keep the lenient default):
-        # the `omit` keyword and a `none` literal resolve to their real
-        # values here so the combine-time strict check can see them as the
-        # operand classes Ansible fails on (an omit operand reaches
-        # the combine as OMIT_SENTINEL; NoneType as JSON null), instead of
-        # a plain-name lookup that can't see either and would report them
-        # as undefined.
+        # `omit` isn't a variable: resolve it to the sentinel in every
+        # operand position, not just strict +/- mode, so mult/div's
+        # fallback keeps `_OmitType` instead of losing it to `NoneType`.
+        return JSON::Any.new(OMIT_SENTINEL) if expr == "omit"
         if strict
-          return JSON::Any.new(OMIT_SENTINEL) if expr == "omit"
           return JSON::Any.new(nil) if expr == "none" || expr == "None"
         end
 

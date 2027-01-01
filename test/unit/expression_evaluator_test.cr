@@ -2967,6 +2967,35 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
         evaluator.evaluate("1 - omit")
       end
     end
+
+    it "formats omit with percent and keeps real multiply/power wordings" do
+      evaluator.evaluate("'%s' % omit").must_equal("<<Omit>>")
+      evaluator.evaluate("'%r' % omit").must_equal("<<Omit>>")
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "can't multiply sequence by non-int of type '_OmitType'") do
+        evaluator.evaluate("'ab' * omit")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "can't multiply sequence by non-int of type '_OmitType'") do
+        evaluator.evaluate("omit * 'ab'")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for ** or pow(): '_OmitType' and 'int'") do
+        evaluator.evaluate("omit ** 2")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for ** or pow(): 'int' and '_OmitType'") do
+        evaluator.evaluate("2 ** omit")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for *: '_OmitType' and 'int'") do
+        evaluator.evaluate("omit * 2")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for *: 'int' and '_OmitType'") do
+        evaluator.evaluate("2 * omit")
+      end
+    end
   end
 
   # issue #2512 (elan.opencast_repository): `'%02d' % (missing | int)` is

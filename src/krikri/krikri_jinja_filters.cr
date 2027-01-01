@@ -256,12 +256,9 @@ module KrikriJinja
       right_value = eval(expr.right)
       left = left_value.raw
       right = right_value.raw
-      if left.is_a?(HostObject) || right.is_a?(HostObject)
-        result = left.as?(HostObject).try(&.binary_op(expr.op, right_value, false)) ||
-                 right.as?(HostObject).try(&.binary_op(expr.op, left_value, true))
-        return result if result
-        raise operand_error(left, right, expr.op, expr.line)
-      end
+      # A string left operand owns `%`: CPython's str.__mod__ formats any
+      # object through str()/repr() before the right operand's hooks run, so
+      # host objects such as `omit` must not intercept it.
       fmt_left : String? = if left.is_a?(Markup)
         left.as(Markup).value
       elsif left.is_a?(String)
@@ -272,6 +269,12 @@ module KrikriJinja
         fmt_args = tuple_arg ? right.as(TupleValue).items : [right_value]
         formatted = KrikriJinja.py_format(f, fmt_args, tuple_arg, left.is_a?(Markup))
         return AnyValue.new(left.is_a?(Markup) ? Markup.new(formatted) : formatted)
+      end
+      if left.is_a?(HostObject) || right.is_a?(HostObject)
+        result = left.as?(HostObject).try(&.binary_op(expr.op, right_value, false)) ||
+                 right.as?(HostObject).try(&.binary_op(expr.op, left_value, true))
+        return result if result
+        raise operand_error(left, right, expr.op, expr.line)
       end
       if left.is_a?(Undefined) || right.is_a?(Undefined)
         offending = left.is_a?(Undefined) ? left : right.as(Undefined)
