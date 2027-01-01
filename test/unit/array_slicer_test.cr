@@ -92,4 +92,27 @@ describe Krikri::VariableSubstitutor::ArraySlicer do
     slicer = Krikri::VariableSubstitutor::ArraySlicer.new(v)
     slicer.slice("s").must_equal("undefined")
   end
+
+  it "parses Python int-literal bounds and steps, clamping huge values" do
+    v = Hash(String, JSON::Any).new
+    v["a"] = JSON.parse(%([1, 2, 3]))
+    slicer = Krikri::VariableSubstitutor::ArraySlicer.new(v)
+    slicer.slice("a[0x2:]").must_equal("[3]")
+    slicer.slice("a[0b1:0o3]").must_equal("[2,3]")
+    slicer.slice("a[1_0:]").must_equal("[]")
+    slicer.slice("a[10000000000000:]").must_equal("[]")
+    slicer.slice("a[::-10000000000000]").must_equal("[3]")
+    slicer.slice("a[::0x2]").must_equal("[1,3]")
+    slicer.slice("a[::10000000000000]").must_equal("[1]")
+  end
+
+  it "evaluates variable and arithmetic slice bounds" do
+    v = Hash(String, JSON::Any).new
+    v["a"] = JSON.parse(%([1, 2, 3]))
+    v["n"] = JSON.parse("2")
+    slicer = Krikri::VariableSubstitutor::ArraySlicer.new(v)
+    slicer.slice("a[n:]").must_equal("[3]")
+    slicer.slice("a[:n]").must_equal("[1,2]")
+    slicer.slice("a[1 + 1:]").must_equal("[3]")
+  end
 end
