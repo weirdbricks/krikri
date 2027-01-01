@@ -33,7 +33,8 @@ module Krikri
                            "cls", "indent", "separators", "default", "sort_keys",
                            "profile", "vault_to_text", "preprocess_unsafe"]
     TO_JSON = KrikriJinja::ArgValidation.signature(
-      "to_json", min: 1, max: 2, keywords: JSON_DUMPS_KEYWORDS,
+      "to_json", min: 1, max: 4, keywords: JSON_DUMPS_KEYWORDS,
+      pos: ["profile", "vault_to_text", "preprocess_unsafe"],
       keyword_owner: "JSONEncoder.__init__")
 
     ZIP         = KrikriJinja::ArgValidation.signature("zip", min: 1, max: nil)

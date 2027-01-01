@@ -1,0 +1,36 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: to_nice_json accepts to_json named parameters
+      debug:
+        msg:
+          - "{{ {'a': 1} | to_nice_json(profile='tagless') }}"
+          - "{{ {'a': 1} | to_nice_json(vault_to_text=true) }}"
+          - "{{ {'a': 1} | to_nice_json(preprocess_unsafe=true) }}"
+          - "{{ {'a': 1} | to_json(profile='tagless') }}"
+          - "{{ {'a': 1} | to_json(vault_to_text=true) }}"
+          - "{{ {'a': 1} | to_json(preprocess_unsafe=true) }}"
+
+    - name: profile and legacy options conflict
+      debug:
+        msg: "{{ {'a': 1} | to_nice_json(profile='tagless', vault_to_text=true) }}"
+      ignore_errors: true
+
+    - name: profile and preprocess_unsafe conflict
+      debug:
+        msg: "{{ {'a': 1} | to_json(profile='tagless', preprocess_unsafe=true) }}"
+      ignore_errors: true
+
+    - name: unknown profile
+      debug:
+        msg: "{{ {'a': 1} | to_nice_json(profile='bogus') }}"
+      ignore_errors: true
+
+    - name: non-string profile
+      debug:
+        msg: "{{ {'a': 1} | to_json(profile=1) }}"
+      ignore_errors: true
+
+    - name: falsy profile does not conflict
+      debug:
+        msg: "{{ {'a': 1} | to_nice_json(profile=none, vault_to_text=true) }}"

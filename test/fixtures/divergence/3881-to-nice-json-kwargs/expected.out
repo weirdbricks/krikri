@@ -1,0 +1,159 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [to_nice_json accepts to_json named parameters] ***************************
+ok: [localhost] => {
+    "msg": [
+        "{\n    \"a\": 1\n}",
+        "{\n    \"a\": 1\n}",
+        "{\n    \"a\": 1\n}",
+        "{\"a\": 1}",
+        "{\"a\": 1}",
+        "{\"a\": 1}"
+    ]
+}
+
+TASK [profile and legacy options conflict] *************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Only one of `vault_to_text` or `profile` can be specified.
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12           - "{{ {'a': 1} | to_json(preprocess_unsafe=true) }}"
+13
+14     - name: profile and legacy options conflict
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13
+14     - name: profile and legacy options conflict
+15       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Only one of `vault_to_text` or `profile` can be specified.
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: profile and legacy options conflict
+15       debug:
+16         msg: "{{ {'a': 1} | to_nice_json(profile='tagless', vault_to_text=true) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Only one of `vault_to_text` or `profile` can be specified."}
+...ignoring
+
+TASK [profile and preprocess_unsafe conflict] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Only one of `preprocess_unsafe` or `profile` can be specified.
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18
+19     - name: profile and preprocess_unsafe conflict
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18
+19     - name: profile and preprocess_unsafe conflict
+20       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Only one of `preprocess_unsafe` or `profile` can be specified.
+Origin: <WORK>/playbook.yml:21:14
+
+19     - name: profile and preprocess_unsafe conflict
+20       debug:
+21         msg: "{{ {'a': 1} | to_json(profile='tagless', preprocess_unsafe=true) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Only one of `preprocess_unsafe` or `profile` can be specified."}
+...ignoring
+
+TASK [unknown profile] *********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Unknown profile name 'bogus'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23
+24     - name: unknown profile
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23
+24     - name: unknown profile
+25       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Unknown profile name 'bogus'.
+Origin: <WORK>/playbook.yml:26:14
+
+24     - name: unknown profile
+25       debug:
+26         msg: "{{ {'a': 1} | to_nice_json(profile='bogus') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_json' failed: Unknown profile name 'bogus'."}
+...ignoring
+
+TASK [non-string profile] ******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Name is <class 'int'> instead of <class 'str'> or <class 'module'>.
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       ignore_errors: true
+28
+29     - name: non-string profile
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28
+29     - name: non-string profile
+30       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Name is <class 'int'> instead of <class 'str'> or <class 'module'>.
+Origin: <WORK>/playbook.yml:31:14
+
+29     - name: non-string profile
+30       debug:
+31         msg: "{{ {'a': 1} | to_json(profile=1) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Name is <class 'int'> instead of <class 'str'> or <class 'module'>."}
+...ignoring
+
+TASK [falsy profile does not conflict] *****************************************
+ok: [localhost] => {
+    "msg": "{\n    \"a\": 1\n}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
