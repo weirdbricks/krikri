@@ -1,0 +1,17 @@
+---
+# #3944: root rejects NaN where CPython propagates it.
+#
+# math.sqrt(nan) and math.pow(4.0, nan) return nan; krikri's domain check
+# treated every NaN result as a math domain error.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    nan: "{{ 'NaN' | from_json }}"
+  tasks:
+    - name: root nan default
+      ansible.builtin.debug:
+        msg: "{{ nan | root }}"
+    - name: root nan base
+      ansible.builtin.debug:
+        msg: "{{ 4 | root(nan) }}"
