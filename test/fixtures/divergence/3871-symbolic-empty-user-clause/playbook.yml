@@ -1,0 +1,8 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: assemble a file with a permission-only symbolic mode
+      assemble:
+        src: "{{ playbook_dir }}/parts"
+        dest: "{{ playbook_dir }}/assembled.txt"
+        mode: "+x"

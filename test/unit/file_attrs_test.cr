@@ -67,4 +67,16 @@ describe Krikri::PluginHelpers::FileAttrs do
     Krikri::PluginHelpers::FileAttrs.lookup_failure?("chgrp failed").must_equal(false)
     Krikri::PluginHelpers::FileAttrs.lookup_failure_name("chown failed").must_be_nil
   end
+
+  it "accepts symbolic clauses with no explicit user list" do
+    # Real basic.py splits on the operator without dropping the empty leading
+    # section, so "+x"/"-w"/"=rw" mean the implicit all-users scope.
+    {"+x", "-w", "=rw", "+rwX", "u+x", "a+x", "g=u", ",+x"}.each do |mode|
+      Krikri::PluginHelpers::FileAttrs.invalid_symbolic_clause(mode).must_be_nil(mode)
+    end
+    Krikri::PluginHelpers::FileAttrs.invalid_symbolic_clause("x+r").must_equal("x+r")
+    Krikri::PluginHelpers::FileAttrs.invalid_symbolic_clause("+z").must_equal("+z")
+    Krikri::PluginHelpers::FileAttrs.invalid_symbolic_clause("u+x,w+x")
+      .must_equal("w+x")
+  end
 end
