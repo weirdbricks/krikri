@@ -4753,6 +4753,10 @@ module Krikri
         # run to run (issue #3668). JSON::Any(0)/false/"" are truthy objects
         # in Crystal, so the raw value's Python truthiness decides.
         rng : PyRandom? = nil
+        # CPython's Random(list/dict) raises TypeError (unhashable) and real's
+        # randomize_list swallows it, so a truthy list/dict seed leaves the
+        # list in its original order rather than shuffling it.
+        skip_shuffle = false
         if (s = seed)
           case raw_seed = s.raw
           when Nil
@@ -4772,14 +4776,16 @@ module Krikri
           when String
             rng = PyRandom.new(py_str(s)) unless raw_seed.empty?
           when Array
-            rng = PyRandom.new(py_str(s)) unless raw_seed.empty?
+            skip_shuffle = !raw_seed.empty?
           when Hash
-            rng = PyRandom.new(py_str(s)) unless raw_seed.empty?
+            skip_shuffle = !raw_seed.empty?
           else
             rng = PyRandom.new(py_str(s))
           end
         end
-        if rng
+        if skip_shuffle
+          JSON::Any.new(items)
+        elsif rng
           (items.size - 1).downto(1) do |i|
             j = rng.randbelow(i + 1)
             items[i], items[j] = items[j], items[i]
