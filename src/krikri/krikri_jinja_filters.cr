@@ -4433,10 +4433,19 @@ module Krikri
         KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, _ctx|
           begin
             other, other_tagged = set_filter_other(filter_name, args, kwargs)
-            left = VariableSubstitutor::FilterCore.set_operand_items(
-              filter_name, jsonify_deferred(value), true, value.ansible_tagged?)
-            right = VariableSubstitutor::FilterCore.set_operand_items(
-              filter_name, other, false, other_tagged)
+            left_value = jsonify_deferred(value)
+            left_tagged = value.ansible_tagged?
+            left, right = if filter_name == "union"
+                            VariableSubstitutor::FilterCore.union_operand_items(
+                              left_value, other, left_tagged, other_tagged)
+                          else
+                            {
+                              VariableSubstitutor::FilterCore.set_operand_items(
+                                left_value, true, left_tagged),
+                              VariableSubstitutor::FilterCore.set_operand_items(
+                                other, false, other_tagged),
+                            }
+                          end
             result = case filter_name
                      when "union"      then VariableSubstitutor::FilterCore.union(left, right)
                      when "intersect"  then VariableSubstitutor::FilterCore.intersect(left, right)
