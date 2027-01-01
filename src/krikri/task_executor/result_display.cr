@@ -1070,6 +1070,25 @@ module Krikri
       end
     end
 
+    # ConfigManager reports a deprecated config definition the moment a
+    # non-default value is read (base.yml's DEFAULT_MANAGED_STR: deprecated
+    # in 2.23), so rendering a template with ansible_managed undefined
+    # prints this block only when ansible.cfg overrides the setting.
+    DEFAULT_MANAGED_STR_DEPRECATION_LINES = [
+      "[DEPRECATION WARNING]: DEFAULT_MANAGED_STR option. Reason: The `ansible_managed` variable can be set just like any other variable, or a different variable can be used.",
+      "Alternatives: Set the `ansible_managed` variable, or use any custom variable in templates. This feature will be removed from ansible-core version 2.23.",
+      "",
+    ]
+
+    @@default_managed_str_deprecation_texts = Set(String).new
+
+    def self.emit_default_managed_str_deprecation : Nil
+      lines = DEFAULT_MANAGED_STR_DEPRECATION_LINES.map { |line| line.colorize(:light_magenta).to_s }
+      key = lines.join("\n")
+      return if hold_task_deprecation(@@default_managed_str_deprecation_texts, key, lines)
+      emit_or_defer_deprecation(@@default_managed_str_deprecation_texts, key, lines)
+    end
+
     # The bare-string `ignore_files:` deprecation (include_vars.py's
     # _set_dir_defaults): the console line, then - real passes the argument
     # VALUE as display.deprecated's `obj` - the value token's own Source

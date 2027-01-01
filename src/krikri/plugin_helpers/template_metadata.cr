@@ -2,6 +2,8 @@ require "json"
 require "c/pwd"
 require "c/sys/stat"
 require "c/unistd"
+require "../ansible_config"
+require "../task_executor/result_display"
 
 module Krikri
   module PluginHelpers
@@ -10,6 +12,17 @@ module Krikri
     # One generator keeps the action plugin and the lookup plugin from
     # drifting on the magic-var set (issue #3744).
     module TemplateMetadata
+      DEFAULT_MANAGED_STR = "Ansible managed"
+
+      # ansible-core substitutes these three names into the configured
+      # DEFAULT_MANAGED_STR with str.format before strftime, then marks the
+      # result trusted-as-template so the metadata variables render.
+      MANAGED_FIELDS = {
+        "host" => "{{ template_host }}",
+        "uid"  => "{{ template_uid }}",
+        "file" => "{{ template_path }}",
+      }
+
       # Metadata for one template source file, matching ansible-core's
       # generate_ansible_template_vars: path is the src/term AS GIVEN,
       # fullpath its absolute path, host uname()[1], uid the passwd name (or
@@ -72,10 +85,64 @@ module Krikri
           mtime = File.info(fullpath).modification_time.in(Time::Location.local)
         rescue
         end
-        managed = include_ansible_managed ? "Ansible managed" : nil
+        host = System.hostname
+        uid_json = uid_value(uid)
+        managed = if include_ansible_managed
+                    configured = AnsibleConfig.get("defaults", "ansible_managed")
+                    ResultDisplay.emit_default_managed_str_deprecation if configured
+                    build_ansible_managed(configured || DEFAULT_MANAGED_STR, path, host, uid_json, mtime)
+                  end
         destpath = dest_path ? JSON::Any.new(dest_path) : JSON::Any.new(nil)
-        Metadata.new(path, fullpath, System.hostname, uid_value(uid),
+        Metadata.new(path, fullpath, host, uid_json,
           destpath, mtime, Time.local, managed)
+      end
+
+      # Python's str.format over the three named fields ansible offers,
+      # including `{{`/`}}` escaping; then platform strftime at the source
+      # file's mtime; then the trusted-as-template metadata references.
+      private def self.build_ansible_managed(template : String, path : String, host : String,
+                                             uid : JSON::Any, mtime : Time?) : String
+        formatted = format_managed_template(template)
+        stamped = (mtime || Time.local).to_s(formatted)
+        stamped
+          .gsub("{{ template_host }}") { host }
+          .gsub("{{ template_uid }}") { uid.raw.to_s }
+          .gsub("{{ template_path }}") { path }
+      end
+
+      private def self.format_managed_template(template : String) : String
+        String.build do |io|
+          chars = template.chars
+          i = 0
+          while i < chars.size
+            char = chars[i]
+            if char == '{'
+              if i + 1 < chars.size && chars[i + 1] == '{'
+                io << '{'
+                i += 2
+                next
+              end
+              close = chars.index('}', i + 1)
+              raise KeyError.new("unknown DEFAULT_MANAGED_STR field") unless close
+              field = chars[(i + 1)...close].join
+              field = field.split('!', 2).first.split(':', 2).first
+              value = MANAGED_FIELDS[field]?
+              raise KeyError.new("unknown DEFAULT_MANAGED_STR field") unless value
+              io << value
+              i = close + 1
+            elsif char == '}'
+              if i + 1 < chars.size && chars[i + 1] == '}'
+                io << '}'
+                i += 2
+              else
+                raise ArgumentError.new("invalid DEFAULT_MANAGED_STR format")
+              end
+            else
+              io << char
+              i += 1
+            end
+          end
+        end
       end
 
       private def self.uid_value(uid : LibC::UidT) : JSON::Any

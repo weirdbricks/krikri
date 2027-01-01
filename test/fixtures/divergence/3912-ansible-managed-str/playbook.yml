@@ -1,0 +1,21 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: touch template to a fixed mtime
+      file:
+        path: managed.j2
+        state: touch
+        modification_time: '202601010000.00'
+        access_time: preserve
+    - name: render managed template
+      template:
+        src: managed.j2
+        dest: out.txt
+    - name: show rendered output
+      slurp:
+        src: out.txt
+      register: rendered
+    - name: debug
+      debug:
+        msg: "{{ rendered.content | b64decode }}"
