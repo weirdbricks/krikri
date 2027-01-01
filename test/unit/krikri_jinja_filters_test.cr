@@ -219,6 +219,32 @@ describe Krikri::KrikriJinjaFilters do
     )
   end
 
+  # issue #3882: CPython's sum() starts from the start value itself, so a
+  # bool start fails as 'bool' until the first addition turns it into int,
+  # while a float start or item flips the left operand to 'float'.
+  it "names a bool sum start as bool until an addition changes its type" do
+    ["{{ [{}] | sum(start=true) }}", "{{ [{}] | sum(start=false) }}"].each do |source|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(source) }
+      ex.raw_message.must_equal(
+        "The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'bool' and '_AnsibleLazyTemplateDict'"
+      )
+    end
+    ["{{ [1, {}] | sum(start=true) }}",
+     "{{ [true, {}] | sum(start=true) }}",
+     "{{ [true, {}] | sum }}"].each do |source|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(source) }
+      ex.raw_message.must_equal(
+        "The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'int' and '_AnsibleLazyTemplateDict'"
+      )
+    end
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ [1.5, {}] | sum(start=true) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: 'float' and '_AnsibleLazyTemplateDict'"
+    )
+  end
+
   # Issue #3819: Jinja's prepare_map enters the attribute branch only
   # when no positional filter argument was supplied (`if not args and
   # "attribute" in kwargs`). With a positional filter argument, the
