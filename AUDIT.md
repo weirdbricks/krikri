@@ -77,9 +77,11 @@ Stdlib-only Crystal, built by `./build.sh`; no compile lock at run time.
 - `audit [N] [--auto] [--kind K] [--model M] [--log-file FILE] [--dry-run]` — launch one
   audit-sweep batch through `crush run --yolo` (default 12 units, model
   `neuralwatt/mimo-v2.6-pro-flex`, medium reasoning effort), passing the skill
-  prompt and printing each target as `Auditing <path> ...` plus `Log: <path>`,
-  then `Audit Complete - created X issues`. By default the log path mirrors the
-  unit under `.crush/logs/audit/<path>.log` (batch log for multiple units);
+  prompt. While the batch runs it polls the ledger and prints one timestamped
+  line per unit as it is marked (`[HH:MM:SS] [ 1/12] findings <path> - 2 issues
+  (#N, #M)`), a heartbeat every 5 quiet minutes, and a final
+  `Audit Complete - X/Y units, Z issues total`. By default the log path mirrors
+  the unit under `.crush/logs/audit/<path>.log` (batch log for multiple units);
   `--log-file` overrides it, and `--dry-run` prints the command without running it.
 
 `bin/audit_argspec_gaps [--json]` ranks plugins by documented options from

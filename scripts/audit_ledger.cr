@@ -21,6 +21,7 @@ require "digest/sha256"
 require "file_utils"
 require "json"
 require "option_parser"
+require "time"
 
 module AuditLedger
   LEDGER_NAME = "audit_ledger.tsv"
@@ -55,6 +56,10 @@ module AuditLedger
   LIVE_CASES          = "test/fixtures/divergence/live/cases.txt"
   DEFAULT_AUDIT_MODEL = "neuralwatt/mimo-v2.6-pro-flex"
   AUTO_AUDIT_COUNT    = 10
+  # While an audit batch runs, the ledger is re-read this often to report
+  # per-unit progress; a quiet batch heartbeats every HEARTBEAT seconds.
+  AUDIT_POLL_SECONDS      =  10
+  AUDIT_HEARTBEAT_SECONDS = 300
 
   record Unit, path : String, kind : String, group : String
   record LiveRow, key : String, line : String
@@ -408,7 +413,11 @@ module AuditLedger
     end
     path = ledger_path(root)
     return if File.exists?(path) && File.read(path) == content
-    File.write(path, content)
+    # Write-then-rename so concurrent readers (the audit progress poller)
+    # never see a half-written ledger.
+    tmp = "#{path}.tmp.#{Process.pid}"
+    File.write(tmp, content)
+    File.rename(tmp, path)
   end
 
   def normalize_issue_list(value : String) : String
@@ -913,15 +922,68 @@ module AuditLedger
     issues
   end
 
-  private def finish_audit(root : String, before : Set(String), status : Int32) : Int32
-    created = (ledger_issue_set(root) - before).size
-    if status == 0
-      puts "Audit Complete - created #{created} issues"
-    else
-      puts "Audit Incomplete (exit #{status}) - created #{created} issues"
+  private def audit_stamp : String
+    Time.local.to_s("[%H:%M:%S]")
+  end
+
+  private def audit_parse_issues(value : String) : Set(String)
+    issues = Set(String).new
+    return issues if value == "-"
+    value.split(',').each do |item|
+      cleaned = item.strip
+      issues << cleaned unless cleaned.empty? || cleaned == "-"
     end
-    STDOUT.flush
-    status
+    issues
+  end
+
+  private def audit_issue_phrase(created : Set(String)) : String
+    plural = created.size == 1 ? "issue" : "issues"
+    "#{created.size} #{plural} (#{created.to_a.sort.join(", ")})"
+  end
+
+  private def audit_result_text(row : Row, before : Set(String)) : String
+    created = audit_parse_issues(row.issues) - before
+    case row.status
+    when "findings"
+      created.empty? ? "- findings" : "- #{audit_issue_phrase(created)}"
+    when "skipped"
+      note = row.notes
+      if note == "-" || note.empty?
+        "- skipped"
+      else
+        note = "#{note[0, 77]}..." if note.size > 80
+        "- skipped: #{note}"
+      end
+    else
+      created.empty? ? "- clean" : "- #{audit_issue_phrase(created)}"
+    end
+  end
+
+  # Prints one timestamped line per picked row whose ledger status has moved
+  # off pending/stale since the batch started; returns how many it reported.
+  private def audit_report_progress(picked : Array(Row), rows : Array(Row),
+                                    before_by_path : Hash(String, Set(String)),
+                                    printed : Set(String), counter_width : Int32) : Int32
+    by_path = {} of String => Row
+    rows.each { |row| by_path[row.path] = row }
+    reported = 0
+    picked.each do |row|
+      next if printed.includes?(row.path)
+      current = by_path[row.path]? || by_path[row.path.chomp("/")]?
+      next unless current
+      next if current.status == "pending" || current.status == "stale"
+      printed << row.path
+      reported += 1
+      index = printed.size.to_s.rjust(counter_width)
+      before = before_by_path[row.path]? || Set(String).new
+      puts "#{audit_stamp} [#{index}/#{picked.size}] #{current.status.ljust(9)} #{row.path} #{audit_result_text(current, before)}"
+      STDOUT.flush
+    end
+    reported
+  end
+
+  private def audit_log_size(log_path : String) : Int64
+    File.exists?(log_path) ? File.size(log_path) : 0_i64
   end
 
   private def validate_audit(count : Int32, kind_filter : String?) : Bool
@@ -981,17 +1043,107 @@ module AuditLedger
       puts "crush #{args.map { |arg| arg.includes?(' ') ? arg.inspect : arg }.join(' ')}"
       return 0
     end
-    picked.each { |row| puts "Auditing #{row.path} ..." }
-    puts "Log: #{audit_log_path(root, log_file)}"
-    STDOUT.flush
-    before_issues = ledger_issue_set(root)
-    status = begin
-      Process.run("crush", args, chdir: root).exit_code
-    rescue ex : File::NotFoundError
-      STDERR.puts "audit_ledger: cannot run crush (not found in PATH): #{ex.message}"
+    unless Process.find_executable("crush")
+      STDERR.puts "audit_ledger: cannot run crush (not found in PATH)"
       return 2
     end
-    finish_audit(root, before_issues, status)
+    log_path = audit_log_path(root, log_file)
+    puts "Batch: #{picked.size} units. Log: #{log_path}"
+    STDOUT.flush
+    run_audit_batch(root, args, picked, log_path)
+  end
+
+  private def audit_spawn_crush(args : Array(String), root : String) : Channel(Int32)
+    status_channel = Channel(Int32).new
+    spawn do
+      status_channel.send(
+        begin
+          Process.run("crush", args, chdir: root).exit_code
+        rescue ex
+          STDERR.puts "audit_ledger: crush run failed: #{ex.message}"
+          2
+        end
+      )
+    end
+    status_channel
+  end
+
+  private def audit_spawn_ticker : Channel(Nil)
+    tick_channel = Channel(Nil).new
+    spawn do
+      loop do
+        sleep AUDIT_POLL_SECONDS.seconds
+        tick_channel.send(nil)
+      end
+    end
+    tick_channel
+  end
+
+  private def audit_heartbeat_due?(now : Time, last_progress : Time,
+                                   last_heartbeat : Time, done : Int32, total : Int32) : Bool
+    done < total &&
+      now - last_progress >= AUDIT_HEARTBEAT_SECONDS.seconds &&
+      now - last_heartbeat >= AUDIT_HEARTBEAT_SECONDS.seconds
+  end
+
+  private def audit_print_heartbeat(now : Time, started : Time, last_progress : Time,
+                                    log_path : String, log_size_at_progress : Int64,
+                                    done : Int32, total : Int32) : Nil
+    idle_min = ((now - last_progress).total_seconds / 60).to_i
+    elapsed_min = ((now - started).total_seconds / 60).to_i
+    log_state = audit_log_size(log_path) > log_size_at_progress ? "log still growing" : "log quiet"
+    puts "#{audit_stamp} (no change for #{idle_min}m - #{done}/#{total} done, #{elapsed_min}m elapsed, #{log_state})"
+    STDOUT.flush
+  end
+
+  private def run_audit_batch(root : String, args : Array(String), picked : Array(Row), log_path : String) : Int32
+    total = picked.size
+    before_issues = ledger_issue_set(root)
+    before_by_path = {} of String => Set(String)
+    picked.each { |row| before_by_path[row.path] = audit_parse_issues(row.issues) }
+    counter_width = total.to_s.size
+    printed = Set(String).new
+
+    status_channel = audit_spawn_crush(args, root)
+    tick_channel = audit_spawn_ticker
+
+    started = Time.local
+    last_progress = started
+    last_heartbeat = started
+    log_size_at_progress = audit_log_size(log_path)
+    status = 0
+    loop do
+      select
+      when code = status_channel.receive
+        status = code
+        break
+      when tick_channel.receive
+        now = Time.local
+        rows, errors = read_ledger(root)
+        next unless errors.empty?
+        if audit_report_progress(picked, rows, before_by_path, printed, counter_width) > 0
+          last_progress = now
+          log_size_at_progress = audit_log_size(log_path)
+        end
+        if audit_heartbeat_due?(now, last_progress, last_heartbeat, printed.size, total)
+          audit_print_heartbeat(now, started, last_progress, log_path, log_size_at_progress, printed.size, total)
+          last_heartbeat = now
+        end
+      end
+    end
+
+    rows, errors = read_ledger(root)
+    audit_report_progress(picked, rows, before_by_path, printed, counter_width) if errors.empty?
+    created = (ledger_issue_set(root) - before_issues).size
+    unit_word = printed.size == 1 ? "unit" : "units"
+    issue_word = created == 1 ? "issue" : "issues"
+    if status == 0
+      puts "Audit Complete - #{printed.size}/#{total} #{unit_word}, #{created} #{issue_word} total"
+    else
+      puts "Audit Incomplete (exit #{status}) - #{printed.size}/#{total} #{unit_word}, #{created} #{issue_word} total"
+    end
+    STDOUT.flush
+    status
   end
 
   def main(argv : Array(String)) : Int32

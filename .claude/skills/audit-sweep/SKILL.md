@@ -83,14 +83,21 @@ One issue per confirmed root cause — never an umbrella:
 
 ## 5. Mark the ledger and commit
 
+Mark each row as soon as its unit is confirmed — never defer all marking to
+the end of the batch: `bin/audit_ledger audit` polls the ledger while the
+batch runs and reports one line per unit, so deferred marking makes a healthy
+run look hung.
+
 ```bash
 bin/audit_ledger --mark <path> --status audited --note 'clean: ...'
 bin/audit_ledger --mark <path> --status findings --issues '#N' --note '...'
-bin/audit_ledger --sync        # only if any new files appeared
-bin/audit_ledger --check
 ```
 
-Mark every row from the batch (`audited`, `findings`, or `skipped` with the
-reason in `notes`; a row for a deliberate limit is `skipped` + a
-`KNOWN_MISSING.md` entry, not an issue). Commit the ledger with one commit per
-batch. Do not fix anything in the same commit.
+Statuses are `audited`, `findings` (with the issue), or `skipped` with the
+reason in `notes` (a row for a deliberate limit is `skipped` + a
+`KNOWN_MISSING.md` entry, not an issue). A root cause confirmed across several
+rows marks every sharing row with the same issue number.
+
+When the whole batch is marked, run `bin/audit_ledger --sync` (only if any new
+files appeared) and `bin/audit_ledger --check`, then commit the ledger with one
+commit per batch. Do not fix anything in the same commit.
