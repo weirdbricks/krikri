@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ \"http://[it's]/\" | urlsplit('hostname') }}"
+      ignore_errors: true
+
+    - debug:
+        msg: "{{ \"http://host:a'b/\" | urlsplit('port') }}"
+      ignore_errors: true

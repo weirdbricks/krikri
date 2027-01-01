@@ -2529,6 +2529,7 @@ test/fixtures/divergence/3895-set-operand-tagged-names/	divergence-case	corpus:3
 test/fixtures/divergence/3896-log-bigint-rounding/	divergence-case	corpus:3896-log-bigint-rounding	pending	-	-	-	-	-
 test/fixtures/divergence/3897-pow-inf-operand/	divergence-case	corpus:3897-pow-inf-operand	pending	-	-	-	-	-
 test/fixtures/divergence/3898-log-pow-nan/	divergence-case	corpus:3898-log-pow-nan	pending	-	-	-	-	-
+test/fixtures/divergence/3900-urlsplit-repr-quoting/	divergence-case	corpus:3900-urlsplit-repr-quoting	pending	-	-	-	-	-
 test/fixtures/divergence/3901-rekey-bool-int-collision/	divergence-case	corpus:3901-rekey-bool-int-collision	pending	-	-	-	-	-
 test/fixtures/divergence/3906-slice-key-colon/	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
@@ -4650,6 +4651,7 @@ test/integration/divergence_cases/3895-set-operand-tagged-names.cr	divergence-ca
 test/integration/divergence_cases/3896-log-bigint-rounding.cr	divergence-case	corpus:3896-log-bigint-rounding	pending	-	-	-	-	-
 test/integration/divergence_cases/3897-pow-inf-operand.cr	divergence-case	corpus:3897-pow-inf-operand	pending	-	-	-	-	-
 test/integration/divergence_cases/3898-log-pow-nan.cr	divergence-case	corpus:3898-log-pow-nan	pending	-	-	-	-	-
+test/integration/divergence_cases/3900-urlsplit-repr-quoting.cr	divergence-case	corpus:3900-urlsplit-repr-quoting	pending	-	-	-	-	-
 test/integration/divergence_cases/3901-rekey-bool-int-collision.cr	divergence-case	corpus:3901-rekey-bool-int-collision	pending	-	-	-	-	-
 test/integration/divergence_cases/3906-slice-key-colon.cr	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-

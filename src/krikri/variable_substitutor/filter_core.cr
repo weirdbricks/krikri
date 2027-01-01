@@ -809,7 +809,7 @@ module Krikri
           raise ArgumentError.new("An IPv4 address cannot be in brackets")
         end
         unless url_host_ipv6?(hostname)
-          raise ArgumentError.new("'#{hostname}' does not appear to be an IPv4 or IPv6 address")
+          raise ArgumentError.new("#{PythonRepr.string(hostname)} does not appear to be an IPv4 or IPv6 address")
         end
       end
 
@@ -970,7 +970,7 @@ module Krikri
         # whitespace is a cast failure while only digit strings reach the
         # range check (arbitrary precision, so huge digits are out of range).
         unless text.each_char.all? { |char| char.ascii_number? }
-          raise ArgumentError.new("Port could not be cast to integer value as '#{text}'")
+          raise ArgumentError.new("Port could not be cast to integer value as #{PythonRepr.string(text)}")
         end
         significant = text.lstrip('0')
         return 0_i64 if significant.empty?
