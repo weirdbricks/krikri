@@ -1,0 +1,14 @@
+# #3908: lookup failure in the indexed-lookup engine fallback.
+#
+# `d['l'].copy()` stops the hand-rolled walk before it reaches the lookup,
+# so the bracket expression falls through to the Jinja engine; the lookup
+# failure must fail the task, not become an undefined value.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d: {l: [1, 2]}
+  tasks:
+    - name: lookup failure in a chained index
+      debug:
+        msg: "{{ d['l'].copy()[q('file', '/nonexistent-3908')] }}"

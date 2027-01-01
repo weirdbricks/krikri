@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [lookup failure in a chained index] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3908': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10     d: {l: [1, 2]}
+11   tasks:
+12     - name: lookup failure in a chained index
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11   tasks:
+12     - name: lookup failure in a chained index
+13       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3908': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:14:14
+
+12     - name: lookup failure in a chained index
+13       debug:
+14         msg: "{{ d['l'].copy()[q('file', '/nonexistent-3908')] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3908': File not found. Use -vvvvv to see paths searched."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

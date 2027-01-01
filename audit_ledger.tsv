@@ -630,7 +630,7 @@ src/krikri/variable_substitutor/omit_value.cr	engine	engine:variable_substitutor
 src/krikri/variable_substitutor/quote_scan_state.cr	engine	engine:variable_substitutor	audited	0.9.4485	adb908bd27a	586dfcf18e2bcee37fa5ac84d4025b2953525ec4ffc56039dc8fe93ce3392604	-	clean: re-verified; escape rule matches jinja2 lexer
 src/krikri/variable_substitutor/templated_origin_span.cr	engine	engine:variable_substitutor	audited	0.9.4485	adb908bd27a	aa8c6cbae1c67d030173a3e067fe3496bd4482efcbc46f4f360c1c7f73fd99c9	-	clean: re-verified
 src/krikri/variable_substitutor/undefined.cr	engine	engine:variable_substitutor	audited	0.9.4485	adb908bd27a	8ffd0791ee4b357f7c2efbaca4f68ef6038765c1214bf83f50a8651ca2f1ae02	-	clean: re-verified
-src/krikri/variable_substitutor/variable_lookup.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	023ac735330b4881c523cc0d2784de562e14cce60b79663cd2d60cabce6c28bd	#3907,#3908	drifting duplicate side-effect guard (shared root-cause site); bare rescue swallows lookup failures
+src/krikri/variable_substitutor/variable_lookup.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	023ac735330b4881c523cc0d2784de562e14cce60b79663cd2d60cabce6c28bd	#3907,#3908	drifting duplicate side-effect guard (shared root-cause site); bare rescue swallows lookup failures
 src/krikri/vars_prompt.cr	engine	-	pending	-	-	-	-	-
 src/krikri/vault.cr	engine	-	pending	-	-	-	-	-
 src/krikri/vault_cli.cr	engine	-	pending	-	-	-	-	-
@@ -2534,6 +2534,7 @@ test/fixtures/divergence/3901-rekey-bool-int-collision/	divergence-case	corpus:3
 test/fixtures/divergence/3903-chain-dict-membership/	divergence-case	corpus:3903-chain-dict-membership	pending	-	-	-	-	-
 test/fixtures/divergence/3905-slice-literal-bounds/	divergence-case	corpus:3905-slice-literal-bounds	pending	-	-	-	-	-
 test/fixtures/divergence/3906-slice-key-colon/	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
+test/fixtures/divergence/3908-indexed-lookup-rescue/	divergence-case	corpus:3908-indexed-lookup-rescue	pending	-	-	-	-	-
 test/fixtures/divergence/3909-template-option-order/	divergence-case	corpus:3909-template-option-order	pending	-	-	-	-	-
 test/fixtures/divergence/3910-template-empty-dest-order/	divergence-case	corpus:3910-template-empty-dest-order	pending	-	-	-	-	-
 test/fixtures/divergence/3911-template-internal-params/	divergence-case	corpus:3911-template-internal-params	pending	-	-	-	-	-
@@ -4663,6 +4664,7 @@ test/integration/divergence_cases/3901-rekey-bool-int-collision.cr	divergence-ca
 test/integration/divergence_cases/3903-chain-dict-membership.cr	divergence-case	corpus:3903-chain-dict-membership	pending	-	-	-	-	-
 test/integration/divergence_cases/3905-slice-literal-bounds.cr	divergence-case	corpus:3905-slice-literal-bounds	pending	-	-	-	-	-
 test/integration/divergence_cases/3906-slice-key-colon.cr	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
+test/integration/divergence_cases/3908-indexed-lookup-rescue.cr	divergence-case	corpus:3908-indexed-lookup-rescue	pending	-	-	-	-	-
 test/integration/divergence_cases/3909-template-option-order.cr	divergence-case	corpus:3909-template-option-order	pending	-	-	-	-	-
 test/integration/divergence_cases/3910-template-empty-dest-order.cr	divergence-case	corpus:3910-template-empty-dest-order	pending	-	-	-	-	-
 test/integration/divergence_cases/3911-template-internal-params.cr	divergence-case	corpus:3911-template-internal-params	pending	-	-	-	-	-

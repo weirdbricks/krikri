@@ -936,14 +936,20 @@ module Krikri
       end
 
       # The engine's answer for a bracket expression the hand-rolled walk
-      # missed on a hash (see #resolve_indexed). Side-effecting lookups are
-      # never re-run here; only an engine ValueError/TemplateError is kept
-      # lenient (nil), while a plugin failure propagates.
+      # missed on a hash (see #resolve_indexed). An engine ValueError or
+      # TemplateError stays lenient (nil), while a plugin failure propagates:
+      # real ansible fails the task rather than demoting the lookup to
+      # undefined when a lookup runs in a chain the walk could not finish
+      # (issue #3908).
       private def engine_indexed_lookup(expr : String) : JSON::Any?
-        return nil if expr.includes?("lookup(") || expr.includes?("query(")
         JinjaRenderer.new(@vars).evaluate_value!(expr)
-      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError
         raise e
+      rescue e : KrikriJinja::TemplateError
+        if detail = Krikri::LookupPluginError.executed_detail(e.message)
+          raise Krikri::LookupPluginError.from_engine_error(detail)
+        end
+        nil
       rescue
         nil
       end
