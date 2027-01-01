@@ -1,0 +1,107 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() takes 2 positional arguments but 3 were given
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5     - debug:
+6         msg: "{{ [1, 2] is contains(value=1) }}"
+7     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() takes 2 positional arguments but 3 were given
+Origin: <WORK>/playbook.yml:8:14
+
+6         msg: "{{ [1, 2] is contains(value=1) }}"
+7     - debug:
+8         msg: "{{ [1] is contains(1, 2) }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() takes 2 positional arguments but 3 were given"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() got an unexpected keyword argument 'foo'
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8         msg: "{{ [1] is contains(1, 2) }}"
+ 9       ignore_errors: true
+10     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() got an unexpected keyword argument 'foo'
+Origin: <WORK>/playbook.yml:11:14
+
+ 9       ignore_errors: true
+10     - debug:
+11         msg: "{{ [1] is contains(foo=1) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() got an unexpected keyword argument 'foo'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() got multiple values for argument 'value'
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11         msg: "{{ [1] is contains(foo=1) }}"
+12       ignore_errors: true
+13     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() got multiple values for argument 'value'
+Origin: <WORK>/playbook.yml:14:14
+
+12       ignore_errors: true
+13     - debug:
+14         msg: "{{ [1] is contains(1, value=1) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() got multiple values for argument 'value'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() got multiple values for argument 'seq'
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14         msg: "{{ [1] is contains(1, value=1) }}"
+15       ignore_errors: true
+16     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() got multiple values for argument 'seq'
+Origin: <WORK>/playbook.yml:17:14
+
+15       ignore_errors: true
+16     - debug:
+17         msg: "{{ [1] is contains(seq=1) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.contains' failed: contains() got multiple values for argument 'seq'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
