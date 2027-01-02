@@ -6,6 +6,7 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/openssl_pkey"
 require "../src/krikri/plugin_helpers/x509_cert_info"
+require "../src/krikri/plugin_helpers/crypto_write_file"
 
 module Krikri
   # openssl_publickey plugin (community.crypto.openssl_publickey) -
@@ -131,7 +132,9 @@ module Krikri
 
       if changed
         backup_file = backup(path)
-        File.write(path, desired)
+        if error = PluginHelpers::CryptoWriteFile.write(path, desired)
+          return failure(error)
+        end
         # Public key material - 0644-by-umask like the Ansible module's
         # write_file default, not the 0600 a private key gets.
         File.chmod(path, 0o666 & ~current_umask) unless @params["mode"]?

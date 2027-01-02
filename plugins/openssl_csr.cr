@@ -3,6 +3,7 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/x509_cert_info"
+require "../src/krikri/plugin_helpers/crypto_write_file"
 
 lib LibC
   fun umask(mask : ModeT) : ModeT
@@ -138,7 +139,7 @@ module Krikri
         return result(true, path, privatekey, nil, existing_pem, existing_pem)
       end
 
-      candidate = secure_tempfile(path, "csr-candidate")
+      candidate = PluginHelpers::CryptoWriteFile.stage
       begin
         key_file = private_key_file(key_path, key_content)
 
@@ -150,13 +151,12 @@ module Krikri
 
         if changed && !check_mode
           backup_file = backup(path)
-          File.rename(candidate, path)
+          if error = PluginHelpers::CryptoWriteFile.commit(candidate, path)
+            return failure(error)
+          end
           # A CSR is not secret: with no explicit mode: the Ansible module
           # leaves the umask to decide (0664 under the usual 0022), NOT
-          # the 0600 openssl_privatekey forces - and the candidate file
-          # was deliberately created 0600 while it briefly sat next to
-          # the destination, so the umask default has to be reapplied
-          # here rather than inherited from it.
+          # the 0600 openssl_privatekey forces.
           File.chmod(path, 0o666 & ~current_umask) unless @params["mode"]?
           apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?)
           return result(true, path, privatekey, backup_file, existing_pem, File.read(path))
@@ -667,19 +667,10 @@ module Krikri
       "openssl req failed: #{err.to_s.strip}"
     end
 
-    # Written next to the destination so the install step is a rename
-    # within one filesystem (see openssl_privatekey.cr's own note).
     private def current_umask : UInt32
       mask = LibC.umask(0o022_u32)
       LibC.umask(mask)
       mask.to_u32
-    end
-
-    private def secure_tempfile(near : String, prefix : String) : String
-      path = File.tempname(prefix, dir: File.dirname(near))
-      File.write(path, "")
-      File.chmod(path, 0o600)
-      path
     end
 
     private def backup(path : String) : String?

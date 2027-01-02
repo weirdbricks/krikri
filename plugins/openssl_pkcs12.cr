@@ -5,6 +5,7 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/openssl_pkey"
 require "../src/krikri/plugin_helpers/pem_bundle"
+require "../src/krikri/plugin_helpers/crypto_write_file"
 
 module Krikri
   # Minimal libcrypto bindings for native PKCS#12 parsing (the parse
@@ -431,16 +432,12 @@ module Krikri
       desired = src ? key_first_bundle(native_pkcs12_dump(src)) : nil
       return failure("Could not deserialize PKCS12 data") unless desired
       backup_file = backup(path)
-      # The destination is written through a staging file and renamed over:
-      # the module's write_file does the same, which is why a parse can
-      # rewrite a 0400 bundle the run before it left there (opening it for
-      # writing directly fails - the owner has no write bit).
-      tmp = File.tempname("pkcs12-parse", dir: File.dirname(path))
-      begin
-        File.write(tmp, desired)
-        File.rename(tmp, path)
-      ensure
-        File.delete(tmp) if File.exists?(tmp)
+      # The destination is written through write_file's staging file, which
+      # is why a parse can rewrite a 0400 bundle the run before it left
+      # there (opening it for writing directly fails - the owner has no
+      # write bit).
+      if error = PluginHelpers::CryptoWriteFile.write(path, desired)
+        return failure(error)
       end
       apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]? || "0400")
       result(true, path, backup_file)
@@ -668,11 +665,8 @@ module Krikri
         return export_without_key(path, certificate_path, temp_files)
       end
 
-      tmp = File.tempname("pkcs12", dir: File.dirname(path))
+      tmp = PluginHelpers::CryptoWriteFile.stage
       begin
-        File.write(tmp, "")
-        File.chmod(tmp, 0o600)
-
         args = ["pkcs12", "-export", "-out", tmp, "-inkey", privatekey_path,
                 "-passout", "pass:#{passphrase}"]
         args.concat(["-in", certificate_path]) if certificate_path
@@ -689,8 +683,7 @@ module Krikri
         if error = run_openssl(args)
           return error
         end
-        File.rename(tmp, path)
-        nil
+        PluginHelpers::CryptoWriteFile.commit(tmp, path)
       ensure
         File.delete(tmp) if File.exists?(tmp)
       end
@@ -732,7 +725,7 @@ module Krikri
         return "openssl pkcs12 failed: could not create the archive"
       end
 
-      tmp = File.tempname("pkcs12", dir: File.dirname(path))
+      tmp = PluginHelpers::CryptoWriteFile.stage
       begin
         bio = LibCryptoPkcs12.bio_new_file(tmp, "wb")
         return "openssl pkcs12 failed: could not write the archive" if bio.null?
@@ -743,13 +736,11 @@ module Krikri
         ensure
           LibCrypto.BIO_free(bio)
         end
-        File.chmod(tmp, 0o600)
-        File.rename(tmp, path)
+        PluginHelpers::CryptoWriteFile.commit(tmp, path)
       ensure
         LibCryptoPkcs12.pkcs12_free(p12)
         File.delete(tmp) if File.exists?(tmp)
       end
-      nil
     end
 
     # Every X509 the PEM text holds (or just the first one), as opaque

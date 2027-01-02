@@ -362,6 +362,7 @@ src/krikri/plugin_helpers/cron_table.cr	helper	module:cron	pending	-	-	-	-	-
 src/krikri/plugin_helpers/cron_var.cr	helper	module:cron	pending	-	-	-	-	-
 src/krikri/plugin_helpers/crypt_hash.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/crypto_time_spec.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
+src/krikri/plugin_helpers/crypto_write_file.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/darwin_facts.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/db_errors.cr	helper	engine:plugin_helpers	pending	-	-	-	-	-
 src/krikri/plugin_helpers/deb822_repository_content.cr	helper	module:deb822_repository	pending	-	-	-	-	-
@@ -2547,6 +2548,7 @@ test/fixtures/divergence/3918-empty-delimiter-string/	divergence-case	corpus:391
 test/fixtures/divergence/3919-bigint-param-crash/	divergence-case	corpus:3919-bigint-param-crash	pending	-	-	-	-	-
 test/fixtures/divergence/3920-redirect-deprecation-scope-order/	divergence-case	corpus:3920-redirect-deprecation-scope-order	pending	-	-	-	-	-
 test/fixtures/divergence/3921-test-failure-origin-block/	divergence-case	corpus:3921-test-failure-origin-block	pending	-	-	-	-	-
+test/fixtures/divergence/3937-unwritable-destination-dir/	divergence-case	corpus:3937-unwritable-destination-dir	pending	-	-	-	-	-
 test/fixtures/divergence/3942-chdir-eacces/	divergence-case	corpus:3942-chdir-eacces	pending	-	-	-	-	-
 test/fixtures/divergence/3944-root-nan/	divergence-case	corpus:3944-root-nan	pending	-	-	-	-	-
 test/fixtures/divergence/3945-to-uuid-namespace-cause/	divergence-case	corpus:3945-to-uuid-namespace-cause	pending	-	-	-	-	-
@@ -4689,6 +4691,7 @@ test/integration/divergence_cases/3918-empty-delimiter-string.cr	divergence-case
 test/integration/divergence_cases/3919-bigint-param-crash.cr	divergence-case	corpus:3919-bigint-param-crash	pending	-	-	-	-	-
 test/integration/divergence_cases/3920-redirect-deprecation-scope-order.cr	divergence-case	corpus:3920-redirect-deprecation-scope-order	pending	-	-	-	-	-
 test/integration/divergence_cases/3921-test-failure-origin-block.cr	divergence-case	corpus:3921-test-failure-origin-block	pending	-	-	-	-	-
+test/integration/divergence_cases/3937-unwritable-destination-dir.cr	divergence-case	corpus:3937-unwritable-destination-dir	pending	-	-	-	-	-
 test/integration/divergence_cases/3942-chdir-eacces.cr	divergence-case	corpus:3942-chdir-eacces	pending	-	-	-	-	-
 test/integration/divergence_cases/3944-root-nan.cr	divergence-case	corpus:3944-root-nan	pending	-	-	-	-	-
 test/integration/divergence_cases/3945-to-uuid-namespace-cause.cr	divergence-case	corpus:3945-to-uuid-namespace-cause	pending	-	-	-	-	-
@@ -5552,6 +5555,7 @@ test/unit/cron_table_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/cron_var_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/crypt_facade_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/crypto_time_spec_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/crypto_write_file_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/csvfile_lookup_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/current_container_facts_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/daemon_batch_double_count_test.cr	test-unit	-	pending	-	-	-	-	-

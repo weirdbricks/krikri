@@ -6,6 +6,7 @@ require "base64"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/openssl_pkey"
 require "../src/krikri/plugin_helpers/python_lib_gate"
+require "../src/krikri/plugin_helpers/crypto_write_file"
 require "../src/krikri/plugin_helpers/x509_cert_info"
 
 module Krikri
@@ -581,28 +582,6 @@ module Krikri
     # backend accepts, and the only one this native path ever applies -
     # is AES-256-CBC, already handled inside the libcrypto helper.
 
-    # Every temporary file below is created NEXT TO the destination, not
-    # in /tmp: the final step is a rename, which only works within one
-    # filesystem, and key material must never be written somewhere with
-    # weaker permissions than the destination directory. The file is
-    # pre-created 0600 and openssl told to write into it (`-out`
-    # truncates, it does not re-create), so the key is never briefly
-    # world-readable.
-    private def secure_tempfile(near : String, prefix : String) : String
-      # An empty destination (explicit YAML null path) has no directory;
-      # Ansible's write_file stages in the system tempdir and then fails
-      # replacing the cwd, so mirror that temp placement.
-      path =
-        if near.empty?
-          File.tempname(".ansible_tmp")
-        else
-          File.tempname(prefix, dir: File.dirname(near))
-        end
-      File.write(path, "")
-      File.chmod(path, 0o600)
-      path
-    end
-
     private def generate(path : String, type : String, size : Int32, curve : String?,
                          passphrase : String?, format : String) : String?
       pkey = Pkey.generate(type, size, curve_nid(curve))
@@ -610,16 +589,12 @@ module Krikri
         return "value of type must be one of: DSA, ECC, Ed25519, Ed448, RSA, X25519, X448, got: #{type}" unless TYPE_NIDS[type]?
         return "key generation failed for type #{type}"
       end
-      tmp = secure_tempfile(path, "privatekey-out")
+      tmp = PluginHelpers::CryptoWriteFile.stage
       begin
         if error = write_serialized(pkey, tmp, type, passphrase, effective_format(type, format))
           return error
         end
-        File.rename(tmp, path)
-        nil
-      rescue ex : File::Error
-        raise ex unless path.empty?
-        "Error while writing result: Could not replace '#{Dir.current}' with b'#{tmp}'."
+        PluginHelpers::CryptoWriteFile.commit(tmp, path)
       ensure
         File.delete(tmp) if File.exists?(tmp)
         Pkey.free_pkey(pkey)
@@ -672,16 +647,12 @@ module Krikri
           read_key(path, passphrase)
         end
       return "Unable to read the key. The key is protected with a another passphrase / no passphrase or broken." unless pkey
-      tmp = secure_tempfile(path, "privatekey-out")
+      tmp = PluginHelpers::CryptoWriteFile.stage
       begin
         if error = write_serialized(pkey, tmp, type, passphrase, effective_format(type, format))
           return error
         end
-        File.rename(tmp, path)
-        nil
-      rescue ex : File::Error
-        raise ex unless path.empty?
-        "Error while writing result: Could not replace '#{Dir.current}' with b'#{tmp}'."
+        PluginHelpers::CryptoWriteFile.commit(tmp, path)
       ensure
         File.delete(tmp) if File.exists?(tmp)
         Pkey.free_pkey(pkey)

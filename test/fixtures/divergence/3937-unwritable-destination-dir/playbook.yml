@@ -1,0 +1,13 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: create unwritable directory
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/w'
+        state: directory
+        mode: '0555'
+
+    - name: private key into unwritable dir
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/w/key.pem'
+        type: Ed25519
