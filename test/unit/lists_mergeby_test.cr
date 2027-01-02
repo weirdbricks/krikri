@@ -170,10 +170,27 @@ describe "Krikri::VariableSubstitutor::FilterEngine (lists_mergeby_test.cr)" do
       end
     end
 
-    it "raises when an item is missing the merge key" do
-      value = j(%([{"name": "a"}, {"other": "b"}]))
-      assert_raises_message(Exception, "merge key 'name' not found") do
-        engine.apply(value, %(lists_mergeby([], "name")))
+    it "skips items that lack the merge key" do
+      value = j(%([{"name": "a"}]))
+      result = engine.apply(value, %(lists_mergeby([{"x": 1}], "name")))
+      result.as_a.map(&.as_h["name"].as_s).must_equal(["a"])
+    end
+
+    it "rejects a non-list argument before the merge key" do
+      value = j(%([{"k": 1}]))
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "All arguments before the argument index for community.general.lists_mergeby must be lists. 5 is <class 'int'>") do
+        engine.apply(value, %(lists_mergeby(5, "k")))
+      end
+    end
+
+    it "rejects an invalid list_merge value when merging multiple lists" do
+      value = j(%([{"name": "a", "v": [1]}]))
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "merge_hash: 'list_merge' argument can only be equal to 'replace', 'keep', 'append', 'prepend', 'append_rp' or 'prepend_rp'") do
+        engine.apply(value, %(lists_mergeby([{"name": "a", "v": [2]}], "name", list_merge='bogus')))
       end
     end
 

@@ -847,10 +847,10 @@ module Krikri
           # registration via #delegate_to_jinja_filter, same as
           # combine/dict2items; the merge key is resolved and passed as the
           # LAST vararg, the position the registration's signature expects.
-          # The error contract (raise on a non-dict item or an item missing
-          # the merge key, rather than silently skipping - which would hide
-          # the role's own data bug) lives in the registration, enforced by
-          # test/unit/lists_mergeby_test.cr through this delegated path.
+          # The validation contract (non-list pre-index arguments, non-dict
+          # items, invalid list_merge; keyless items are skipped) lives in
+          # the registration, enforced by test/unit/lists_mergeby_test.cr
+          # through this delegated path.
           recursive_arg, list_merge_arg, positional_args = parse_combine_kwargs(filter_args)
           if positional_args.any? { |part| part.matches?(/\A[A-Za-z_]\w*\s*=(?!=)/) }
             KrikriJinjaFilters.raise_plugin_failure("filter", "community.general.lists_mergeby",
