@@ -1289,6 +1289,13 @@ module Krikri
           # sort_keys and ensure_ascii all reach the dump (issue #2732;
           # `{'a': [1, 2]} | to_json(indent=2)` is multi-line in 2.21.6).
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          # Ansible's to_json(a, profile=..., vault_to_text=..., preprocess_unsafe=..., **kwargs)
+          # binds the piped value to positional `a`, so a keyword `a` duplicates
+          # that binding before **kwargs reaches json.dumps (live-verified vs
+          # 2.21.6, issue #4015).
+          if kwargs.has_key?("a")
+            raise "to_json() got multiple values for argument 'a'"
+          end
           FilterSignatures.check!(FilterSignatures::TO_JSON, positional.size, kwargs.keys)
           profile_name, profile_type_name = json_profile_arguments(kwargs["profile"]? || positional[0]?)
           FilterCore.validate_json_profile(profile_name, profile_type_name,

@@ -1387,6 +1387,16 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     end
   end
 
+  # issue #4015: real to_json(a, ...) binds the piped value to positional `a`,
+  # so a keyword `a` duplicates that binding before json.dumps validates its
+  # own kwargs.
+  it "to_json rejects an a keyword as a positional collision" do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "to_json() got multiple values for argument 'a'") do
+      engine.apply(JSON.parse(%({"a": 1})), "to_json(a=1)")
+    end
+  end
+
   it "human_readable formats a byte count" do
     engine.apply(JSON::Any.new(1024_i64), "human_readable").as_s.must_equal("1.00 KB")
     engine.apply(JSON::Any.new(500_i64), "human_readable").as_s.must_equal("500.00 Bytes")
