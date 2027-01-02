@@ -487,6 +487,7 @@ module Krikri
       # below, which copies across devices instead of failing.
       run_dir = ansible_tmp_run_dir
       temp_file = File.join(run_dir, ".source#{File.extname(dest)}")
+      creating = !File.exists?(dest)
 
       begin
         begin
@@ -648,6 +649,8 @@ module Krikri
         # candidate never outlives the run.
         FileUtils.rm_rf(run_dir)
       end
+
+      apply_creating_dest_group(dest) if creating
 
       # atomic_move's trailing relabel (issue #911), after every landing
       # path above: the plain rename, the dest-adjacent stage rename and

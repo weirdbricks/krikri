@@ -1839,6 +1839,23 @@ module Krikri
       end
     end
 
+    # basic.py's creating block after a new destination's rename: a temp
+    # staged outside the destination directory (validate: under
+    # Dir.tempdir or remote_tmp, a remote_tmp move) carries the staging
+    # directory's kernel-assigned group across the inode move, so the
+    # destination must take the destination directory's gid when that
+    # directory is setgid, else the process egid. Non-root chown failures
+    # are swallowed like basic.py's bare `except OSError: pass`.
+    protected def apply_creating_dest_group(dest : String) : Nil
+      dir_stat = uninitialized LibC::Stat
+      return unless LibC.stat(File.dirname(dest), pointerof(dir_stat)) == 0
+      gid = (dir_stat.st_mode & 0o2000) != 0 ? dir_stat.st_gid : LibC.getegid
+      begin
+        File.chown(dest, uid: LibC.geteuid.to_i, gid: gid.to_i, follow_symlinks: true)
+      rescue File::Error
+      end
+    end
+
     # atomic_move's fallback errnos (module_utils/basic.py): an EXDEV
     # rename across mounts, plus the EPERM/EACCES/ETXTBSY/EBUSY ladder
     # basic.py retries through the same sibling-stage path.
@@ -1864,10 +1881,12 @@ module Krikri
     # way the Python `raise ... from ex` does. Other OSError kinds
     # still propagate.
     protected def atomic_move(src : String, dest : String) : Nil
+      creating = !File.exists?(dest)
       keep_dest_attrs(src, dest)
 
       begin
         File.rename(src, dest)
+        apply_creating_dest_group(dest) if creating
         return
       rescue ex : File::Error
         errno = ex.os_error.try(&.value)
@@ -1908,6 +1927,7 @@ module Krikri
         File.delete(stage) if File.exists?(stage)
         raise ex
       end
+      apply_creating_dest_group(dest) if creating
     end
 
     protected def remote_upload(local_path : String, remote_path : String) : Nil

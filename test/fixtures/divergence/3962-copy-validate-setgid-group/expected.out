@@ -1,0 +1,24 @@
+
+PLAY [local] *******************************************************************
+
+TASK [create setgid destination directory] *************************************
+changed: [localhost]
+
+TASK [copy with validate] ******************************************************
+changed: [localhost]
+
+TASK [stat destination file] ***************************************************
+ok: [localhost]
+
+TASK [stat destination directory] **********************************************
+ok: [localhost]
+
+TASK [new destination uses the setgid directory's group] ***********************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

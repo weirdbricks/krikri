@@ -1,0 +1,30 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: create setgid destination directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/sg"
+        state: directory
+        group: sudo
+        mode: '2775'
+
+    - name: copy with validate
+      ansible.builtin.copy:
+        content: x
+        dest: "{{ playbook_dir }}/sg/nf"
+        validate: /bin/true %s
+
+    - name: stat destination file
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/sg/nf"
+      register: st
+
+    - name: stat destination directory
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/sg"
+      register: st_dir
+
+    - name: new destination uses the setgid directory's group
+      ansible.builtin.assert:
+        that:
+          - st.stat.gid == st_dir.stat.gid

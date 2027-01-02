@@ -1498,6 +1498,7 @@ module Krikri
       # atomic_move's own context capture: this staged temp is mv'd in as
       # the dest's new inode, so the dest must be relabelled to what the
       # write was meant to land on (issue #911) - read BEFORE the move.
+      creating = !File.exists?(dest)
       secontext = prewrite_selinux_context(dest, keep_dest_attrs)
       begin
         File.rename(temp_file, dest)
@@ -1507,6 +1508,7 @@ module Krikri
           return {failure: failure, staged: nil}
         end
       end
+      apply_creating_dest_group(dest) if creating
 
       if failure = relabel_written_file(dest, secontext)
         return {failure: failure, staged: nil}
@@ -1704,6 +1706,7 @@ module Krikri
     # (issue #911) and the temp carries *src_mode* (the source file's mode)
     # rather than the dest's.
     private def atomic_write(content : String, dest : String, content_sha1 : String, keep_dest_attrs : Bool = true, src_mode : Int32? = nil) : {failure: PluginResult?, staged: String?}
+      creating = !File.exists?(dest)
       temp_file = File.join(File.dirname(dest), ".krikri-playbook-copy-#{Random::Secure.hex(8)}.tmp")
       # atomic_move's context capture, BEFORE the rename (issue #911).
       secontext = prewrite_selinux_context(dest, keep_dest_attrs)
@@ -1759,6 +1762,7 @@ module Krikri
           return {failure: failure, staged: nil}
         end
       end
+      apply_creating_dest_group(dest) if creating
 
       if failure = relabel_written_file(dest, secontext)
         return {failure: failure, staged: nil}
