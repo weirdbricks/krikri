@@ -213,7 +213,7 @@ src/krikri/attribute_miss_wording.cr	engine	-	pending	-	-	-	-	-
 src/krikri/aws_profile_credentials.cr	engine	-	pending	-	-	-	-	-
 src/krikri/aws_secret_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/base_action_plugin.cr	engine	-	audited	1.0.72	661fd3b462c	bf4e8e89db61735861f62f0dfb1df31559ce5e1edd863da24756d0119a8936ea	-	internal-parameter rejection verified vs copy.py 2.21.6 (is-not-None semantics, check order); clean
-src/krikri/base_plugin.cr	engine	-	findings	1.0.72	661fd3b462c	ea1ed74ad08995165b65da1bb0dfb38d6101e534c976d9fd8cc7613e8fb8ce27	#3868,#3869,#3870,#3871,#3872,#3873,#3874,#3875,#3876,#3877,#3925,#3926,#3927,#3991,#3992,#3993,#3994	delta re-audit vs basic.py 2.21.6; #3964/#3965/#3967 fixes verified at HEAD; mode/python_int residuals filed as #3991/#3992 (file_attrs.cr, attributed here); creating-block and inner-ladder wordings filed as #3993/#3994
+src/krikri/base_plugin.cr	engine	-	stale	1.0.72	661fd3b462c	ea1ed74ad08995165b65da1bb0dfb38d6101e534c976d9fd8cc7613e8fb8ce27	#3868,#3869,#3870,#3871,#3872,#3873,#3874,#3875,#3876,#3877,#3925,#3926,#3927,#3991,#3992,#3993,#3994	delta re-audit vs basic.py 2.21.6; #3964/#3965/#3967 fixes verified at HEAD; mode/python_int residuals filed as #3991/#3992 (file_attrs.cr, attributed here); creating-block and inner-ladder wordings filed as #3993/#3994
 src/krikri/batch_script.cr	engine	-	pending	-	-	-	-	-
 src/krikri/become_messages.cr	engine	-	pending	-	-	-	-	-
 src/krikri/bigint_json.cr	engine	-	pending	-	-	-	-	-
@@ -2590,6 +2590,7 @@ test/fixtures/divergence/3979-arg-binding-did-you-mean/	divergence-case	corpus:3
 test/fixtures/divergence/3986-omit-binary-op-type-names/	divergence-case	corpus:3986-omit-binary-op-type-names	pending	-	-	-	-	-
 test/fixtures/divergence/3987-empty-delimiter-raw-blocks/	divergence-case	corpus:3987-empty-delimiter-raw-blocks	pending	-	-	-	-	-
 test/fixtures/divergence/3988-template-tag-close-balance/	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
+test/fixtures/divergence/3994-atomic-move-inner-failed-to-replace/	divergence-case	corpus:3994-atomic-move-inner-failed-to-replace	pending	-	-	-	-	-
 test/fixtures/divergence/4007-role-filter-map-probe/	divergence-case	corpus:4007-role-filter-map-probe	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -2755,6 +2756,7 @@ test/fixtures/divergence/live/cases.txt#3758	divergence-case	corpus:live:3758	pe
 test/fixtures/divergence/live/cases.txt#3772	divergence-case	corpus:live:3772	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#3773	divergence-case	corpus:live:3773	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#3794	divergence-case	corpus:live:3794	pending	-	-	-	-	-
+test/fixtures/divergence/live/cases.txt#3994	divergence-case	corpus:live:3994	pending	-	-	-	-	-
 test/integration/action_failure_console_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/action_failure_key_order_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/action_mapping_deprecation_test.cr	test-integration	-	pending	-	-	-	-	-
