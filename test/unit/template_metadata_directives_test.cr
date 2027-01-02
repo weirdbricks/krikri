@@ -164,6 +164,22 @@ describe "template directives helper" do
     rewritten.must_equal("{% for i in [1, 2] +%}item {{ i }}\n{% endfor +%}tail\n")
   end
 
+  it "keeps the next line's indentation after a line statement" do
+    directive, content = Krikri::PluginHelpers::TemplateDirectives.parse(
+      "#jinja2: line_statement_prefix: '#'\n# for i in [1, 2]\n   item {{ i }}\n# endfor\n")
+    options = Krikri::PluginHelpers::TemplateDirectives.lexer_options({} of String => String, directive)
+    rewritten = Krikri::PluginHelpers::TemplateDirectives.apply_line_prefixes(content, directive, options)
+    rewritten.must_equal("{% for i in [1, 2] +%}   item {{ i }}\n{% endfor +%}")
+  end
+
+  it "keeps a line statement's multi-line string literal intact" do
+    directive, content = Krikri::PluginHelpers::TemplateDirectives.parse(
+      "#jinja2: line_statement_prefix: '#'\n# set x = \"a\nb\"\n{{ x }}\n")
+    options = Krikri::PluginHelpers::TemplateDirectives.lexer_options({} of String => String, directive)
+    rewritten = Krikri::PluginHelpers::TemplateDirectives.apply_line_prefixes(content, directive, options)
+    rewritten.must_equal("{% set x = \"a\nb\" +%}{{ x }}\n")
+  end
+
   it "removes line_comment_prefix text while keeping the line ending" do
     directive, content = Krikri::PluginHelpers::TemplateDirectives.parse(
       "#jinja2: line_comment_prefix: '##'\nkeep ## drop this\n  ## whole line\ntail ## inline\n")

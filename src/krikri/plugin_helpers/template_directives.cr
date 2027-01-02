@@ -557,8 +557,9 @@ module Krikri
       # Walks a template at root level and rewrites line-prefixed syntax,
       # leaving ordinary tags and raw blocks byte-for-byte intact. Mirrors
       # Jinja2's lexer rules: a line statement starts at a line beginning
-      # after optional spaces/tabs/vertical-tab, and consumes all trailing
-      # whitespace (including following blank lines); a line comment starts
+      # after optional spaces/tabs/vertical-tab, and its end rule consumes
+      # whitespace through the last newline (leaving the next line's indent);
+      # a line comment starts
       # at a line beginning or after a non-whitespace character, consumes
       # its optional horizontal indent and text, and leaves the newline.
       private class LinePrefixRewriter
@@ -666,11 +667,14 @@ module Krikri
           end
         end
 
-        # Jinja's line-statement end rule consumes `\s*(\n|$)` greedily, so
-        # emitted output drops the whole line ending and any blank lines after.
+        # Jinja tokenizes the body with tag rules, so a string literal may span
+        # raw line breaks, and ends only where its `\s*(\n|$)` rule matches at
+        # a token boundary: that consumes through the last newline in the
+        # whitespace run (leaving the next line's indent as data), or all
+        # trailing whitespace to EOF.
         private def apply_line_statement(match : LinePrefixMatch, io : String::Builder) : Int32
-          line_end = line_end_from(match.body_start)
-          body = @content[match.body_start...line_end]
+          body_end, next_pos = line_statement_end_from(match.body_start)
+          body = @content[match.body_start...body_end]
           io << @options.block_start
           if marker = match.marker
             io << marker
@@ -681,7 +685,48 @@ module Krikri
           # line (e.g. the surviving newline of a line comment).
           io << " +"
           io << @options.block_end
-          consume_whitespace_from(line_end)
+          next_pos
+        end
+
+        private def line_statement_end_from(pos : Int32) : {Int32, Int32}
+          p = pos
+          while p < @content.size
+            ch = @content[p]
+            if ch.whitespace?
+              q = p
+              last_newline_end = nil
+              while (wc = @content[q]?) && wc.whitespace?
+                last_newline_end = q + 1 if wc == '\n'
+                q += 1
+              end
+              return {p, @content.size} if q == @content.size
+              if newline_end = last_newline_end
+                return {p, newline_end}
+              end
+              p = q
+            elsif ch == '\'' || ch == '"'
+              p = scan_string_literal(p) || p + 1
+            else
+              p += 1
+            end
+          end
+          {p, p}
+        end
+
+        private def scan_string_literal(start : Int32) : Int32?
+          quote = @content[start]
+          p = start + 1
+          while p < @content.size
+            ch = @content[p]
+            if ch == '\\'
+              p += 2
+            elsif ch == quote
+              return p + 1
+            else
+              p += 1
+            end
+          end
+          nil
         end
 
         private def apply_line_comment(match : LinePrefixMatch) : Int32

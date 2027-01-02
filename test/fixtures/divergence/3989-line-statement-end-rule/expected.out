@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template with line statement and indented next line] *********************
+changed: [localhost]
+
+TASK [cat indented template] ***************************************************
+changed: [localhost]
+
+TASK [show indented template] **************************************************
+ok: [localhost] => {
+    "indented.stdout": "   item 1\n   item 2"
+}
+
+TASK [template with multi-line string in line statement] ***********************
+changed: [localhost]
+
+TASK [cat multi-line template] *************************************************
+changed: [localhost]
+
+TASK [show multi-line template] ************************************************
+ok: [localhost] => {
+    "multiline.stdout": "a\nb"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
