@@ -185,6 +185,15 @@ describe "Krikri::VariableSubstitutor::FilterEngine (lists_mergeby_test.cr)" do
       end
     end
 
+    it "rejects a non-string merge key with community.general's type error" do
+      value = j(%([{"k": 1}]))
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "First argument after the lists for community.general.lists_mergeby must be string. 5 is <class 'int'>") do
+        engine.apply(value, %(lists_mergeby([{"k": 2}], 5)))
+      end
+    end
+
     it "rejects an invalid list_merge value when merging multiple lists" do
       value = j(%([{"name": "a", "v": [1]}]))
       assert_raises_message(KrikriJinja::TemplateError,
@@ -231,6 +240,14 @@ describe "krikri-jinja native lists_mergeby registration (lists_mergeby_test.cr)
   it "raises the upstream wording when piped with no arguments" do
     assert_raises_message(KrikriJinja::TemplateError, "At least one list and index are needed.") do
       krikri_jinja_render(%({{ [{'name': 'a'}] | lists_mergeby }}))
+    end
+  end
+
+  it "raises community.general's type error for a non-string merge key" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'community.general.lists_mergeby' failed: " \
+      "First argument after the lists for community.general.lists_mergeby must be string. 5 is <class 'int'>") do
+      krikri_jinja_render(%({{ [{'k': 1}] | lists_mergeby([{'k': 2}], 5) }}))
     end
   end
 end

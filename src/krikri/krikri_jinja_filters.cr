@@ -5045,7 +5045,7 @@ module Krikri
         raise KrikriJinja::TemplateError.new("At least one list and index are needed.", 0) if args.empty?
         begin
           VariableSubstitutor::FilterCore.lists_mergeby(
-            [value] + args[0..-2], py_str(args[-1]),
+            [value] + args[0..-2], args[-1],
             py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
             py_str(kwargs["list_merge"]? || JSON::Any.new("replace"))
           )

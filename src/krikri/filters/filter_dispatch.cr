@@ -888,13 +888,13 @@ module Krikri
           # merge key, and the task fails on that wording rather than
           # silently merging nothing (issue #3804).
           raise "At least one list and index are needed." if positional_args.empty?
-          merge_key = as_string(resolve_expression(positional_args.pop))
+          merge_key = resolve_expression(positional_args.pop)
           jinja_kwargs = Hash(String, JSON::Any).new
           jinja_kwargs["recursive"] = JSON::Any.new(recursive_arg)
           jinja_kwargs["list_merge"] = JSON::Any.new(list_merge_arg)
           delegate_to_jinja_filter(
             "lists_mergeby", value, jinja_kwargs,
-            positional_args.map { |arg_expr| resolve_expression(arg_expr) } + [JSON::Any.new(merge_key)],
+            positional_args.map { |arg_expr| resolve_expression(arg_expr) } + [merge_key],
           )
         when "strftime"
           # strftime(second=None, utc=False) - ansible-core's

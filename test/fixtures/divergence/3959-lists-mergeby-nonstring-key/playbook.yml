@@ -1,0 +1,5 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ [{'k': 1}] | community.general.lists_mergeby([{'k': 2}], 5) }}"
