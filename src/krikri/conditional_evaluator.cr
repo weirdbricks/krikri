@@ -1801,19 +1801,8 @@ module Krikri
       nil
     end
 
-    LOOKUP_CALL_SITE = /\b(?:lookup|query|q)\s*\(/
-    READ_LOOKUP_CALL = /\b(?:lookup|query|q)\s*\(\s*['"](?:ansible\.(?:builtin|legacy)\.)?(?:env|vars|varnames|file|fileglob|first_found|items|list|dict|flattened|together|nested|subelements|sequence|indexed_items|ini|csvfile|config)['"]/
-
-    # Whether every lookup *condition* calls is a built-in that only reads.
-    # errors= is left out: its warning would print once per evaluation.
-    # A condition with no lookup at all is not "only read lookups": that
-    # would re-enable the probe for a role-local filter_plugins call, whose
-    # side effect cannot be replayed and must run only once.
     private def self.only_read_lookups?(condition : String, vars : Hash(String, JSON::Any)) : Bool
-      sites = condition.scan(LOOKUP_CALL_SITE).size
-      sites > 0 && !condition.includes?("errors=") &&
-        sites == condition.scan(READ_LOOKUP_CALL).size &&
-        !Krikri.probe_has_plugin_filter_call?(condition, vars)
+      Krikri.lookup_calls_read_only?(condition, vars)
     end
 
     # The strict probe first, so an undefined lookup term fails instead of

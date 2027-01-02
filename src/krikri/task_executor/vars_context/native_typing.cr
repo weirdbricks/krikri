@@ -62,6 +62,32 @@ module Krikri
       end
     end
 
+    # Whether a structured evaluation failure has to be surfaced instead of
+    # falling back to plain substitution. The structured pass may already
+    # have run a side-effecting lookup/query or custom filter in the span,
+    # and replaying it would run the side effect twice where real ansible
+    # templates the arg once (issue #3958). A lookup that could not be
+    # loaded never ran its body, and a read-only builtin lookup may be
+    # replayed safely: the fallback then reports the failure with ansible's
+    # own wording (issues #2762, #505). A failure from inside the
+    # side-effecting call itself (a template lookup render error, a
+    # recursion guard) needs the fallback's richer Origin chain, not this
+    # pass's raw engine message; failures from executed lookups are already
+    # converted to LookupPluginError before reaching here.
+    private def surface_structured_failure?(stripped_value : String, substitutor : VarSubstitutor,
+                                            ex : Exception) : Bool
+      return false unless Krikri.probe_has_side_effecting_call?(stripped_value, substitutor.vars)
+      return false if lookup_not_found_failure?(ex)
+      return false if Krikri.lookup_calls_read_only?(stripped_value, substitutor.vars)
+      ex.is_a?(Krikri::UndefinedVariableError) || ex.is_a?(Krikri::FilterPluginError) ||
+        ex.is_a?(Krikri::TestPluginError) || ex.is_a?(Krikri::LookupPluginError)
+    end
+
+    private def lookup_not_found_failure?(ex : Exception) : Bool
+      text = ex.message || ""
+      text.includes?("The lookup plugin '") && text.includes?("' was not found.")
+    end
+
     private def native_typed_value_unscoped(substitutor : VarSubstitutor, stripped_value : String,
                                             omit_as_sentinel : Bool = false, as_string : Bool = false,
                                             tag_datetime : Bool = false) : String?
@@ -114,6 +140,13 @@ module Krikri
         if e.raw_message.starts_with?("The lookup plugin 'pipe' failed:")
           raise Krikri::LookupPluginError.new(e.raw_message)
         end
+        # An executed collection lookup failing its own validation/import is
+        # real's task failure wording; the fallback would re-run it only to
+        # raise the same LookupPluginError, so rebuild it from the engine's
+        # already-wrapped message instead.
+        if detail = Krikri::LookupPluginError.executed_detail(e.raw_message)
+          raise Krikri::LookupPluginError.from_engine_error(detail)
+        end
         # A filter plugin that RAN and failed is real's own task failure, so
         # the plain-substitution fallback below would run where real stops
         # and hand the param the engine's demoted value (the yaml dumpers'
@@ -122,6 +155,7 @@ module Krikri
         if detail = PluginFailure.executed_filter_detail(e.raw_message)
           raise PluginFailure.filter_plugin_error(e, detail)
         end
+        raise e if surface_structured_failure?(stripped_value, substitutor, e)
         nil
       rescue ex
         # A lookup that RAN and failed is the task's own failure, never a
@@ -131,6 +165,7 @@ module Krikri
           raise ex
         end
         raise ex unless render_failure?(ex)
+        raise ex if surface_structured_failure?(stripped_value, substitutor, ex)
         nil
       end
       return nil unless native_value

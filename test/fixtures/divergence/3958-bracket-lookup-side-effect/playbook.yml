@@ -1,0 +1,17 @@
+# #3958: bracket lookup fallback re-runs a side-effecting q()/lookup call.
+#
+# The native typed structured pass runs q() once, then fails on the trailing
+# undefined operand; the plain-substitution fallback must not re-run it.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d:
+      l: [1, 2]
+  tasks:
+    - name: bracket lookup with q alias and undefined after
+      debug:
+        msg: "{{ d['l'].copy()[q('pipe', 'echo x >> count.txt; echo 0')[0] | int] ~ missing_var }}"
+      ignore_errors: true
+    - name: count
+      debug:
+        msg: "{{ lookup('file', 'count.txt') | length }}"

@@ -3239,6 +3239,21 @@ module Krikri
     vars ? probe_has_plugin_filter_call?(expr, vars) : false
   end
 
+  LOOKUP_CALL_SITE = /\b(?:lookup|query|q)\s*\(/
+  READ_LOOKUP_CALL = /\b(?:lookup|query|q)\s*\(\s*['"](?:ansible\.(?:builtin|legacy)\.)?(?:env|vars|varnames|file|fileglob|first_found|items|list|dict|flattened|together|nested|subelements|sequence|indexed_items|ini|csvfile|config)['"]/
+
+  # Whether every lookup call in *expr* is a built-in that only reads (no
+  # errors=, whose warning would print once per evaluation) and the span
+  # has no custom filter_plugins call. Such a span can be re-evaluated by a
+  # fallback without running any side effect; a span with no lookup returns
+  # false so a custom-filter-only expression is not mistaken for one.
+  def self.lookup_calls_read_only?(expr : String, vars : Hash(String, JSON::Any)) : Bool
+    sites = expr.scan(LOOKUP_CALL_SITE).size
+    sites > 0 && !expr.includes?("errors=") &&
+      sites == expr.scan(READ_LOOKUP_CALL).size &&
+      !probe_has_plugin_filter_call?(expr, vars)
+  end
+
   private def self.side_effecting_call_syntax?(expr : String) : Bool
     scan = expr.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
     scan.matches?(/\b(?:lookup|query|q)\s*\(/)
