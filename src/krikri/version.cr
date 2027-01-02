@@ -3,7 +3,7 @@ require "json"
 require "colorize"
 
 module Krikri
-  VERSION = "1.0.54"
+  VERSION = "1.0.55"
 
   # The ansible-core release krikri's output is verified against, byte for
   # byte (see README "Compatibility target"). Also the value of the
