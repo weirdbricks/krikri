@@ -5194,7 +5194,10 @@ module Krikri
                  else
                    num ** exponent
                  end
-        if result.nan? || (num == 0.0 && exponent < 0.0)
+        # A NaN result is a domain error only for finite operands (negative
+        # base with a non-integer exponent); CPython's sqrt/pow propagate a
+        # NaN input or NaN root base unchanged (issue #3944).
+        if (result.nan? && !num.nan? && !base.nan?) || (num == 0.0 && exponent < 0.0)
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.root",
               "root() can only be used on numbers: math domain error"), 0)

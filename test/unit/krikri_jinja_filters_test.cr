@@ -1664,6 +1664,18 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
   end
 
+  # CPython's sqrt/pow propagate NaN operands, so a NaN input or a NaN root
+  # base yields NaN while a negative finite input still raises (issue #3944).
+  it "propagates NaN through root" do
+    render("{{ 'NaN' | from_json | root }}").must_equal("nan")
+    render("{{ 4 | root('NaN' | from_json) }}").must_equal("nan")
+    render("{{ 'NaN' | from_json | root('NaN' | from_json) }}").must_equal("nan")
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.root' failed: root() can only be used on numbers: math domain error") do
+      render("{{ -8 | root(3) }}")
+    end
+  end
+
   # Jinja2's make_attrgetter turns an all-digit attribute into an integer
   # index, so `zip | selectattr('0', ...)` reads each pair's first element.
   # Without that, buluma.zabbix_repository's GPG colon-listing parse kept
