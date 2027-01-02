@@ -182,7 +182,11 @@ module Krikri
         # (round 30). Stripped once here so every filter branch below
         # matches either spelling.
         filter_expr = filter_expr.lchop("ansible.builtin.") if filter_expr.starts_with?("ansible.builtin.")
-        strict_render_deferred_leaves(value) if STRINGIFYING_FILTERS.includes?(filter_expr.partition('(')[0].strip)
+        filter_name = filter_expr.partition('(')[0].strip
+        if STRINGIFYING_FILTERS.includes?(filter_name)
+          key_only = KEY_ONLY_STRINGIFYING_FILTERS.includes?(filter_name) && value.raw.is_a?(Hash)
+          strict_render_deferred_leaves(value, skip_hash_values: key_only)
+        end
         # The ansible.utils ipaddr family's FQCN spelling (`| ansible.utils.
         # ipaddr`) dispatches under the dotted name itself (see the family
         # branch below); the BARE spelling (`| ipaddr`) must never resolve:
@@ -465,7 +469,9 @@ module Krikri
           items = python_iterable_items(value)
           JSON::Any.new(items.map { |v| as_string(v) }.join(sep))
         when "list"
-          value
+          # Python/Jinja list() iterates an iterable: a dict yields its KEYS
+          # (never its values), so a deferred dict member must stay unread.
+          value.raw.is_a?(Hash) ? JSON::Any.new(python_iterable_items(value)) : value
         when "first"
           # Jinja2's `first`/`last` (do_first/do_last) take `list(seq)`
           # first, so they accept exactly the iterables `join` does: a
@@ -625,6 +631,7 @@ module Krikri
           # empty string at every position instead of the real
           # checksum/filename pairs.
           if attr = parse_kwarg(filter_args, "attribute")
+            map_items = value.raw.is_a?(Hash) ? python_iterable_items(value) : as_array(value)
             # Jinja's prepare_map pops attribute= and default= and refuses
             # any remaining kwarg ("Unexpected keyword argument '<name>'")
             # - but only once `if value:` has passed, so a falsy operand
@@ -646,7 +653,7 @@ module Krikri
             # stopped eagerly raising on the whole structure. Strict
             # re-render keeps that failure; already-rendered values pass
             # through the marker check untouched.
-            JSON::Any.new(as_array(value).map do |item|
+            JSON::Any.new(map_items.map do |item|
               # Ansible resolves a dotted attribute path through nested dicts,
               # not as one literal key.
               found = dotted_attr_value(item, attr)
@@ -670,7 +677,8 @@ module Krikri
           elsif inner_name = map_inner_filter_name(filter_args)
             inner_args = split_top_level_args(filter_args)[1..].join(", ")
             inner_expr = inner_args.empty? ? inner_name : "#{inner_name}(#{inner_args})"
-            JSON::Any.new(as_array(value).map do |item|
+            map_items = value.raw.is_a?(Hash) ? python_iterable_items(value) : as_array(value)
+            JSON::Any.new(map_items.map do |item|
               begin
                 apply(item, inner_expr)
               rescue ex : FilterFailureError

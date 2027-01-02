@@ -1,0 +1,76 @@
+
+PLAY [local] *******************************************************************
+
+TASK [dict join] ***************************************************************
+ok: [localhost] => {
+    "msg": "a"
+}
+
+TASK [dict list] ***************************************************************
+ok: [localhost] => {
+    "msg": [
+        "a"
+    ]
+}
+
+TASK [dict sort] ***************************************************************
+ok: [localhost] => {
+    "msg": [
+        "a"
+    ]
+}
+
+TASK [dict map string] *********************************************************
+ok: [localhost] => {
+    "msg": [
+        "a"
+    ]
+}
+
+TASK [values join reads member] ************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'undef_member_z4' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ansible.builtin.debug:
+17         msg: "{{ u | map('string') | list }}"
+18     - name: values join reads member
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17         msg: "{{ u | map('string') | list }}"
+18     - name: values join reads member
+19       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:20:14
+
+18     - name: values join reads member
+19       ansible.builtin.debug:
+20         msg: "{{ u.values() | list | join(',') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'undef_member_z4' is undefined
+Origin: <WORK>/playbook.yml:4:12
+
+2   gather_facts: false
+3   vars:
+4     u: {a: "{{ undef_member_z4 }}"}
+             ^ column 12
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'undef_member_z4' is undefined"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

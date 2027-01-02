@@ -1,0 +1,21 @@
+- hosts: local
+  gather_facts: false
+  vars:
+    u: {a: "{{ undef_member_z4 }}"}
+  tasks:
+    - name: dict join
+      ansible.builtin.debug:
+        msg: "{{ u | join(',') }}"
+    - name: dict list
+      ansible.builtin.debug:
+        msg: "{{ u | list }}"
+    - name: dict sort
+      ansible.builtin.debug:
+        msg: "{{ u | sort }}"
+    - name: dict map string
+      ansible.builtin.debug:
+        msg: "{{ u | map('string') | list }}"
+    - name: values join reads member
+      ansible.builtin.debug:
+        msg: "{{ u.values() | list | join(',') }}"
+      ignore_errors: true
