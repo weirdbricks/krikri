@@ -2588,6 +2588,7 @@ test/fixtures/divergence/3970-dict2items-none-key-serialization/	divergence-case
 test/fixtures/divergence/3972-lists-mergeby-nondict-wording/	divergence-case	corpus:3972-lists-mergeby-nondict-wording	pending	-	-	-	-	-
 test/fixtures/divergence/3974-lists-mergeby-bigint-merge-key/	divergence-case	corpus:3974-lists-mergeby-bigint-merge-key	pending	-	-	-	-	-
 test/fixtures/divergence/3979-arg-binding-did-you-mean/	divergence-case	corpus:3979-arg-binding-did-you-mean	pending	-	-	-	-	-
+test/fixtures/divergence/3985-list-filter-iterable/	divergence-case	corpus:3985-list-filter-iterable	pending	-	-	-	-	-
 test/fixtures/divergence/3986-omit-binary-op-type-names/	divergence-case	corpus:3986-omit-binary-op-type-names	pending	-	-	-	-	-
 test/fixtures/divergence/3987-empty-delimiter-raw-blocks/	divergence-case	corpus:3987-empty-delimiter-raw-blocks	pending	-	-	-	-	-
 test/fixtures/divergence/3988-template-tag-close-balance/	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
@@ -4772,6 +4773,7 @@ test/integration/divergence_cases/3970-dict2items-none-key-serialization.cr	dive
 test/integration/divergence_cases/3972-lists-mergeby-nondict-wording.cr	divergence-case	corpus:3972-lists-mergeby-nondict-wording	pending	-	-	-	-	-
 test/integration/divergence_cases/3974-lists-mergeby-bigint-merge-key.cr	divergence-case	corpus:3974-lists-mergeby-bigint-merge-key	pending	-	-	-	-	-
 test/integration/divergence_cases/3979-arg-binding-did-you-mean.cr	divergence-case	corpus:3979-arg-binding-did-you-mean	pending	-	-	-	-	-
+test/integration/divergence_cases/3985-list-filter-iterable.cr	divergence-case	corpus:3985-list-filter-iterable	pending	-	-	-	-	-
 test/integration/divergence_cases/3986-omit-binary-op-type-names.cr	divergence-case	corpus:3986-omit-binary-op-type-names	pending	-	-	-	-	-
 test/integration/divergence_cases/3987-empty-delimiter-raw-blocks.cr	divergence-case	corpus:3987-empty-delimiter-raw-blocks	pending	-	-	-	-	-
 test/integration/divergence_cases/3988-template-tag-close-balance.cr	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
