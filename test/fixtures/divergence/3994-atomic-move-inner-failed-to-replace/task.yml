@@ -1,0 +1,18 @@
+# Live row for issue #3994: atomic_move's inner ladder must wrap an
+# escaping OSError in basic.py's "Failed to replace <dest!r> with
+# <src!r>." (chained to the OSError) instead of re-raising the raw Crystal
+# error. The trigger is ENOSPC partway through the cross-device copy into
+# the sibling stage: /run/lock is a separate 5 MB tmpfs, filled to leave
+# ~12 KB free, with the destination pre-created so real's
+# _safe_secure_move takes atomic_move rather than preserved_copy. The
+# 16384-bit RSA key (~12.7 KB) then fails its stage copy with ENOSPC.
+# Filling and restoring a host tmpfs is why this stays a live-host case;
+# the wording is pinned in-process by base_plugin_atomic_move_test.cr.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - community.crypto.openssh_keypair:
+        path: /run/lock/krikri-triage-3994/destdir/id_rsa
+        type: rsa
+        size: 16384
+        regenerate: always

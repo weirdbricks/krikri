@@ -459,7 +459,11 @@ module Krikri
   # period stripped) into the fatal msg, and ResultDisplay splits them back
   # out under "<<< caused by >>>". Plugins that convert the crash to a
   # PluginResult use #crash_detail; #message keeps just the outer sentence.
-  class AtomicMoveError < Exception
+  abstract class AtomicMoveFailure < Exception
+    abstract def crash_detail : String
+  end
+
+  class AtomicMoveError < AtomicMoveFailure
     getter detail : String
     getter cause_text : String?
 
@@ -480,11 +484,15 @@ module Krikri
   # around: real raises `Exception(f'Could not replace {dest!r} with
   # {src!r}.')` from the OSError, so the module dies with the outer message's
   # trailing period stripped and the OSError joined after ": ".
-  class AtomicMoveCrash < Exception
+  class AtomicMoveCrash < AtomicMoveFailure
     getter detail : String
 
     def initialize(outer : String, @detail : String)
       super(outer)
+    end
+
+    def crash_detail : String
+      @detail
     end
   end
 
@@ -1471,8 +1479,8 @@ module Krikri
       # even when the result JSON is consumed silently.
       STDERR.puts ex.message.to_s
       rescued_failure_json(ex.message || "Failed to spawn process", remote_tmp_warning)
-    rescue ex : AtomicMoveCrash
-      result = PluginResult.module_crash(ex.detail)
+    rescue ex : AtomicMoveFailure
+      result = PluginResult.module_crash(ex.crash_detail)
       finalize_result(attach_remote_tmp_warning(result, remote_tmp_warning)).to_json
     rescue ex : Exception
       # The engine-internal crash shape ("Plugin execution failed: ")
@@ -1926,8 +1934,9 @@ module Krikri
     # <stage!r>." (issue #3793: openssh_keypair regenerating over a
     # foreign-uid dest in a sticky dir got the raw rename errno there
     # instead) - with the rename's OSError chained as the cause, the
-    # way the Python `raise ... from ex` does. Other OSError kinds
-    # still propagate.
+    # way the Python `raise ... from ex` does. Every OSError escaping the
+    # inner copy/chmod ladder wraps as basic.py's "Failed to replace
+    # <dest!r> with <src!r>." with the OSError chained (issue #3994).
     protected def atomic_move(src : String, dest : String) : Nil
       creating = !File.exists?(dest)
       keep_dest_attrs(src, dest)
@@ -1946,14 +1955,33 @@ module Krikri
         end
       end
 
+      atomic_move_through_stage(src, dest)
+      apply_creating_dest_group(dest) if creating
+    end
+
+    # atomic_move's sibling-stage ladder, split out so the entry point
+    # stays under ameba's complexity ceiling.
+    private def atomic_move_through_stage(src : String, dest : String) : Nil
       stage_file = create_atomic_move_stage(dest)
       stage = stage_file.path
       begin
-        stage_file.close
-        src_info = File.info(src, follow_symlinks: false)
-        File.open(src, "r") do |in_file|
-          File.open(stage, "wb") do |out_file|
-            IO.copy(in_file, out_file)
+        atomic_move_inner_failure(nil, src, dest) { stage_file.close }
+        src_info = atomic_move_inner_failure(src, src, dest) do
+          File.info(src, follow_symlinks: false)
+        end
+        atomic_move_inner_failure(src, src, dest) do
+          in_file = File.open(src, "r")
+          begin
+            atomic_move_inner_failure(stage, src, dest) do
+              out_file = File.open(stage, "wb")
+              begin
+                atomic_move_inner_failure(nil, src, dest) { IO.copy(in_file, out_file) }
+              ensure
+                atomic_move_inner_failure(nil, src, dest) { out_file.close }
+              end
+            end
+          ensure
+            atomic_move_inner_failure(nil, src, dest) { in_file.close }
           end
         end
         # The stage carries src's owner and FULL mode - the kept-dest
@@ -1966,7 +1994,9 @@ module Krikri
           # Best-effort, matching the copy plugin's own chown stance:
           # non-root can't chown; the copy still lands correct-mode.
         end
-        File.chmod(stage, lstat_mode_bits(src) || src_info.permissions.value.to_i)
+        atomic_move_inner_failure(stage, src, dest) do
+          File.chmod(stage, lstat_mode_bits(src) || src_info.permissions.value.to_i)
+        end
         begin
           File.rename(stage, dest)
         rescue ex : File::Error
@@ -1975,12 +2005,42 @@ module Krikri
             atomic_move_rename_error_text(ex, stage, dest)
           )
         end
-        File.delete(src)
+        atomic_move_inner_failure(src, src, dest) { File.delete(src) }
+      rescue ex : AtomicMoveError
+        File.delete(stage) if File.exists?(stage)
+        raise ex
+      rescue ex : IO::Error
+        File.delete(stage) if File.exists?(stage)
+        raise AtomicMoveError.new(
+          "Failed to replace #{PythonRepr.string(dest)} with #{PythonRepr.string(src)}.",
+          atomic_move_inner_error_text(ex, stage)
+        )
       rescue ex
         File.delete(stage) if File.exists?(stage)
         raise ex
       end
-      apply_creating_dest_group(dest) if creating
+    end
+
+    # basic.py's inner-ladder `except (shutil.Error, OSError)` wraps any
+    # error escaping the copy/chmod steps in `Failed to replace {dest!r}
+    # with {src!r}.` chained to the OSError. Python's str(OSError) carries
+    # a bytes filename only when the failing syscall got one (open/stat/
+    # chmod); a buffered IO.copy/flush failure such as ENOSPC has filename
+    # None, so its text stops at the strerror.
+    private def atomic_move_inner_failure(path : String?, src : String, dest : String, &)
+      yield
+    rescue ex : IO::Error
+      raise AtomicMoveError.new(
+        "Failed to replace #{PythonRepr.string(dest)} with #{PythonRepr.string(src)}.",
+        atomic_move_inner_error_text(ex, path))
+    end
+
+    private def atomic_move_inner_error_text(ex : IO::Error, path : String?) : String
+      errno = ex.os_error.try(&.value)
+      return ex.message || "OSError" unless errno
+      strerror = ex.os_error.try(&.message) || "Unknown error"
+      base = "[Errno #{errno}] #{strerror}"
+      path ? "#{base}: #{python_bytes_repr(path)}" : base
     end
 
     # basic.py raises the destination-directory wording when its

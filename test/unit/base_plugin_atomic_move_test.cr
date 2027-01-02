@@ -219,6 +219,37 @@ describe "BasePlugin#atomic_move" do
     end
   end
 
+  it "wraps an inner-ladder copy failure in basic.py's Failed to replace wording" do
+    skip "root can read a 0000 source file" if PluginSpecHelper.running_as_root?
+    tmp_dev = `stat -c %d /tmp`.strip
+    with_temp_dir do |dir|
+      skip("conditional skip") if `stat -c %d #{dir}`.strip == tmp_dev
+
+      src = File.join("/tmp", "atomic-move-spec-unreadable-#{Random::Secure.hex(8)}")
+      File.write(src, "payload\n")
+      File.chmod(src, 0o000)
+      dest = File.join(dir, "dest.conf")
+      begin
+        error : Exception? = nil
+        begin
+          probe.move(src, dest)
+        rescue ex
+          error = ex
+        end
+        crash = error.as?(Krikri::AtomicMoveError) || raise "expected AtomicMoveError"
+        crash.message.must_equal("Failed to replace '#{dest}' with '#{src}'.")
+        crash.crash_detail.must_equal(
+          "Failed to replace '#{dest}' with '#{src}': [Errno 13] Permission denied: b'#{src}'")
+        File.exists?(dest).must_equal(false)
+        File.exists?(src).must_equal(true)
+        Dir.glob("#{dir}/.ansible_tmp*").must_be_empty
+      ensure
+        File.chmod(src, 0o600) if File.exists?(src)
+        File.delete(src) if File.exists?(src)
+      end
+    end
+  end
+
   it "preserves an existing dest's full st_mode - setuid included - for the moved file" do
     # issue #3792: the dest's mode went through File::Info#permissions,
     # which carries only the 0o777 bits, so a 4755 dest came back 0755.
@@ -385,9 +416,9 @@ describe "openssh_keypair: foreign-uid dest in a sticky dir" do
 
         result["failed"].as_bool.must_equal(true)
         msg = result["msg"].as_s
-        msg.starts_with?("Plugin execution failed: Unable to make '").must_equal(true)
+        msg.starts_with?("Task failed: Module failed: Unable to make '").must_equal(true)
         msg.includes?("into to '#{dest}', failed final rename from '/tmp/.ansible_tmp").must_equal(true)
-        msg.ends_with?("#{name}'.").must_equal(true)
+        msg.includes?("#{name}': [Errno 1] Operation not permitted:").must_equal(true)
         # The failed ladder leaves the foreign dest untouched.
         File.read(dest).must_equal("stale\n")
       ensure
