@@ -1322,6 +1322,15 @@ module Krikri
       end
     end
 
+    # basic.py atomic_move's post-rename creating block: a destination that
+    # did not exist before the move is reset to 0666 & ~umask even when the
+    # staging temp carried another mode - remote_src copystat()s the source
+    # file's mode onto it, which only describes an overwritten dest (issue
+    # #3961).
+    private def chmod_created_dest(dest : String, creating : Bool) : Nil
+      File.chmod(dest, 0o666 & ~creation_umask) if creating
+    end
+
     # The src real's atomic_move crash details echo: a content/src copy's
     # module was handed the action plugin's staged `.source<ext>` (see
     # BasePlugin#staged_src_echo), while a remote_src copy mkstemps its own
@@ -1508,6 +1517,7 @@ module Krikri
           return {failure: failure, staged: nil}
         end
       end
+      chmod_created_dest(dest, creating)
       apply_creating_dest_group(dest) if creating
 
       if failure = relabel_written_file(dest, secontext)
@@ -1762,6 +1772,7 @@ module Krikri
           return {failure: failure, staged: nil}
         end
       end
+      chmod_created_dest(dest, creating)
       apply_creating_dest_group(dest) if creating
 
       if failure = relabel_written_file(dest, secontext)

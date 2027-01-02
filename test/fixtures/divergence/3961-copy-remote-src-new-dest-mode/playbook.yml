@@ -1,0 +1,25 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed a 0600 source file
+      ansible.builtin.copy:
+        content: "secret payload\n"
+        dest: "{{ playbook_dir }}/src"
+        mode: "0600"
+    - name: Create the destination directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/d"
+        state: directory
+    - name: Copy the remote source to a new destination
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/src"
+        dest: "{{ playbook_dir }}/d/nf"
+        remote_src: true
+    - name: Stat the new destination
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/d/nf"
+      register: st
+    - name: Report the new destination mode
+      ansible.builtin.debug:
+        msg: "mode={{ st.stat.mode }}"
