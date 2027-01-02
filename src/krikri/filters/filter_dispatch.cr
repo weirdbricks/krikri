@@ -158,6 +158,18 @@ module Krikri
         {recursive, list_merge, positional}
       end
 
+      # The positional argument that names map's inner filter, or nil when the
+      # call has only `name=value` keyword arguments (Jinja's prepare_map only
+      # treats args[0] as the filter name; a kwargs-only call has none).
+      private def map_inner_filter_name(filter_args : String) : String?
+        split_top_level_args(filter_args).each do |arg|
+          part = arg.strip
+          next if part.empty? || part.match(/^[A-Za-z_]\w*\s*=(?!=)/)
+          return parse_filter_arg(part)
+        end
+        nil
+      end
+
       private def dispatch_filter(value : JSON::Any, filter_expr : String, chain_root : String? = nil) : JSON::Any
         @chain_root = chain_root if chain_root
         # `ansible.builtin.`-prefixed filter names (a real, if uncommon,
@@ -655,7 +667,7 @@ module Krikri
                 extracted
               end
             end)
-          elsif inner_name = parse_filter_args(filter_args)[0]?
+          elsif inner_name = map_inner_filter_name(filter_args)
             inner_args = split_top_level_args(filter_args)[1..].join(", ")
             inner_expr = inner_args.empty? ? inner_name : "#{inner_name}(#{inner_args})"
             JSON::Any.new(as_array(value).map do |item|
@@ -678,8 +690,14 @@ module Krikri
                   PluginFailure.message("filter", "ansible.builtin.map", cause), cause)
               end
             end)
+          elsif truthy?(value)
+            # Jinja's prepare_map indexes args[0] in the non-attribute branch
+            # before iterating (and only after `if value:`), so a missing
+            # filter argument - including a kwargs-only call - is map's own
+            # plugin failure (issue #3938).
+            raise "map requires a filter argument"
           else
-            value
+            JSON::Any.new([] of JSON::Any)
           end
         when "select"
           apply_select(value, filter_args, false, "select")

@@ -2551,6 +2551,7 @@ test/fixtures/divergence/3920-redirect-deprecation-scope-order/	divergence-case	
 test/fixtures/divergence/3921-test-failure-origin-block/	divergence-case	corpus:3921-test-failure-origin-block	pending	-	-	-	-	-
 test/fixtures/divergence/3936-looped-unreachable-register-aggregate/	divergence-case	corpus:3936-looped-unreachable-register-aggregate	pending	-	-	-	-	-
 test/fixtures/divergence/3937-unwritable-destination-dir/	divergence-case	corpus:3937-unwritable-destination-dir	pending	-	-	-	-	-
+test/fixtures/divergence/3938-map-no-filter-iterable/	divergence-case	corpus:3938-map-no-filter-iterable	pending	-	-	-	-	-
 test/fixtures/divergence/3939-dict2items-none-name/	divergence-case	corpus:3939-dict2items-none-name	pending	-	-	-	-	-
 test/fixtures/divergence/3940-items2dict-arg-validation/	divergence-case	corpus:3940-items2dict-arg-validation	pending	-	-	-	-	-
 test/fixtures/divergence/3941-lists-mergeby-invalid-list-merge/	divergence-case	corpus:3941-lists-mergeby-invalid-list-merge	pending	-	-	-	-	-
@@ -4703,6 +4704,7 @@ test/integration/divergence_cases/3920-redirect-deprecation-scope-order.cr	diver
 test/integration/divergence_cases/3921-test-failure-origin-block.cr	divergence-case	corpus:3921-test-failure-origin-block	pending	-	-	-	-	-
 test/integration/divergence_cases/3936-looped-unreachable-register-aggregate.cr	divergence-case	corpus:3936-looped-unreachable-register-aggregate	pending	-	-	-	-	-
 test/integration/divergence_cases/3937-unwritable-destination-dir.cr	divergence-case	corpus:3937-unwritable-destination-dir	pending	-	-	-	-	-
+test/integration/divergence_cases/3938-map-no-filter-iterable.cr	divergence-case	corpus:3938-map-no-filter-iterable	pending	-	-	-	-	-
 test/integration/divergence_cases/3939-dict2items-none-name.cr	divergence-case	corpus:3939-dict2items-none-name	pending	-	-	-	-	-
 test/integration/divergence_cases/3940-items2dict-arg-validation.cr	divergence-case	corpus:3940-items2dict-arg-validation	pending	-	-	-	-	-
 test/integration/divergence_cases/3941-lists-mergeby-invalid-list-merge.cr	divergence-case	corpus:3941-lists-mergeby-invalid-list-merge	pending	-	-	-	-	-
