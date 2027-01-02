@@ -345,7 +345,7 @@ module Krikri
       return false unless all_template_conditional?(clause)
       inner = VarSubstitutor.whole_span_expression(clause)
       texts = untrusted_texts(inner, vars)
-      return false if texts.empty? || Krikri.probe_has_side_effecting_call?(inner)
+      return false if texts.empty? || Krikri.probe_has_side_effecting_call?(inner, vars)
 
       rendered = begin
         VariableSubstitutor::JinjaRenderer.new(vars, decode: true).evaluate_value!(inner).try(&.as_s?)
@@ -555,7 +555,7 @@ module Krikri
         test = ternary[1].strip
         else_part = ternary[2]
         return true if reaches_embedded_template_constant?(test, vars)
-        return true if Krikri.probe_has_side_effecting_call?(test)
+        return true if Krikri.probe_has_side_effecting_call?(test, vars)
         chosen = begin
           evaluate(test, vars, false, false)
         rescue
@@ -572,7 +572,7 @@ module Krikri
         is_or = operator == " or "
         short_circuit_deciding_operand(parts, is_or) do |part|
           return true if reaches_embedded_template_constant?(part, vars)
-          return true if Krikri.probe_has_side_effecting_call?(part)
+          return true if Krikri.probe_has_side_effecting_call?(part, vars)
           if content = quoted_string_literal(part)
             !content.empty?
           else
@@ -1071,7 +1071,7 @@ module Krikri
       # probe off: `lookup('env', item ~ nope) != ''` needs it (issue #3575).
       replay = LookupReplay.current
       mark = replay.try(&.mark)
-      if raise_undefined && (!Krikri.probe_has_side_effecting_call?(condition) || only_read_lookups?(condition)) &&
+      if raise_undefined && (!Krikri.probe_has_side_effecting_call?(condition, vars) || only_read_lookups?(condition, vars)) &&
          !whole_condition_is_defined_test?(condition)
         failure = Krikri.strict_undefined_probe_failure(condition, vars)
         if failure
@@ -1806,9 +1806,14 @@ module Krikri
 
     # Whether every lookup *condition* calls is a built-in that only reads.
     # errors= is left out: its warning would print once per evaluation.
-    private def self.only_read_lookups?(condition : String) : Bool
-      !condition.includes?("errors=") &&
-        condition.scan(LOOKUP_CALL_SITE).size == condition.scan(READ_LOOKUP_CALL).size
+    # A condition with no lookup at all is not "only read lookups": that
+    # would re-enable the probe for a role-local filter_plugins call, whose
+    # side effect cannot be replayed and must run only once.
+    private def self.only_read_lookups?(condition : String, vars : Hash(String, JSON::Any)) : Bool
+      sites = condition.scan(LOOKUP_CALL_SITE).size
+      sites > 0 && !condition.includes?("errors=") &&
+        sites == condition.scan(READ_LOOKUP_CALL).size &&
+        !Krikri.probe_has_plugin_filter_call?(condition, vars)
     end
 
     # The strict probe first, so an undefined lookup term fails instead of
@@ -4774,6 +4779,13 @@ module Krikri
         replay = LookupReplay.current
         key = replay && lookup_call_site?(expr) && lookup_call_count(expr) == 1 ? expr : nil
         mark = prep_mark || replay.try(&.mark)
+        # A custom filter's result type cannot be recovered by a second text
+        # render: real ansible templates the condition once, so take the
+        # engine's typed value from this single evaluation instead.
+        if Krikri.probe_has_plugin_filter_call?(expr, vars)
+          typed = evaluate_structured_replayed(evaluator, expr, replay, mark, key)
+          return json_any_to_value(typed) if typed
+        end
         rendered = if replay && mark && replay.advanced_since?(prep_mark) && prep_replay
                      result = ""
                      prep_replay.replay_from(mark) do

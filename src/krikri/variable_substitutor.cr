@@ -3118,7 +3118,7 @@ module Krikri
   # side-effecting lookup(...)/query(...) is never evaluated twice.
   def self.consumed_miss_failure(expr : String, vars : Hash(String, JSON::Any), signal_before : Int32, share_lookups : Bool = false, decode : Bool = true) : StrictUndefinedFailure?
     return nil unless KrikriJinja.miss_count > signal_before || strict_probe_candidate?(expr, vars)
-    return nil if plugin_filter_call?(expr, vars)
+    return nil if probe_has_plugin_filter_call?(expr, vars)
     return nil if probe_has_side_effecting_call?(expr, vars) && (!share_lookups || expr.matches?(/\bundef\s*\(/))
 
     # The probe resolves every name *expr* reads, and a variable whose own
@@ -3236,7 +3236,7 @@ module Krikri
   # a literal `'lookup('` or `mylookup(...)` does not.
   def self.probe_has_side_effecting_call?(expr : String, vars : Hash(String, JSON::Any)? = nil) : Bool
     return true if side_effecting_call_syntax?(expr)
-    vars ? plugin_filter_call?(expr, vars) : false
+    vars ? probe_has_plugin_filter_call?(expr, vars) : false
   end
 
   private def self.side_effecting_call_syntax?(expr : String) : Bool
@@ -3248,7 +3248,7 @@ module Krikri
   # child python process, so a probe re-evaluating a span that calls one
   # would run its side effects a second time. The filter-name inventory
   # comes from the same sources the renderer resolves custom filters from.
-  private def self.plugin_filter_call?(expr : String, vars : Hash(String, JSON::Any)) : Bool
+  def self.probe_has_plugin_filter_call?(expr : String, vars : Hash(String, JSON::Any)) : Bool
     return false unless expr.includes?('|')
     scan = expr.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
     filters = [] of String

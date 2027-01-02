@@ -157,7 +157,7 @@ module Krikri
       # silently compare/concat/filter it. Surface the engine's own verdict
       # as the same UndefinedVariableError the hand-rolled lookup call raises.
       private def raise_lookup_undefined_from_engine(ex : KrikriJinja::TemplateError, expr : String) : Nil
-        return unless Krikri.probe_has_side_effecting_call?(expr)
+        return unless Krikri.probe_has_side_effecting_call?(expr, @vars)
         msg = ex.raw_message
         if msg.matches?(/\A'in <string>' requires string as left operand, not (?:Undefined|UndefinedMarker)\z/)
           raise RenderExpressionError.new("'in <string>' requires string as left operand, not UndefinedMarker")
@@ -496,7 +496,7 @@ module Krikri
       end
 
       private def raise_ternary_undefined(ex : KrikriJinja::TemplateError, expr : String) : Nil
-        return unless Krikri.probe_has_side_effecting_call?(expr)
+        return unless Krikri.probe_has_side_effecting_call?(expr, @vars)
         return unless ex.kind == KrikriJinja::ErrorKind::Undefined
         wording = Krikri.jinja_attribute_miss_wording(ex)
         raise UndefinedVariableError.new(wording, Krikri.undefined_message_blamed_name(ex.raw_message))
@@ -1079,7 +1079,7 @@ module Krikri
             # The probe renders the expression again, so an expression that
             # already ran a side-effecting lookup/query must not be probed:
             # real templates it once (issue #3679).
-            if !Krikri.probe_has_side_effecting_call?(expr) &&
+            if !Krikri.probe_has_side_effecting_call?(expr, @vars) &&
                (failure = Krikri.strict_undefined_probe_failure(expr, @vars, decode: @decode)) &&
                !failure.message.ends_with?("sequence was empty.")
               raise UndefinedVariableError.new(failure.message, failure.blamed_name)
@@ -1931,7 +1931,7 @@ module Krikri
         # the lenient fallback exactly as before. It re-renders the
         # expression, so a side-effecting lookup/query must decline it:
         # real templates the expression once (issue #3679).
-        if e.kind == KrikriJinja::ErrorKind::Undefined && !Krikri.probe_has_side_effecting_call?(expr)
+        if e.kind == KrikriJinja::ErrorKind::Undefined && !Krikri.probe_has_side_effecting_call?(expr, @vars)
           if failure = Krikri.strict_undefined_probe_failure(expr, @vars, decode: @decode)
             raise UndefinedVariableError.new(failure.message, failure.blamed_name)
           end
@@ -2806,7 +2806,7 @@ module Krikri
       # runs a lookup, so it can never re-run a side-effecting call.
       private def none_whole_span_value(render_vars : Hash(String, JSON::Any), raw : String, rendered : String) : JSON::Any?
         return nil unless rendered.empty?
-        return nil if Krikri.probe_has_side_effecting_call?(raw)
+        return nil if Krikri.probe_has_side_effecting_call?(raw, render_vars)
         structured = begin
           Rerender.whole_span_structured(render_vars, raw)
         rescue e : KrikriJinja::TemplateError
@@ -3680,7 +3680,7 @@ module Krikri
         # and supplies the wording; only an undefined-consumption worded
         # failure re-raises, so a filter's own empty-sequence/aggregate hint
         # ("No first item, ...") keeps the fallback's filter-plugin failure.
-        if ex.kind == KrikriJinja::ErrorKind::Undefined && !Krikri.probe_has_side_effecting_call?(expr)
+        if ex.kind == KrikriJinja::ErrorKind::Undefined && !Krikri.probe_has_side_effecting_call?(expr, @vars)
           if failure = Krikri.strict_undefined_probe_failure(expr, @vars, decode: @decode)
             if failure.message.includes?("has no attribute") || failure.message.includes?("has no element") ||
                failure.message.matches?(/\A'[^']+' is undefined\z/)
@@ -3842,7 +3842,7 @@ module Krikri
       # nil result, and never for an expression that would repeat a
       # side-effecting lookup.
       private def undefined_render(expr : String) : String
-        return "undefined" if Krikri.probe_has_side_effecting_call?(expr)
+        return "undefined" if Krikri.probe_has_side_effecting_call?(expr, @vars)
         return "" if NoElseUndefined.marker?(jinja_renderer.evaluate_undefined!(expr))
         "undefined"
       rescue KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError
@@ -3855,7 +3855,7 @@ module Krikri
       # READING that value - only ever in this error path, and only when
       # the head really is the value.
       private def no_else_undefined_filter_failure(expr : String, error : KrikriJinja::TemplateError) : Krikri::FilterPluginError?
-        return nil if Krikri.probe_has_side_effecting_call?(expr)
+        return nil if Krikri.probe_has_side_effecting_call?(expr, @vars)
         segments = FilterEngine.split_chain(expr)
         return nil if segments.size < 2
         head = segments[0]

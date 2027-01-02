@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    count_dir: "{{ playbook_dir }}"
+  roles:
+    - probe

@@ -626,7 +626,7 @@ src/krikri/variable_substitutor/expression_read_paths.cr	engine	engine:variable_
 src/krikri/variable_substitutor/filter_core.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	e1223833fb11eb8e21435298179c06a17b0c198869b870bc3b5c11324f9dceed	#3894,#3895,#3896,#3897,#3898,#3899,#3900,#3901,#3931	delta re-audit: union operand wordings, tagged names, log/pow NaN and inf, to_uuid namespace, urlsplit repr, rekey bool/int collision confirmed vs real; quality: dead to_set_items
 src/krikri/variable_substitutor/filter_engine.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	6f3ea70f8b59358280030538b8c8ff11d4794f0837335494aa286b368bb8bc92	#3904,#3933	join missing from STRINGIFYING_FILTERS (deferred member leak) confirmed vs real; quality: stale constructor comment
 src/krikri/variable_substitutor/hostvars_context.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	8a5f95ed3dcd2e82771f36c230732b9a5a4bf5c06d2a45d1a162d727557c6e93	#3719	re-audit: quoted-literal unescape candidate refuted (real keeps escapes verbatim in subscript literals); #3719 still open
-src/krikri/variable_substitutor/jinja_renderer.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	0ea2b46cdcf4242ca157824ea81cc7d7b995dc02d45c3de988a9760f9bf119cd	#3932	delta re-audit behaviorally clean (omit model, unknown-test wording verified vs real); quality: stale comments
+src/krikri/variable_substitutor/jinja_renderer.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	0ea2b46cdcf4242ca157824ea81cc7d7b995dc02d45c3de988a9760f9bf119cd	#3932	delta re-audit behaviorally clean (omit model, unknown-test wording verified vs real); quality: stale comments
 src/krikri/variable_substitutor/jinja_var_resolver.cr	engine	engine:variable_substitutor	audited	0.9.4485	adb908bd27a	a40a651b7f1bf2c796a3f26f8d2460cefb1e61077dec8558f2a67d6ac2bdbb59	#3699	clean: delta re-audit; omit object model and datatag type names verified vs real
 src/krikri/variable_substitutor/omit_value.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	89640a86800f4b1d50186cbf9bc973683ec7a31354bb62a1006d311c9123e420	#3891,weirdbricks/krikri-jinja#26,#3893	first audit: binary-op wordings and % intercept, sameas identity (engine shard), serialization refusal confirmed vs real
 src/krikri/variable_substitutor/quote_scan_state.cr	engine	engine:variable_substitutor	audited	0.9.4485	adb908bd27a	586dfcf18e2bcee37fa5ac84d4025b2953525ec4ffc56039dc8fe93ce3392604	-	clean: re-verified; escape rule matches jinja2 lexer
@@ -2570,6 +2570,7 @@ test/fixtures/divergence/3948-deferred-dict-key-only/	divergence-case	corpus:394
 test/fixtures/divergence/3953-hex-int-header-value/	divergence-case	corpus:3953-hex-int-header-value	pending	-	-	-	-	-
 test/fixtures/divergence/3954-broken-header-syntax/	divergence-case	corpus:3954-broken-header-syntax	pending	-	-	-	-	-
 test/fixtures/divergence/3955-template-header-bytes-literal/	divergence-case	corpus:3955-template-header-bytes-literal	pending	-	-	-	-	-
+test/fixtures/divergence/3956-role-filter-probe-rerun/	divergence-case	corpus:3956-role-filter-probe-rerun	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4729,6 +4730,7 @@ test/integration/divergence_cases/3948-deferred-dict-key-only.cr	divergence-case
 test/integration/divergence_cases/3953-hex-int-header-value.cr	divergence-case	corpus:3953-hex-int-header-value	pending	-	-	-	-	-
 test/integration/divergence_cases/3954-broken-header-syntax.cr	divergence-case	corpus:3954-broken-header-syntax	pending	-	-	-	-	-
 test/integration/divergence_cases/3955-template-header-bytes-literal.cr	divergence-case	corpus:3955-template-header-bytes-literal	pending	-	-	-	-	-
+test/integration/divergence_cases/3956-role-filter-probe-rerun.cr	divergence-case	corpus:3956-role-filter-probe-rerun	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-
