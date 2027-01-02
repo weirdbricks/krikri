@@ -604,6 +604,37 @@ describe Krikri::KrikriJinjaFilters do
     end
   end
 
+  it "names Markup and datatagged operands in omit binary-op errors" do
+    # ansible-core 2.21.6: markupsafe's Markup arithmetic returns
+    # NotImplemented for _OmitType, so CPython keeps the generic wording
+    # and names Markup; playbook-sourced vars keep their datatag/lazy class.
+    vars = {
+      "mystr"  => JSON::Any.new("s"),
+      "myint"  => JSON::Any.new(1_i64),
+      "mydict" => JSON.parse(%({"a": 1})),
+    } of String => JSON::Any
+    assert_raises_message(KrikriJinja::TemplateError,
+      "unsupported operand type(s) for +: 'Markup' and '_OmitType'") do
+      render_tagged("{{ ('a' | safe) + omit }}", vars)
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "unsupported operand type(s) for +: '_OmitType' and 'Markup'") do
+      render_tagged("{{ omit + ('a' | safe) }}", vars)
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "unsupported operand type(s) for +: '_OmitType' and '_AnsibleTaggedStr'") do
+      render_tagged("{{ omit + mystr }}", vars)
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "unsupported operand type(s) for *: '_OmitType' and '_AnsibleTaggedInt'") do
+      render_tagged("{{ omit * myint }}", vars)
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "unsupported operand type(s) for +: '_OmitType' and '_AnsibleLazyTemplateDict'") do
+      render_tagged("{{ omit + mydict }}", vars)
+    end
+  end
+
   it "registers the collection filters and Ansible value helpers" do
     render("{{ [] | mandatory }}").must_equal("[]")
     # A defined null is NOT undefined: Ansible's mandatory passes a null

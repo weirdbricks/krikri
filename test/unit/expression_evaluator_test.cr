@@ -2996,6 +2996,37 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
         evaluator.evaluate("2 * omit")
       end
     end
+
+    it "names Markup and datatagged operands in omit binary-op errors" do
+      # ansible-core 2.21.6: markupsafe's Markup arithmetic returns
+      # NotImplemented for _OmitType, so CPython keeps the generic wording
+      # and names Markup; playbook-sourced vars keep their datatag/lazy class.
+      v = Hash(String, JSON::Any).new
+      v["mystr"] = JSON::Any.new("s")
+      v["myint"] = JSON::Any.new(1_i64)
+      v["mydict"] = JSON.parse(%({"a": 1}))
+      ev = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for +: 'Markup' and '_OmitType'") do
+        ev.evaluate("('a' | safe) + omit")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for +: '_OmitType' and 'Markup'") do
+        ev.evaluate("omit + ('a' | safe)")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for +: '_OmitType' and '_AnsibleTaggedStr'") do
+        ev.evaluate("omit + mystr")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for *: '_OmitType' and '_AnsibleTaggedInt'") do
+        ev.evaluate("omit * myint")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for +: '_OmitType' and '_AnsibleLazyTemplateDict'") do
+        ev.evaluate("omit + mydict")
+      end
+    end
   end
 
   # issue #2512 (elan.opencast_repository): `'%02d' % (missing | int)` is

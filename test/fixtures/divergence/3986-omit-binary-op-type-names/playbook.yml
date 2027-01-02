@@ -1,0 +1,30 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    mystr: s
+    myint: 1
+    mydict:
+      a: 1
+  tasks:
+    - name: markup plus omit
+      debug:
+        msg: "{{ ('a' | safe) + omit }}"
+      ignore_errors: true
+    - name: omit plus markup
+      debug:
+        msg: "{{ omit + ('a' | safe) }}"
+      ignore_errors: true
+    - name: omit plus mystr
+      debug:
+        msg: "{{ omit + mystr }}"
+      ignore_errors: true
+    - name: omit times myint
+      debug:
+        msg: "{{ omit * myint }}"
+      ignore_errors: true
+    - name: omit plus mydict
+      debug:
+        msg: "{{ omit + mydict }}"
+      ignore_errors: true
