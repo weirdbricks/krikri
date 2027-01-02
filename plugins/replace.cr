@@ -1107,6 +1107,7 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: "Failed to write temporary file: #{ex.message}")
       end
 
+      creating = !File.exists?(dest)
       begin
         if validate_cmd
           validation = PluginHelpers::ValidateCommand.run(validate_cmd, temp_file, task_environment)
@@ -1136,6 +1137,7 @@ module Krikri
             return failure
           end
         end
+        apply_creating_dest_group(dest) if creating
 
         if failure = relabel_written_file(dest, secontext)
           return failure

@@ -192,6 +192,44 @@ describe "BasePlugin#atomic_move" do
       (stat.st_mode & 0o7777).to_i.must_equal(0o4755)
     end
   end
+
+  it "gives a new dest in a setgid directory that directory's group" do
+    # issue #3962: basic.py's atomic_move creating block chowns a new
+    # dest to the destination directory's gid when the directory is
+    # setgid (else the process egid). A file staged outside the
+    # destination directory keeps the staging dir's group across the
+    # rename, so without this the dest landed with the process egid.
+    egid = LibC.getegid.to_i
+    other_gid : Int32? = nil
+    Process.run("id", ["-G"], output: Process::Redirect::Pipe) do |proc|
+      proc.output.gets_to_end.split.each do |part|
+        gid = part.to_i?
+        if gid && gid != egid && gid != 0
+          other_gid = gid
+          break
+        end
+      end
+    end
+    target_gid = other_gid || skip("needs a supplementary group distinct from the process egid")
+
+    with_temp_dir do |dir|
+      dest_dir = File.join(dir, "sg")
+      Dir.mkdir(dest_dir)
+      begin
+        File.chown(dest_dir, uid: -1, gid: target_gid)
+      rescue File::Error
+        skip "cannot set the scratch directory's group"
+      end
+      File.chmod(dest_dir, 0o2775)
+      src = File.join(dir, "src.conf")
+      dest = File.join(dest_dir, "dest.conf")
+      File.write(src, "payload\n")
+
+      probe.move(src, dest)
+
+      File.info(dest).group_id.to_i.must_equal(target_gid)
+    end
+  end
 end
 
 describe "openssh_keypair: cross-device temp-to-dest move" do

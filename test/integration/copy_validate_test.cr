@@ -260,4 +260,50 @@ describe "copy: with validate:" do
     File.delete(validator) if validator && File.exists?(validator)
     File.delete(dest) if dest && File.exists?(dest)
   end
+
+  it "gives a new validated dest the setgid destination directory's group" do
+    egid = `id -g`.strip.to_i
+    other_gid : Int32? = nil
+    Process.run("id", ["-G"], output: Process::Redirect::Pipe) do |proc|
+      proc.output.gets_to_end.split.each do |part|
+        gid = part.to_i?
+        if gid && gid != egid && gid != 0
+          other_gid = gid
+          break
+        end
+      end
+    end
+    target_gid = other_gid || skip("needs a supplementary group distinct from the process egid")
+
+    dir = File.tempname("copy-validate-setgid")
+    Dir.mkdir_p(dir)
+    begin
+      File.chown(dir, uid: -1, gid: target_gid)
+    rescue File::Error
+      skip "cannot set the scratch directory's group"
+    end
+    File.chmod(dir, 0o2775)
+    dest = File.join(dir, "nf")
+    playbook = File.tempname("copy-validate-setgid", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: copy
+            ansible.builtin.copy:
+              content: x
+              dest: #{dest}
+              validate: /bin/true %s
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(true)
+    File.info(dest).group_id.to_i.must_equal(target_gid)
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end
