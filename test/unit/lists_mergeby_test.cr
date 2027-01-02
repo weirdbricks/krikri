@@ -165,8 +165,19 @@ describe "Krikri::VariableSubstitutor::FilterEngine (lists_mergeby_test.cr)" do
 
     it "raises when a list item is not a dict" do
       value = j(%([{"name": "a"}, "nope"]))
-      assert_raises_message(Exception, "lists_mergeby: list item is not a dict") do
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "Elements of list arguments for lists_mergeby must be dictionaries. nope is <class 'str'>") do
         engine.apply(value, %(lists_mergeby([], "name")))
+      end
+    end
+
+    it "formats a non-dict element with Python str() and its type tag" do
+      value = j(%([[1, 2], [3]]))
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "Elements of list arguments for lists_mergeby must be dictionaries. 1 is <class 'int'>") do
+        engine.apply(value, %(lists_mergeby("x")))
       end
     end
 
