@@ -250,6 +250,12 @@ module Krikri
       nil
     end
 
+    # Offset just past the matching `endraw` tag for a raw block whose body
+    # starts at *from*, or nil when the block is never closed.
+    def self.raw_block_end(text : String, from : Int32, block_start : String, block_end : String) : Int32?
+      scan_raw_body(text, from, block_start, block_end)
+    end
+
     # Raw-body scan: literal until the first block tag whose word is
     # `endraw` (trim-dash variants included, verified). Quote awareness is
     # deliberately NOT applied inside a raw body - it is all literal text,
