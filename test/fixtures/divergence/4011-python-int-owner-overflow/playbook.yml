@@ -1,0 +1,15 @@
+---
+# #4011: basic.py parses owner:/group: with Python's unbounded int(), so a
+# numeric id above Int32 (but within uid_t) reaches os.lchown as a raw uid.
+#
+# Running as a non-root user, the chown to uid 4000000000 is attempted and
+# refused by the kernel (EPERM) rather than overflowing or failing a lookup.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: touch with numeric owner above Int32
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/own1"
+        state: touch
+        owner: "4000000000"

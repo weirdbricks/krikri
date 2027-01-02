@@ -1413,8 +1413,8 @@ module Krikri
         end
       end
 
-      uid = -1
-      gid = -1
+      uid = -1_i64
+      gid = -1_i64
 
       # A present owner:/group: value (explicit empty string included)
       # is always resolved - and an unresolvable name fails the task

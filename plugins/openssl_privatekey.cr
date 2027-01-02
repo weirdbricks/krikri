@@ -791,8 +791,8 @@ module Krikri
       before = File.info(path)
       owner = file_attr_param("owner")
       group = file_attr_param("group")
-      uid = owner ? resolve_owner_uid(owner) : -1
-      gid = group ? resolve_group_gid(group) : -1
+      uid = owner ? resolve_owner_uid(owner) : -1_i64
+      gid = group ? resolve_group_gid(group) : -1_i64
       mode = file_attr_param("mode")
       # "It will have 0600 mode if mode is not explicitly set" - the
       # module's own documented default for this file, not the umask.

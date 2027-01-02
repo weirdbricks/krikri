@@ -1478,8 +1478,8 @@ module Krikri
       # have resolved, so a get_url with mode: plus an unresolvable
       # owner: leaves the download's own mode untouched in the failure's
       # stat block (round29888377 kilip.chezmoi).
-      uid = -1
-      gid = -1
+      uid = -1_i64
+      gid = -1_i64
 
       # A present owner:/group: value (explicit empty string included)
       # is always resolved - an unresolvable name fails the task like

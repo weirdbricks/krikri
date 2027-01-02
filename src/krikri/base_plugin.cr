@@ -1884,7 +1884,7 @@ module Krikri
       return unless File.exists?(dest)
       begin
         dest_info = File.info(dest)
-        File.chown(src, uid: dest_info.owner_id.to_i, gid: dest_info.group_id.to_i)
+        File.chown(src, uid: dest_info.owner_id.to_i64, gid: dest_info.group_id.to_i64)
         if mode_bits = stat_mode_bits(dest)
           File.chmod(src, mode_bits)
         end
@@ -1989,7 +1989,7 @@ module Krikri
         # first, because a chown after the chmod would clear the
         # setuid bit again.
         begin
-          File.chown(stage, uid: src_info.owner_id.to_i, gid: src_info.group_id.to_i)
+          File.chown(stage, uid: src_info.owner_id.to_i64, gid: src_info.group_id.to_i64)
         rescue File::Error
           # Best-effort, matching the copy plugin's own chown stance:
           # non-root can't chown; the copy still lands correct-mode.
@@ -2490,12 +2490,12 @@ module Krikri
     # absent) pays one extra getent spawn per unknown name, nothing more;
     # a target without getent (or a local macOS run, where libc already
     # consulted Directory Services) just keeps the miss.
-    private def nss_user_uid(name : String) : Int32?
-      nss_entry("passwd", name).try { |fields| fields[2].to_i? }
+    private def nss_user_uid(name : String) : Int64?
+      nss_entry("passwd", name).try { |fields| fields[2].to_i64? }
     end
 
-    private def nss_group_gid(group : String) : Int32?
-      nss_entry("group", group).try { |fields| fields[2].to_i? }
+    private def nss_group_gid(group : String) : Int64?
+      nss_entry("group", group).try { |fields| fields[2].to_i64? }
     end
 
     # Reverse (id -> name) half, for the result's owner:/group: echo and
@@ -2531,11 +2531,11 @@ module Krikri
     # int() accepts ("05", " 7", "+7", "1_0", "-1") is a raw id and is
     # never a name lookup (and file.cr's own resolve_uid/resolve_gid does
     # the same).
-    protected def resolve_owner_uid(owner : String, path : String? = nil) : Int32
+    protected def resolve_owner_uid(owner : String, path : String? = nil) : Int64
       if uid = PluginHelpers::FileAttrs.python_int(owner)
         uid
       elsif user = System::User.find_by?(name: owner)
-        user.id.to_i
+        user.id.to_i64
       elsif uid = nss_user_uid(owner)
         uid
       else
@@ -2543,11 +2543,11 @@ module Krikri
       end
     end
 
-    protected def resolve_group_gid(group : String, path : String? = nil) : Int32
+    protected def resolve_group_gid(group : String, path : String? = nil) : Int64
       if gid = PluginHelpers::FileAttrs.python_int(group)
         gid
       elsif grp = System::Group.find_by?(name: group)
-        grp.id.to_i
+        grp.id.to_i64
       elsif gid = nss_group_gid(group)
         gid
       else
@@ -2616,7 +2616,7 @@ module Krikri
       return nil if value.empty?
       kind = user ? "user" : "group"
       numeric = value.matches?(/\A\d+\z/)
-      id_or_name = numeric ? value.to_i.to_s : value
+      id_or_name = numeric ? value.to_i64.to_s : value
       known = if user
                 if numeric
                   System::User.find_by?(id: id_or_name)
@@ -2646,7 +2646,7 @@ module Krikri
       if owner
         uid = resolve_owner_uid(owner, path)
         current = File.info?(path, follow_symlinks: false)
-        if current.nil? || current.owner_id.to_i != uid
+        if current.nil? || current.owner_id.to_i64 != uid
           begin
             File.chown(path, uid: uid, gid: -1, follow_symlinks: false)
           rescue ex : File::Error
@@ -2658,7 +2658,7 @@ module Krikri
       if group
         gid = resolve_group_gid(group, path)
         current = File.info?(path, follow_symlinks: false)
-        if current.nil? || current.group_id.to_i != gid
+        if current.nil? || current.group_id.to_i64 != gid
           begin
             File.chown(path, uid: -1, gid: gid, follow_symlinks: false)
           rescue ex : File::Error
@@ -3400,11 +3400,11 @@ module Krikri
       changed = false
 
       if owner = file_attr_param("owner")
-        changed = true if info.owner_id.to_i != resolve_owner_uid(owner)
+        changed = true if info.owner_id.to_i64 != resolve_owner_uid(owner)
       end
 
       if group = file_attr_param("group")
-        changed = true if info.group_id.to_i != resolve_group_gid(group)
+        changed = true if info.group_id.to_i64 != resolve_group_gid(group)
       end
 
       if mode = (mode_override || file_attr_param("mode"))
@@ -3432,7 +3432,7 @@ module Krikri
     private def add_owner_group_diff(before : Hash(String, JSON::Any), after : Hash(String, JSON::Any), info : File::Info) : Nil
       if owner = file_attr_param("owner")
         uid = resolve_owner_uid(owner)
-        unless info.owner_id.to_i == uid
+        unless info.owner_id.to_i64 == uid
           before["owner"] = JSON::Any.new(info.owner_id.to_i64)
           after["owner"] = JSON::Any.new(uid.to_i64)
         end
@@ -3440,7 +3440,7 @@ module Krikri
 
       return unless group = file_attr_param("group")
       gid = resolve_group_gid(group)
-      return if info.group_id.to_i == gid
+      return if info.group_id.to_i64 == gid
 
       before["group"] = JSON::Any.new(info.group_id.to_i64)
       after["group"] = JSON::Any.new(gid.to_i64)

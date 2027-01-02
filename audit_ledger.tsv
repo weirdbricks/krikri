@@ -2597,6 +2597,7 @@ test/fixtures/divergence/3994-atomic-move-inner-failed-to-replace/	divergence-ca
 test/fixtures/divergence/3999-unreachable-msg-ssh-host-alias/	divergence-case	corpus:3999-unreachable-msg-ssh-host-alias	pending	-	-	-	-	-
 test/fixtures/divergence/4007-role-filter-map-probe/	divergence-case	corpus:4007-role-filter-map-probe	pending	-	-	-	-	-
 test/fixtures/divergence/4009-negative-octal-mode/	divergence-case	corpus:4009-negative-octal-mode	pending	-	-	-	-	-
+test/fixtures/divergence/4011-python-int-owner-overflow/	divergence-case	corpus:4011-python-int-owner-overflow	pending	-	-	-	-	-
 test/fixtures/divergence/4013-unicode-digits-owner/	divergence-case	corpus:4013-unicode-digits-owner	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4783,6 +4784,7 @@ test/integration/divergence_cases/3989-line-statement-end-rule.cr	divergence-cas
 test/integration/divergence_cases/3999-unreachable-msg-ssh-host-alias.cr	divergence-case	corpus:3999-unreachable-msg-ssh-host-alias	pending	-	-	-	-	-
 test/integration/divergence_cases/4007-role-filter-map-probe.cr	divergence-case	corpus:4007-role-filter-map-probe	pending	-	-	-	-	-
 test/integration/divergence_cases/4009-negative-octal-mode.cr	divergence-case	corpus:4009-negative-octal-mode	pending	-	-	-	-	-
+test/integration/divergence_cases/4011-python-int-owner-overflow.cr	divergence-case	corpus:4011-python-int-owner-overflow	pending	-	-	-	-	-
 test/integration/divergence_cases/4013-unicode-digits-owner.cr	divergence-case	corpus:4013-unicode-digits-owner	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-

@@ -1919,7 +1919,7 @@ module Krikri
       failure
     end
 
-    private def lookup_failure_message(name : String, &resolve : String -> Int32) : String?
+    private def lookup_failure_message(name : String, &resolve : String -> Int64) : String?
       resolve.call(name)
       nil
     rescue ex : OwnerLookupFailure

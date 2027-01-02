@@ -882,7 +882,7 @@ module Krikri
     private def apply_owner_attr(path : String, info : File::Info, check_mode : Bool) : {Bool, PluginResult?}
       return {false, nil} unless owner = file_attr_param("owner")
       uid = resolve_owner_uid(owner)
-      return {false, nil} if info.owner_id.to_i == uid
+      return {false, nil} if info.owner_id.to_i64 == uid
       return {true, nil} if check_mode
 
       begin
@@ -899,7 +899,7 @@ module Krikri
     private def apply_group_attr(path : String, info : File::Info, check_mode : Bool) : {Bool, PluginResult?}
       return {false, nil} unless group = file_attr_param("group")
       gid = resolve_group_gid(group)
-      return {false, nil} if info.group_id.to_i == gid
+      return {false, nil} if info.group_id.to_i64 == gid
       return {true, nil} if check_mode
 
       begin
@@ -1120,7 +1120,7 @@ module Krikri
         File.chmod(temp_file, staging_mode)
         if (info = File.info?(dest, follow_symlinks: false))
           begin
-            File.chown(temp_file, uid: info.owner_id.to_i, gid: info.group_id.to_i)
+            File.chown(temp_file, uid: info.owner_id.to_i64, gid: info.group_id.to_i64)
           rescue File::Error
             nil
           end
