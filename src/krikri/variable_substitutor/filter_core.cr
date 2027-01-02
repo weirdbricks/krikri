@@ -1726,6 +1726,14 @@ module Krikri
         "module_modern_c2m", "module_modern_m2c",
       }
 
+      # Python reports a module's own __name__ in AttributeError, and
+      # `os.path` resolves to `posixpath` on POSIX. Real ansible imports a
+      # dotted profile name as a module and looks up Encoder on it, so such a
+      # module without Encoder raises AttributeError with this name (#4018).
+      JSON_PROFILE_MODULE_ALIASES = {
+        "os.path" => "posixpath",
+      }
+
       # to_json(a, profile=None, vault_to_text=..., preprocess_unsafe=...,
       # **kwargs) consumes these three before json.dumps. In 2.21.6 the
       # two legacy flags are deprecated no-ops once accepted, but a truthy
@@ -1745,6 +1753,10 @@ module Krikri
           raise "Name is <class '#{type_name}'> instead of <class 'str'> or <class 'module'>."
         end
         if name = profile_name
+          if name.includes?('.')
+            module_name = JSON_PROFILE_MODULE_ALIASES[name]? || name
+            raise "module '#{module_name}' has no attribute 'Encoder'"
+          end
           unless JSON_ENCODER_PROFILES.includes?(name)
             raise "Unknown profile name '#{name}'."
           end

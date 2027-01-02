@@ -544,6 +544,15 @@ describe Krikri::KrikriJinjaFilters do
       .must_equal(true)
   end
 
+  # issue #4018: real ansible imports a dotted profile as a module, so a module
+  # without Encoder (os.path -> posixpath) fails with Python's AttributeError.
+  it "reports Python's AttributeError for a dotted profile module without Encoder" do
+    error = assert_raises(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError) do
+      render("{{ {'a': 1} | to_json(profile='os.path') }}")
+    end
+    error.message.to_s.includes?("module 'posixpath' has no attribute 'Encoder'").must_equal(true)
+  end
+
   it "registers the string/collection shaping filters" do
     render("{{ 'hello' | b64encode }}").must_equal("aGVsbG8=")
     render("{{ 'aGVsbG8=' | b64decode }}").must_equal("hello")
