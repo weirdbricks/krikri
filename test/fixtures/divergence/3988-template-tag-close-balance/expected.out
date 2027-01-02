@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template nested dict literal newline] ************************************
+changed: [localhost]
+
+TASK [ansible.builtin.command] *************************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "od.stdout": " 7b 27 61 27 3a 20 7b 27 62 27 3a 20 31 7d 7d 78\n 0d 0a 79 0d 0a"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

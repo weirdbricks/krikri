@@ -3148,6 +3148,8 @@ module Krikri
     private def find_tag_close(text : String, from : Int32, closer : String) : {Int32, Int32}?
       i = from
       quote : Char? = nil
+      balance = closer.starts_with?('}')
+      depth = 0
       while i < text.size
         char = text[i]
         if inner = quote
@@ -3158,6 +3160,10 @@ module Krikri
           quote = nil if char == inner
         elsif char == '\'' || char == '"'
           quote = char
+        elsif balance && char == '{'
+          depth += 1
+        elsif balance && char == '}' && depth > 0
+          depth -= 1
         elsif text[i, closer.size] == closer
           return {i, i + closer.size}
         end
