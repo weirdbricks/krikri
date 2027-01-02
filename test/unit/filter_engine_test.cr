@@ -515,6 +515,21 @@ describe Krikri::VariableSubstitutor::FilterEngine do
       .as_a.size.must_equal(0)
   end
 
+  # Issue #3938: Jinja's prepare_map indexes args[0] before iterating, so
+  # map() with no positional filter argument fails even for an iterable
+  # operand and even when only keyword arguments are given.
+  it "refuses map() with no filter argument" do
+    list = JSON.parse("[1]")
+    ["map()", "map", "map(default='x')", "map(bogus=1)"].each do |expr|
+      assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+        "The filter plugin 'ansible.builtin.map' failed: map requires a filter argument") do
+        engine.apply(list, expr)
+      end
+    end
+    # Jinja gates prepare_map on `if value:`, so a falsy operand yields nothing.
+    engine.apply(JSON::Any.new([] of JSON::Any), "map()").as_a.size.must_equal(0)
+  end
+
   it "chains map(attribute=...) into sort into join - the exact shape find:'s output needs" do
     value = JSON.parse(%([{"path": "/z"}, {"path": "/a"}, {"path": "/m"}]))
     result = engine.apply_chain(value, %(map(attribute='path') | sort | join(',')))
