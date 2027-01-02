@@ -2568,6 +2568,7 @@ test/fixtures/divergence/3947-items2dict-bool-int-keys/	divergence-case	corpus:3
 test/fixtures/divergence/3948-deferred-dict-key-only/	divergence-case	corpus:3948-deferred-dict-key-only	pending	-	-	-	-	-
 test/fixtures/divergence/3953-hex-int-header-value/	divergence-case	corpus:3953-hex-int-header-value	pending	-	-	-	-	-
 test/fixtures/divergence/3954-broken-header-syntax/	divergence-case	corpus:3954-broken-header-syntax	pending	-	-	-	-	-
+test/fixtures/divergence/3955-template-header-bytes-literal/	divergence-case	corpus:3955-template-header-bytes-literal	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4725,6 +4726,7 @@ test/integration/divergence_cases/3947-items2dict-bool-int-keys.cr	divergence-ca
 test/integration/divergence_cases/3948-deferred-dict-key-only.cr	divergence-case	corpus:3948-deferred-dict-key-only	pending	-	-	-	-	-
 test/integration/divergence_cases/3953-hex-int-header-value.cr	divergence-case	corpus:3953-hex-int-header-value	pending	-	-	-	-	-
 test/integration/divergence_cases/3954-broken-header-syntax.cr	divergence-case	corpus:3954-broken-header-syntax	pending	-	-	-	-	-
+test/integration/divergence_cases/3955-template-header-bytes-literal.cr	divergence-case	corpus:3955-template-header-bytes-literal	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

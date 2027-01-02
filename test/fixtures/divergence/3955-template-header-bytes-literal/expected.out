@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template bytes literal in jinja2 header] *********************************
+[ERROR]: Task failed: Syntax error in template: TemplateOverrides.variable_start_string must be <class 'str'> instead of <class 'bytes'>
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: template bytes literal in jinja2 header
+        ^ column 7
+
+<<< caused by >>>
+
+Syntax error in template: TemplateOverrides.variable_start_string must be <class 'str'> instead of <class 'bytes'>
+Origin: <WORK>/templates/t.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: TemplateOverrides.variable_start_string must be <class 'str'> instead of <class 'bytes'>"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
