@@ -1,0 +1,7 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: to_uuid with 32-char non-hex namespace
+      debug:
+        msg: "{{ 'x' | to_uuid('zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz') }}"
+      ignore_errors: true

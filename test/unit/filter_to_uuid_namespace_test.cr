@@ -30,6 +30,14 @@ describe "Krikri::VarSubstitutor::FilterCore.to_uuid namespace" do
     end
   end
 
+  it "reports int() base-16 wording for a 32-char non-hex namespace" do
+    assert_raises_message(Exception,
+      "Invalid value 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz' for 'namespace': " \
+      "invalid literal for int() with base 16: 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'") do
+      VariableSubstitutor::FilterCore.to_uuid("x", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")
+    end
+  end
+
   # issue #3946: real passes the raw namespace object to uuid.UUID(); only
   # a malformed string reaches the ValueError, None raises TypeError, and
   # int/bool/float/lazy containers fail in hex.replace() naming their class.

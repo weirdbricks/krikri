@@ -1,0 +1,44 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [to_uuid with 32-char non-hex namespace] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz' for 'namespace': invalid literal for int() with base 16: 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: to_uuid with 32-char non-hex namespace
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     - name: to_uuid with 32-char non-hex namespace
+5       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed.
+Origin: <WORK>/playbook.yml:6:14
+
+4     - name: to_uuid with 32-char non-hex namespace
+5       debug:
+6         msg: "{{ 'x' | to_uuid('zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz') }}"
+               ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz' for 'namespace': invalid literal for int() with base 16: 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz' for 'namespace': invalid literal for int() with base 16: 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
