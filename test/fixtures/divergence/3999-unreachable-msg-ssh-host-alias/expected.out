@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [add_host] ****************************************************************
+ok: [localhost]
+
+PLAY [web1] ********************************************************************
+
+TASK [command] *****************************************************************
+[ERROR]: Task failed: Data could not be sent to remote host "127.0.0.1". Make sure this host can be reached over ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused
+Origin: <WORK>/playbook.yml:17:7
+
+15   gather_facts: false
+16   tasks:
+17     - command: echo hi
+         ^ column 7
+
+fatal: [web1]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Data could not be sent to remote host \"127.0.0.1\". Make sure this host can be reached over ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused", "unreachable": true}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+web1                       : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

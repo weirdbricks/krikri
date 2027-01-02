@@ -1,5 +1,6 @@
 require "json"
 require "./var_origin"
+require "./connection_settings"
 
 module Krikri
   # Represents a target host for automation
@@ -72,11 +73,12 @@ module Krikri
       )
     end
 
-    # The address the SSH/transport layer actually connects to — either
-    # `ansible_host` (if set in the inventory) or the inventory hostname.
-    # Used for display and connection routing throughout the codebase.
+    # The address the SSH/transport layer actually connects to, resolved
+    # through the one shared ConnectionSettings ladder so the deprecated
+    # ansible_ssh_host alias outranks ansible_host exactly as it does on
+    # the wire (issue #3720/#3999).
     def connection_host : String
-      @vars["ansible_host"]?.try(&.as_s?) || @name
+      ConnectionSettings.connection_host(self, nil)
     end
   end
 end

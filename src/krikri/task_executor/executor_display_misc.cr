@@ -36,7 +36,7 @@ module Krikri
       # names it verbatim), never the origin's inventory name
       # (live-verified vs 2.21.6, issue #1681).
       msg_host = delegate_host || host
-      connection_host = msg_host.vars["ansible_host"]?.try(&.as_s?) || msg_host.name
+      connection_host = ConnectionSettings.connection_host(msg_host, nil)
       # Ansible embeds the transport's own error text in the msg
       # ("Task failed: Failed to connect to the host via ssh: ssh:
       # connect to host ...: Connection refused", live-verified vs
