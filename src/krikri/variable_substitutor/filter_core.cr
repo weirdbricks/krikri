@@ -2480,7 +2480,7 @@ module Krikri
         when Bool    then "bool"
         when Int64   then "int"
         when Float64 then "float"
-        when String  then "str"
+        when String  then Krikri.bigint_digits(value.as_s?) ? "int" : "str"
         when Array   then "_AnsibleLazyTemplateList"
         else              "_AnsibleLazyTemplateDict"
         end
@@ -2695,7 +2695,9 @@ module Krikri
       # empty/single-list early returns, so those shapes never reach the check.
       private def self.lists_mergeby_merge_key(value : JSON::Any, list_count : Int32) : String
         if list_count > 1
-          if text = value.as_s?
+          # A marked bigint string is the Python int it represents, so
+          # upstream's isinstance(index, str) check rejects it.
+          if (text = value.as_s?) && !Krikri.bigint_digits(text)
             return text
           end
           raise "First argument after the lists for community.general.lists_mergeby must be string. #{PythonRepr.str(value)} is <class '#{combine_type_name(value)}'>"
