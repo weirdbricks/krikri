@@ -43,4 +43,20 @@ describe "CryptoWriteFile helper" do
     (mode & 0o600).must_equal(0o600)
     (mode & 0o111).must_equal(0)
   end
+
+  it "preserves the target mode when replacing a symlink destination" do
+    base = PluginSpecHelper.tmp_path("crypto-write-symlink")
+    Dir.mkdir_p(base)
+    target = File.join(base, "target")
+    dest = File.join(base, "key.pem")
+    File.write(target, "old\n")
+    File.chmod(target, 0o644)
+    File.symlink(target, dest)
+
+    error = Krikri::PluginHelpers::CryptoWriteFile.write(dest, "payload\n")
+    error.must_be_nil
+    File.symlink?(dest).must_equal(false)
+    File.read(dest).must_equal("payload\n")
+    (File.info(dest).permissions.value.to_i & 0o7777).must_equal(0o644)
+  end
 end
