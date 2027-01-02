@@ -4271,6 +4271,7 @@ module Krikri
     # and an undefined marker all follow Python's exact order. Errors are
     # worded from the error kind plus the operands' runtime classes.
     private def self.evaluate_in_strict(condition : String, vars : Hash(String, JSON::Any)) : Bool
+      mark = LookupReplay.mark
       begin
         value = VariableSubstitutor::JinjaRenderer.evaluate_structured(condition, vars, strict: true)
         return value.try(&.as_bool?) || false
@@ -4280,7 +4281,7 @@ module Krikri
           blamed = e.undefined_name || Krikri.undefined_message_blamed_name(wording)
           raise UndefinedVariableError.new(wording, blamed)
         end
-        wording = VariableSubstitutor::JinjaRenderer.membership_expression_error_wording(condition, vars, decode: true)
+        wording = VariableSubstitutor::JinjaRenderer.membership_expression_error_wording(condition, vars, decode: true, lookup_mark: mark)
         raise RenderExpressionError.new(wording || Krikri.template_type_error_wording(e) || e.raw_message)
       end
     end

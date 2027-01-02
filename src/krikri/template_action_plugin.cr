@@ -14,6 +14,7 @@ require "./local_tmp"
 require "./template_syntax_error_text"
 require "./template_render_failure"
 require "./unknown_filter"
+require "./lookup_replay"
 require "./engine_plugin_argument_error"
 require "./plugin_helpers/python_codecs"
 require "./plugin_helpers/text_file_io"
@@ -70,6 +71,11 @@ module Krikri
     end
 
     @render_error : String? = nil
+
+    # Mark in the render's lookup replay just before the evaluation that
+    # failed, so the membership-wording probe replays its lookups instead
+    # of running them again.
+    @render_lookup_mark : Int32? = nil
 
     # Set alongside @render_error when the render failed with the engine's
     # Undefined kind: real 2.19.11 propagates AnsibleUndefinedVariable out
@@ -629,7 +635,9 @@ module Krikri
                                 protect_newlines : Bool, newline_sequence : String,
                                 metadata_src : String, metadata_dest : String?) : String?
       VarSubstitutor.with_prepared_value_scope do
-        render_template_body(template_content, template_path, protect_newlines, newline_sequence, metadata_src, metadata_dest)
+        LookupReplay.scope do |_|
+          render_template_body(template_content, template_path, protect_newlines, newline_sequence, metadata_src, metadata_dest)
+        end
       end
     end
 
@@ -704,6 +712,7 @@ module Krikri
       end
       @template_render_attempted = false
       @template_render_compile_checked = false
+      @render_lookup_mark = nil
       begin
         # Ansible/Jinja2 compile the WHOLE template before any of it runs,
         # so every filter name in a non-soft frame is resolved at compile
@@ -724,6 +733,7 @@ module Krikri
         end
         @template_render_compile_checked = true
         @template_render_attempted = true
+        @render_lookup_mark = LookupReplay.mark
         rendered = render_once(engine, content, template_scope, parsed_template, protect_newlines)
       rescue ex : KrikriJinja::TemplateError
         # A role-local `filter_plugins/*.py` / `test_plugins/*.py` plugin
@@ -735,7 +745,10 @@ module Krikri
           ex,
           ->(name : String) { UnknownFilter.ensure_python_filter(name, template_vars, engine, template_scope.whole_scope_source) },
           ->(name : String) { KrikriJinjaFilters.ensure_python_test(name, template_vars, engine, template_scope.whole_scope_source) }
-        ) { render_once(engine, content, template_scope, parsed_template, protect_newlines) }
+        ) do
+          @render_lookup_mark = LookupReplay.mark
+          render_once(engine, content, template_scope, parsed_template, protect_newlines)
+        end
         if outcome.success?
           rendered = outcome.unwrap_value
         else
@@ -814,7 +827,7 @@ module Krikri
         stripped = text.strip
         if VarSubstitutor.single_top_level_span?(stripped)
           inner = VarSubstitutor.whole_span_expression(stripped)
-          if wording = VariableSubstitutor::JinjaRenderer.membership_expression_error_wording(inner, vars, decode: false)
+          if wording = VariableSubstitutor::JinjaRenderer.membership_expression_error_wording(inner, vars, decode: false, lookup_mark: @render_lookup_mark)
             @render_error_type_error = "Error rendering template: #{wording}"
           end
         end

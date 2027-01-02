@@ -83,4 +83,18 @@ describe "Krikri::ConditionalEvaluator (conditional_membership_non_iterable_test
     Krikri::ConditionalEvaluator.evaluate("'a' in my_list", v, strict: true, raise_undefined: true).must_equal(true)
     Krikri::ConditionalEvaluator.evaluate("'z' not in my_list", v, strict: true, raise_undefined: true).must_equal(true)
   end
+
+  # issue #3996: the membership wording recovery re-evaluates the operands
+  # after the engine failed; it must replay the lookup the failed evaluation
+  # already ran instead of executing the side effect a second time.
+  it "runs a side-effecting lookup once when recovering the membership wording" do
+    counter = PluginSpecHelper.tmp_path("membership-wording-probe")
+    assert_raises_message(Krikri::RenderExpressionError,
+      "argument of type 'int' is not iterable") do
+      Krikri::ConditionalEvaluator.evaluate(
+        "lookup('pipe', 'echo x >> #{counter}; printf 7') in 5",
+        vars, strict: true, raise_undefined: true)
+    end
+    File.read_lines(counter).size.must_equal(1)
+  end
 end

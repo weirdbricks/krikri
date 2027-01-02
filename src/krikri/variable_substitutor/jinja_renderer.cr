@@ -1021,8 +1021,20 @@ module Krikri
       # own AST operands (used when only an engine error and source text
       # are in hand). Nil for any expression that is not a membership test
       # or whose operands cannot be inspected.
-      def self.membership_expression_error_wording(source : String, vars : Hash(String, JSON::Any), decode : Bool = true) : String?
+      def self.membership_expression_error_wording(source : String, vars : Hash(String, JSON::Any), decode : Bool = true, lookup_mark : Int32? = nil) : String?
         node = KrikriJinja.parse_expression(source, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !decode))
+        wording = nil.as(String?)
+        # Ansible templates the expression once, so replay the lookup results
+        # the failed evaluation already recorded instead of running them again.
+        LookupReplay.replaying_from(lookup_mark) do
+          wording = membership_expression_error_wording_from_node(node, vars)
+        end
+        wording
+      rescue
+        nil
+      end
+
+      private def self.membership_expression_error_wording_from_node(node : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any)) : String?
         case node
         when KrikriJinja::Nodes::CompareNode
           node.ops.each_with_index do |op, i|
@@ -1036,8 +1048,6 @@ module Krikri
             end
           end
         end
-        nil
-      rescue
         nil
       end
 
