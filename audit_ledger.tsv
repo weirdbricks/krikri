@@ -205,7 +205,7 @@ src/krikri/ansible_config.cr	engine	-	pending	-	-	-	-	-
 src/krikri/ansible_install.cr	engine	-	pending	-	-	-	-	-
 src/krikri/ansible_splitter.cr	engine	-	pending	-	-	-	-	-
 src/krikri/ansible_value_tags.cr	engine	-	pending	-	-	-	-	-
-src/krikri/argspec_validator.cr	engine	-	pending	-	-	-	-	-
+src/krikri/argspec_validator.cr	engine	-	findings	1.0.72	45062bfffda	81e6879225cabff945bd65dc8700a5929082864bd19eb7a5f005e4326e2e620d	#4042,#4043,#4044,#4045,#4046,#4047,#4048,#4049,#4050,#4051	audited vs parameters/validation/arg_spec.py 2.21.6; 4 divergence confirmed on both engines (elements-on-null, subparam repr, elements-list checker, package use FQCN) via role-argprobe + docker/user/package probes; 2 latent validator divergences probe-confirmed (required_together join, required_if wire-text, no corpus vehicle); fallback= data gap + comment/deprecation-table/float-dedup as #4048-#4051
 src/krikri/argument_spec_validation.cr	engine	-	pending	-	-	-	-	-
 src/krikri/async_jobs.cr	engine	-	pending	-	-	-	-	-
 src/krikri/async_status_file.cr	engine	-	pending	-	-	-	-	-
@@ -222,7 +222,7 @@ src/krikri/child_signal_defaults.cr	engine	-	pending	-	-	-	-	-
 src/krikri/cli_options.cr	engine	-	pending	-	-	-	-	-
 src/krikri/collection_index.cr	engine	-	pending	-	-	-	-	-
 src/krikri/color_mode.cr	engine	-	pending	-	-	-	-	-
-src/krikri/conditional_evaluator.cr	engine	-	pending	-	-	-	-	-
+src/krikri/conditional_evaluator.cr	engine	-	findings	1.0.72	45062bfffda	a08635b7dbe9a28b2a768357a256bd26832d04a22f7438b0c4dd7dd2a15fc64e	#4055,#4056,#4057,#4058,#4059,#4060,#4061	audited vs conditional.py + core.py tests + files.py 2.21.6; 6 divergence confirmed both engines (is-changed results scan, is-failed truthiness, abs wrapper, is_abs silence, path-tests silence, ALLOW_BROKEN_CONDITIONALS config+text); comment cluster as #4061; float/None abs type names traced not re-run
 src/krikri/conditional_undefined_cause.cr	engine	-	pending	-	-	-	-	-
 src/krikri/connection_plugin_loader.cr	transport	-	pending	-	-	-	-	-
 src/krikri/connection_settings.cr	transport	-	pending	-	-	-	-	-
@@ -241,7 +241,7 @@ src/krikri/engine_plugin_argument_error.cr	engine	-	pending	-	-	-	-	-
 src/krikri/expression_failure.cr	engine	-	pending	-	-	-	-	-
 src/krikri/extra_vars_parser.cr	engine	-	pending	-	-	-	-	-
 src/krikri/fact_cache.cr	engine	-	pending	-	-	-	-	-
-src/krikri/fact_cache_pickle.cr	engine	-	pending	-	-	-	-	-
+src/krikri/fact_cache_pickle.cr	engine	-	findings	1.0.72	45062bfffda	e3ce34d508557630b71b34c55b2b2be6e92b23bacc6cd7e377f6d5f5d95a947a	#4111,#4112,#4113	audited vs community.general cache/pickle.py + cache base + 2.21.6 _datatag pickler; tagged NEWOBJ shapes + tuple roundtrip confirmed on real protocol-2 pickles (pickle.dumps probe), krikri side code-traced; header-claim drift + memo budget as #4113; fact_cache.cr 0o600-vs-0o644 noted out-of-unit (stricter, not filed)
 src/krikri/fact_cache_tags.cr	engine	-	pending	-	-	-	-	-
 src/krikri/facts_modules.cr	engine	-	pending	-	-	-	-	-
 src/krikri/filetree_lookup.cr	engine	-	pending	-	-	-	-	-
@@ -267,11 +267,11 @@ src/krikri/jinja_datetime.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jinja_host_context.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jinja_parser_test_call_args.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jinja_syntax_text.cr	engine	-	pending	-	-	-	-	-
-src/krikri/jmespath.cr	engine	-	pending	-	-	-	-	-
+src/krikri/jmespath.cr	engine	-	findings	1.0.72	45062bfffda	71c5d8ab21ecca9ca76c661ea7aaaf9b8cf4571a9162cd874611dd67e4d1de23	#4093,#4094,#4095,#4096,#4097,#4098,#4099,#4100,#4101,#4102,#4103,#4104,#4105,#4106,#4107,#4108,#4109,#4110	audited vs community.general json_query + jmespath.py visitor/parser 2.21.6; 16 divergence confirmed via one block/rescue probe run per engine (comparator gate, order error, slice projection, object projections, multiselect null, expref, by/map arity, raw literal, ! binding, chained comparison, bigint numerics, wide index, unicode digits, star-lbracket, function name, error rendering); merge() pair candidate dropped (matches real); quoted-ident/repr renderings code-traced into #4108; quality #4109/#4110
 src/krikri/json_surrogate_refusal.cr	engine	-	pending	-	-	-	-	-
 src/krikri/keyword_message.cr	engine	-	pending	-	-	-	-	-
 src/krikri/krikri_jinja_filters.cr	engine	-	findings	1.0.72	661fd3b462c	edf6ea124eb5218d0dc03fcf3345311be30080ab54ff60d2bc47117341f78b58	#3878,#3879,#3880,#3881,#3882,#3883,#3884,#3885,#3886,#3887,#3888,#3889,#3890,#3893,#3921,#3969,#3970,#3977,#3978,#3979,#3980,#3981,#3984,#3985,#4006	delta re-audit; 27 commits verified vs 2.21.6/CPython; candidates confirmed centrally (contains order, dict2items None key, shuffle float seed, omit keys, did-you-mean, items2dict keys, to_uuid binding, to_json signature collisions, list filter)
-src/krikri/krikri_jinja_lookups.cr	engine	-	pending	-	-	-	-	-
+src/krikri/krikri_jinja_lookups.cr	engine	-	findings	1.0.72	45062bfffda	dd8e99b622a53783ef836067b4cb8e28094dda1172977ccbeeba819336f60d04	#4080,#4081,#4082,#4083,#4084,#4085,#4086,#4087,#4088,#4089,#4090,#4091,#4092	audited vs template/_jinja_plugins + plugins/lookup + community.general random_string 2.21.6; 10 divergence confirmed both engines (poisoned kwarg, first_found files/, url options traced, nested flatten, random_string wantlist, sequence gate, config plugin-load, error spelling, template kwargs, term-render degrade); url mask leak #4090 (lookup_plugins.cr); list unwrap/env-default/flattened-empty/tuple-rows/pipe/errors= dropped (identical to real); quality #4091/#4092
 src/krikri/local_executor.cr	engine	-	pending	-	-	-	-	-
 src/krikri/local_plugin_daemon.cr	engine	-	pending	-	-	-	-	-
 src/krikri/local_tmp.cr	engine	-	pending	-	-	-	-	-
@@ -302,7 +302,7 @@ src/krikri/module_registry.cr	engine	-	findings	1.0.72	661fd3b462c	49583e30ebbc4
 src/krikri/module_utils_deprecations.cr	engine	-	pending	-	-	-	-	-
 src/krikri/needle_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/no_else_undefined.cr	engine	-	pending	-	-	-	-	-
-src/krikri/oneline_output.cr	engine	-	pending	-	-	-	-	-
+src/krikri/oneline_output.cr	engine	-	findings	1.0.72	45062bfffda	f26f9225817c54d7df206bc8496c268b30911ccf436a382d6668e4c4b84d5bda	#4052,#4053,#4054	audited vs oneline.py + callback/__init__.py 2.21.6; 3 divergence confirmed both engines via testcoll.corp fixtures (FQCN tail match, exception -vvv branch, dump indent at -vvv); rc/stdout coercion candidate dropped (str rc hits real result-processing failure first; absent-rc -1 matches); comments folded into the issues
 src/krikri/onepassword_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/output_banner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/own_process_group.cr	engine	-	pending	-	-	-	-	-
@@ -310,7 +310,7 @@ src/krikri/param_sentinels.cr	engine	-	findings	1.0.72	661fd3b462c	85b2b5e15eb23
 src/krikri/passwords.cr	engine	-	pending	-	-	-	-	-
 src/krikri/play_keywords.cr	engine	-	pending	-	-	-	-	-
 src/krikri/playbook_deadline.cr	engine	-	pending	-	-	-	-	-
-src/krikri/playbook_parser.cr	engine	-	pending	-	-	-	-	-
+src/krikri/playbook_parser.cr	engine	-	findings	1.0.72	45062bfffda	6330ec2f145c659ba6c8ec3c256154c88b6a45a725acb67283cbb8cd28e3ead2	#4114,#4115,#4116,#4117,#4118,#4119,#4120,#4121,#4122,#4123,#4124,#4125	audited vs playbook/__init__+playbook_include+taggable+vault+dataloader 2.21.6; 11 divergence confirmed both engines (non-mapping entry + blanket rescue, zero-play text, user: keyword, vault error collapsing, import tags type, import var names, import post_validate, duplicate-key modes, decode/surrogateescape, unfrackpath message, import vars tags pop); comment cluster #4125 (flatten_tasks static-import behavior noted there)
 src/krikri/playbook_parser/blocks.cr	parser	engine:playbook_parser	pending	-	-	-	-	-
 src/krikri/playbook_parser/errors.cr	parser	engine:playbook_parser	pending	-	-	-	-	-
 src/krikri/playbook_parser/free_form_params.cr	parser	engine:playbook_parser	pending	-	-	-	-	-
@@ -516,7 +516,7 @@ src/krikri/plugin_manager/result_normalization.cr	engine	engine:plugin_manager	p
 src/krikri/plugin_stdio.cr	engine	-	pending	-	-	-	-	-
 src/krikri/port_keyword.cr	engine	-	pending	-	-	-	-	-
 src/krikri/process_spawn_retry.cr	engine	-	pending	-	-	-	-	-
-src/krikri/profile_tasks.cr	engine	-	pending	-	-	-	-	-
+src/krikri/profile_tasks.cr	engine	-	findings	1.0.72	45062bfffda	700b5c7ce1f852fdf1e7678be71f4eba76dea2d4d5fe0f158617176e51c31f7e	#4126,#4127,#4128,#4129,#4130	audited vs ansible.posix profile_tasks 2.1.0 + playbook_executor 2.21.6; 5 divergence confirmed both engines (recap row names, multi-play facts rows, TASKS RECAP suppression at start-at-task no-match, per-host record firing model incl. free/meta paths, t0/enable-point model code-traced); option surface (output_limit/sort_order/summary_only/-vvv rows) documented in KNOWN_MISSING:188-189 - deliberate, not filed; ansible.posix 2.2.2 source not on host (byte-shape claims vs 2.1.0 reference only)
 src/krikri/py_dump.cr	engine	-	pending	-	-	-	-	-
 src/krikri/py_json.cr	engine	-	pending	-	-	-	-	-
 src/krikri/py_random.cr	engine	-	pending	-	-	-	-	-
@@ -540,7 +540,7 @@ src/krikri/raw_command_runner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/remote_staging.cr	engine	-	pending	-	-	-	-	-
 src/krikri/result_shape.cr	engine	-	pending	-	-	-	-	-
 src/krikri/role_bool_keywords.cr	engine	-	pending	-	-	-	-	-
-src/krikri/role_loader.cr	engine	-	pending	-	-	-	-	-
+src/krikri/role_loader.cr	engine	-	findings	1.0.72	45062bfffda	5527e225f8b2f846a8c4e5504104255f89c0e6914040209cd9b4e9dcd1b14e50	#4062,#4063,#4064,#4065,#4066,#4067,#4068,#4069,#4070,#4071,#4072,#4073,#4074,#4075,#4076,#4077,#4078,#4079	audited vs role/__init__+definition+metadata+requirement 2.21.6; 17 divergence confirmed both engines (include_vars cache, comma entry, name templating, version param, entry keywords, non-string name, src naming, dep collection scope, dedup runtime gating family, defaults precedence, argspec entrypoints, extensionless main, falsy meta, meta message name, dep vars precedence, slash order, dep sibling search); comment cluster #4079
 src/krikri/role_not_found_message.cr	engine	-	pending	-	-	-	-	-
 src/krikri/rsync_upload.cr	engine	-	pending	-	-	-	-	-
 src/krikri/run_options.cr	engine	-	pending	-	-	-	-	-
@@ -641,7 +641,7 @@ src/krikri/vault_encrypt_string.cr	engine	-	pending	-	-	-	-	-
 src/krikri/vault_secrets.cr	engine	-	pending	-	-	-	-	-
 src/krikri/version.cr	engine	-	findings	1.0.72	661fd3b462c	f6aa81e4ab9a2f99400d12ab8d54307dc71b51a21c5030687ba02ef5ff9324cc	#4000	first audit; build/version behavior parity clean; comment drift cluster and fabricated tag provenance filed as #4000 (executor.cr:57 adjacent, noted in issue)
 src/krikri/whole_run_load_refusal.cr	engine	-	pending	-	-	-	-	-
-src/krikri/yaml_bigint.cr	engine	-	pending	-	-	-	-	-
+src/krikri/yaml_bigint.cr	engine	-	findings	1.0.72	45062bfffda	f1e348243af0a2bebc6237a9d1be019b0e720c24b0564affe7bb5cd3d38b4c1c	#4032,#4033,#4034,#4035,#4036,#4037,#4038,#4039,#4040,#4041	audited vs PyYAML resolver 6.0.2 + 2.21.6 _yaml loader; 8 divergence confirmed on real transcripts (signed wide octal, 0_ form, sexagesimal, 0o/0X prefixes, wide binary, inf float, empty-magnitude crash, !!int wide); comment drift + forgeable marker as #4040/#4041; same-value 1__2 route folded into #4040
 src/krikri/yaml_source_map.cr	engine	-	pending	-	-	-	-	-
 src/krikri/yaml_user_data.cr	engine	-	pending	-	-	-	-	-
 src/krikri_lint/arg_specs.cr	lint-core	-	pending	-	-	-	-	-
