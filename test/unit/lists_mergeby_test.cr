@@ -194,6 +194,19 @@ describe "Krikri::VariableSubstitutor::FilterEngine (lists_mergeby_test.cr)" do
       end
     end
 
+    it "rejects a marked bigint merge key as an int" do
+      value = j(%([[{"k": 1}], [{"k": 2}]]))
+      vars = Hash(String, JSON::Any).new
+      vars["mkey"] = JSON::Any.new(Krikri.bigint_sentinel("100000000000000000000"))
+      scoped = Krikri::VariableSubstitutor::FilterEngine.new(vars)
+      assert_raises_message(KrikriJinja::TemplateError,
+        "The filter plugin 'community.general.lists_mergeby' failed: " \
+        "First argument after the lists for community.general.lists_mergeby must be string. " \
+        "100000000000000000000 is <class 'int'>") do
+        scoped.apply(value, %(lists_mergeby(mkey)))
+      end
+    end
+
     it "rejects an invalid list_merge value when merging multiple lists" do
       value = j(%([{"name": "a", "v": [1]}]))
       assert_raises_message(KrikriJinja::TemplateError,
@@ -248,6 +261,15 @@ describe "krikri-jinja native lists_mergeby registration (lists_mergeby_test.cr)
       "The filter plugin 'community.general.lists_mergeby' failed: " \
       "First argument after the lists for community.general.lists_mergeby must be string. 5 is <class 'int'>") do
       krikri_jinja_render(%({{ [{'k': 1}] | lists_mergeby([{'k': 2}], 5) }}))
+    end
+  end
+
+  it "raises community.general's type error for a bigint merge key" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'community.general.lists_mergeby' failed: " \
+      "First argument after the lists for community.general.lists_mergeby must be string. " \
+      "100000000000000000000 is <class 'int'>") do
+      krikri_jinja_render(%({{ [[{'k': 1}], [{'k': 2}]] | community.general.lists_mergeby(100000000000000000000) }}))
     end
   end
 end

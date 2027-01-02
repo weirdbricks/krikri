@@ -1,0 +1,7 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: bigint merge key
+      debug:
+        msg: "{{ [[{'k': 1}], [{'k': 2}]] | community.general.lists_mergeby(100000000000000000000) }}"
