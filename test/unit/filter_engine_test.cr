@@ -1397,6 +1397,15 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     end
   end
 
+  # issue #4018: real ansible imports a dotted profile as a module, so a module
+  # without Encoder (os.path -> posixpath) fails with Python's AttributeError.
+  it "reports Python's AttributeError for a dotted profile module without Encoder" do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "module 'posixpath' has no attribute 'Encoder'") do
+      engine.apply(JSON.parse(%({"a": 1})), "to_json(profile='os.path')")
+    end
+  end
+
   it "human_readable formats a byte count" do
     engine.apply(JSON::Any.new(1024_i64), "human_readable").as_s.must_equal("1.00 KB")
     engine.apply(JSON::Any.new(500_i64), "human_readable").as_s.must_equal("500.00 Bytes")
