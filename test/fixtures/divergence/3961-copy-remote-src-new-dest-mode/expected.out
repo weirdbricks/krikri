@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed a 0600 source file] *************************************************
+changed: [localhost]
+
+TASK [Create the destination directory] ****************************************
+changed: [localhost]
+
+TASK [Copy the remote source to a new destination] *****************************
+changed: [localhost]
+
+TASK [Stat the new destination] ************************************************
+ok: [localhost]
+
+TASK [Report the new destination mode] *****************************************
+ok: [localhost] => {
+    "msg": "mode=0664"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

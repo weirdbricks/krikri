@@ -49,6 +49,22 @@ describe "default mode of newly created files tracks the umask (no explicit mode
     File.delete(dest) if dest && File.exists?(dest)
   end
 
+  it "copy (remote_src:) creating a NEW dest uses 0666 & ~umask, not the source mode" do
+    src = File.tempname("umask-remote-src")
+    dest = File.tempname("umask-copy-remote-src")
+    File.write(src, "umask-remote-src-content\n")
+    File.chmod(src, 0o600)
+
+    result = PluginSpecHelper.run("copy", {"src" => src, "dest" => dest, "remote_src" => "true"}, umask: 0o002)
+
+    result["changed"].as_bool.must_equal(true)
+    result["mode"].as_s.must_equal("0664")
+    File.info(dest).permissions.value.must_equal(0o664)
+  ensure
+    File.delete(src) if src && File.exists?(src)
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
   it "file state=touch creating a NEW file uses 0666 & ~umask" do
     path = File.tempname("umask-touch-002")
 
