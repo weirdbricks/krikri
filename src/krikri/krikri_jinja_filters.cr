@@ -452,6 +452,12 @@ module Krikri
         return value
       when "random"
         return value
+      when "join", "reverse"
+        # Python/Jinja iterate a dict for its keys only, so a deferred dict
+        # value must never resolve (issue #3948). Handing the filter the key
+        # list also keeps the engine's own nested-undefined propagation from
+        # walking the dict's values before the filter runs.
+        value = KrikriJinja::AnyValue.new(KrikriJinja.to_iterable(value)) if value.raw.is_a?(Hash)
       when "map"
         unless kwargs.has_key?("attribute")
           consume_undefined(value)

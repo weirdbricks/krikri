@@ -1,0 +1,11 @@
+- hosts: local
+  gather_facts: false
+  vars:
+    u: {a: "{{ undef_member }}", b: "plain"}
+  tasks:
+    - name: join dict keys
+      ansible.builtin.debug:
+        msg: "{{ u | join(',') }}"
+    - name: reverse dict keys
+      ansible.builtin.debug:
+        msg: "{{ u | reverse }}"
