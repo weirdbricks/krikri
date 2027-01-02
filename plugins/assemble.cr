@@ -517,8 +517,8 @@ module Krikri
         # krikri mirrors the message shape with its own temp name.
         tmp_src = File.join(Dir.tempdir, "tmp#{Random::Secure.hex(5)}")
         return PluginResult.module_crash(
-          "Could not replace '#{dest}' with '#{tmp_src}': " \
-          "[Errno 2] No such file or directory: b'#{tmp_src}' -> b'#{dest}'")
+          "Could not replace #{PythonRepr.string(dest)} with #{PythonRepr.string(tmp_src)}: " \
+          "[Errno 2] No such file or directory: #{PluginHelpers::FileAttrs.python_bytes_repr(tmp_src)} -> #{PluginHelpers::FileAttrs.python_bytes_repr(dest)}")
       end
 
       if bare_dest

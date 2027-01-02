@@ -31,6 +31,27 @@ describe "CryptoWriteFile helper" do
     end
   end
 
+  it "double-quotes a destination directory whose name contains an apostrophe" do
+    skip "root ignores the 0555 directory this spec needs" if PluginSpecHelper.running_as_root?
+
+    base = PluginSpecHelper.tmp_path("crypto-write-quote")
+    dir = File.join(base, "a'b")
+    Dir.mkdir_p(dir)
+    dest = File.join(dir, "key.pem")
+    File.chmod(dir, 0o555)
+    tmp = Krikri::PluginHelpers::CryptoWriteFile.stage
+    File.write(tmp, "payload")
+
+    begin
+      error = Krikri::PluginHelpers::CryptoWriteFile.commit(tmp, dest)
+      error.must_equal(
+        "Error while writing result: The destination directory \"#{dir}\" is not writable by the current user.")
+    ensure
+      File.chmod(dir, 0o755)
+      File.delete(tmp) if File.exists?(tmp)
+    end
+  end
+
   it "writes a new destination with the umask-derived mode" do
     base = PluginSpecHelper.tmp_path("crypto-write-ok")
     Dir.mkdir_p(base)

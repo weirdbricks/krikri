@@ -1951,7 +1951,7 @@ module Krikri
           File.rename(stage, dest)
         rescue ex : File::Error
           raise AtomicMoveError.new(
-            "Unable to make '#{src}' into to '#{dest}', failed final rename from '#{stage}'.",
+            "Unable to make #{PythonRepr.string(src)} into to #{PythonRepr.string(dest)}, failed final rename from #{PythonRepr.string(stage)}.",
             atomic_move_rename_error_text(ex, stage, dest)
           )
         end
@@ -1972,7 +1972,7 @@ module Krikri
     rescue ex : File::Error
       stage_path = ex.file || File.dirname(dest)
       raise AtomicMoveError.new(
-        "The destination directory '#{File.dirname(dest)}' is not writable by the current user.",
+        "The destination directory #{PythonRepr.string(File.dirname(dest))} is not writable by the current user.",
         PluginHelpers::FileAttrs.os_error_text(ex, stage_path)
       )
     end

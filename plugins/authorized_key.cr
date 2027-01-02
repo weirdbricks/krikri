@@ -514,9 +514,9 @@ module Krikri
       errno = ex.os_error
       base = errno.is_a?(Errno) ? "[Errno #{errno.value}] #{errno.message}" : ex.message.to_s
       return base unless path
-      return "#{base}: '#{path}'" unless bytes_repr
-      return "#{base}: b'#{path}' -> b'#{path2}'" if path2
-      "#{base}: b'#{path}'"
+      return "#{base}: #{PythonRepr.string(path)}" unless bytes_repr
+      return "#{base}: #{PluginHelpers::FileAttrs.python_bytes_repr(path)} -> #{PluginHelpers::FileAttrs.python_bytes_repr(path2)}" if path2
+      "#{base}: #{PluginHelpers::FileAttrs.python_bytes_repr(path)}"
     end
 
     # AnsibleModule.atomic_move (ansible-core 2.19.11,
@@ -593,7 +593,7 @@ module Krikri
     private def atomic_move_workaround(src : String, dest : String, dest_info : File::Info?, ex : File::Error) : PluginResult?
       errno = ex.os_error.try(&.value)
       unless errno && ATOMIC_MOVE_WORKAROUND_ERRNOS.includes?(errno)
-        return atomic_move_crash("Could not replace '#{dest}' with '#{src}'.",
+        return atomic_move_crash("Could not replace #{PythonRepr.string(dest)} with #{PythonRepr.string(src)}.",
           python_os_error_text(ex, src, dest))
       end
 
@@ -603,7 +603,7 @@ module Krikri
         python_mkstemp_dir(stage)
       rescue ex : MkstempFailure
         return atomic_move_crash(
-          "The destination directory '#{python_dirname(dest)}' is not writable by the current user.",
+          "The destination directory #{PythonRepr.string(python_dirname(dest))} is not writable by the current user.",
           ex.cause_text)
       end
 
@@ -611,7 +611,7 @@ module Krikri
         move_source_into_stage(src, stage, dest_info)
       rescue ex : File::Error
         File.delete(stage) if File.exists?(stage)
-        return atomic_move_crash("Failed to replace '#{dest}' with '#{src}'.",
+        return atomic_move_crash("Failed to replace #{PythonRepr.string(dest)} with #{PythonRepr.string(src)}.",
           python_os_error_text(ex, src, stage))
       end
 
@@ -620,7 +620,7 @@ module Krikri
       rescue ex : File::Error
         File.delete(stage) if File.exists?(stage)
         return atomic_move_crash(
-          "Unable to make '#{src}' into to '#{dest}', failed final rename from '#{stage}'.",
+          "Unable to make #{PythonRepr.string(src)} into to #{PythonRepr.string(dest)}, failed final rename from #{PythonRepr.string(stage)}.",
           python_os_error_text(ex, stage, dest))
       end
       nil
@@ -744,10 +744,10 @@ module Krikri
     private def os_error_text(e : File::Error, dir : String) : String
       errno = e.os_error.try(&.value)
       case errno
-      when  1 then "[Errno 1] Operation not permitted: '#{dir}'"
-      when  2 then "[Errno 2] No such file or directory: '#{dir}'"
-      when 13 then "[Errno 13] Permission denied: '#{dir}'"
-      when 20 then "[Errno 20] Not a directory: '#{dir}'"
+      when  1 then "[Errno 1] Operation not permitted: #{PythonRepr.string(dir)}"
+      when  2 then "[Errno 2] No such file or directory: #{PythonRepr.string(dir)}"
+      when 13 then "[Errno 13] Permission denied: #{PythonRepr.string(dir)}"
+      when 20 then "[Errno 20] Not a directory: #{PythonRepr.string(dir)}"
       else         "[Errno #{errno}] #{e.message}"
       end
     end

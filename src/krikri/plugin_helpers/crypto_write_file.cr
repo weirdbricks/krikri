@@ -4,6 +4,9 @@ lib LibC
   fun umask(mask : ModeT) : ModeT
 end
 
+require "../python_repr"
+require "./file_attrs"
+
 module Krikri
   module PluginHelpers
     # community.crypto's private module_utils/_io.py write_file(): stage
@@ -78,8 +81,8 @@ module Krikri
           errno = ex.os_error.try(&.value)
           unless errno && FALLBACK_ERRNOS.includes?(errno)
             # write_file hands atomic_move abspath(bytes tmp_name), so
-            # Python reprs the source as b'...'.
-            raise WriteError.new("Could not replace '#{dest}' with b'#{src}'.")
+            # Python reprs the source as a bytes literal.
+            raise WriteError.new("Could not replace #{PythonRepr.string(dest)} with #{FileAttrs.python_bytes_repr(src)}.")
           end
           fallback_move(src, dest)
         end
@@ -91,7 +94,7 @@ module Krikri
         begin
           stage_file = File.tempfile(".ansible_tmp", File.basename(dest), dir: dest_dir)
         rescue File::Error
-          raise WriteError.new("The destination directory '#{dest_dir}' is not writable by the current user.")
+          raise WriteError.new("The destination directory #{PythonRepr.string(dest_dir)} is not writable by the current user.")
         end
         stage = stage_file.path
         begin
@@ -100,12 +103,12 @@ module Krikri
           begin
             File.rename(stage, dest)
           rescue File::Error
-            raise WriteError.new("Unable to make b'#{src}' into to '#{dest}', failed final rename from '#{stage}'.")
+            raise WriteError.new("Unable to make #{FileAttrs.python_bytes_repr(src)} into to #{PythonRepr.string(dest)}, failed final rename from #{PythonRepr.string(stage)}.")
           end
         rescue ex : WriteError
           raise ex
         rescue File::Error
-          raise WriteError.new("Failed to replace '#{dest}' with b'#{src}'.")
+          raise WriteError.new("Failed to replace #{PythonRepr.string(dest)} with #{FileAttrs.python_bytes_repr(src)}.")
         ensure
           cleanup(stage)
         end
