@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: comparison retype probe with side-effecting pipe lookup
+      debug:
+        msg: "{{ (lookup('pipe', 'echo x >> counter.txt; echo 7') | trim) < 10 }}"
+      ignore_errors: true
+    - name: count
+      debug:
+        msg: "{{ lookup('file', 'counter.txt') | length }}"

@@ -3706,10 +3706,10 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
-  # issue #3679: the strict-undefined probe re-renders the expression, so
-  # calling it after an engine failure ran a side-effecting lookup again.
-  # The comparison fallback itself still renders through the engine and
-  # hand-rolled evaluator; the probe must not add another execution.
+  # issue #3679/#3957: the strict-undefined probe re-renders the expression, so
+  # calling it after an engine failure ran a side-effecting lookup again. A
+  # side-effecting expression whose engine render fails must surface that
+  # failure directly instead of falling back to a second evaluation.
   describe "side-effecting lookups in comparison and mult/div fallbacks" do
     it "does not probe a comparison expression that already ran lookup('pipe', ...)" do
       counter = PluginSpecHelper.tmp_path("probe-comparison-side-effect")
@@ -3718,7 +3718,17 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
         "can only concatenate str (not \"list\") to str") do
         evaluator.evaluate("lookup('pipe', 'echo x >> #{counter}') + [] == 1")
       end
-      File.read_lines(counter).size.must_equal(3)
+      File.read_lines(counter).size.must_equal(1)
+    end
+
+    it "evaluates a side-effecting comparison operand only once" do
+      counter = PluginSpecHelper.tmp_path("comparison-side-effect-once")
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      assert_raises_message(Krikri::VariableSubstitutor::ComparisonTypeError,
+        "'<' not supported between instances of 'str' and 'int'") do
+        evaluator.evaluate("(lookup('pipe', 'echo x >> #{counter}; echo 7') | trim) < 10")
+      end
+      File.read_lines(counter).size.must_equal(1)
     end
 
     it "does not probe a mult/div expression that already ran lookup('pipe', ...)" do
