@@ -1361,41 +1361,50 @@ module Krikri
         end
 
         # Simple variable lookup
-        begin
-          value = render_via_jinja_value(expr)
-          value ? @lookup.format_value(value) : undefined_render(expr)
-        rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
-          raise e
-        rescue e : KrikriJinja::TemplateError
-          if Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
-            raise Krikri::PlusMinusOperandError.new(e.raw_message)
-          end
-          # A mutual-template cycle's recursion error is not an unknown
-          # construct - re-raised (unwrapped from the engine's TemplateError
-          # when needed) so the fallback lookup below re-attempting the
-          # same cycle cannot resurrect the hang.
-          Rerender.re_raise_recursion(e)
-          # A leading unary minus whose the engine evaluation failed: negate a
-          # numeric operand, raise on a missing bare reference or a
-          # non-numeric one - Jinja2/Ansible fails the task on both
-          # (`- missing_var`, `- 'abc'`), while the plain-lookup fallback
-          # below silently rendered the "undefined" sentinel (found by
-          # bin/differential_fuzz: "cannot negate" divergences). Same
-          # conservative shape-gating the strict `+` operand resolution
-          # uses: a genuinely-missing operand only raises when it matches
-          # REGEX_BARE_VAR_REF (an operand shape this evaluator simply
-          # can't resolve must stay a lenient fallback, not become a
-          # spurious task failure).
-          if operand = unary_minus_operand(expr)
-            negated = evaluate_unary_minus(operand)
-            return negated if negated
-          end
-          if e.kind == KrikriJinja::ErrorKind::Type || e.kind == KrikriJinja::ErrorKind::Runtime
-            if wording = VariableSubstitutor::JinjaRenderer.membership_expression_error_wording(expr, @vars, decode: @decode)
-              raise RenderExpressionError.new(wording)
+        evaluate_simple_jinja(expr)
+      end
+
+      # The single-variable-lookup fallback, with the side-effect replay kept
+      # alive across the membership-wording probe so a lookup runs once.
+      private def evaluate_simple_jinja(expr : String) : String
+        LookupReplay.scope do |replay|
+          mark = replay.mark
+          begin
+            value = render_via_jinja_value(expr)
+            value ? @lookup.format_value(value) : undefined_render(expr)
+          rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise e
+          rescue e : KrikriJinja::TemplateError
+            if Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
+              raise Krikri::PlusMinusOperandError.new(e.raw_message)
             end
+            # A mutual-template cycle's recursion error is not an unknown
+            # construct - re-raised (unwrapped from the engine's TemplateError
+            # when needed) so the fallback lookup below re-attempting the
+            # same cycle cannot resurrect the hang.
+            Rerender.re_raise_recursion(e)
+            # A leading unary minus whose the engine evaluation failed: negate a
+            # numeric operand, raise on a missing bare reference or a
+            # non-numeric one - Jinja2/Ansible fails the task on both
+            # (`- missing_var`, `- 'abc'`), while the plain-lookup fallback
+            # below silently rendered the "undefined" sentinel (found by
+            # bin/differential_fuzz: "cannot negate" divergences). Same
+            # conservative shape-gating the strict `+` operand resolution
+            # uses: a genuinely-missing operand only raises when it matches
+            # REGEX_BARE_VAR_REF (an operand shape this evaluator simply
+            # can't resolve must stay a lenient fallback, not become a
+            # spurious task failure).
+            if operand = unary_minus_operand(expr)
+              negated = evaluate_unary_minus(operand)
+              return negated if negated
+            end
+            if e.kind == KrikriJinja::ErrorKind::Type || e.kind == KrikriJinja::ErrorKind::Runtime
+              if wording = VariableSubstitutor::JinjaRenderer.membership_expression_error_wording(expr, @vars, decode: @decode, lookup_mark: mark)
+                raise RenderExpressionError.new(wording)
+              end
+            end
+            @lookup.simple(expr)
           end
-          @lookup.simple(expr)
         end
       end
 

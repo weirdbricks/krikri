@@ -1,0 +1,35 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [membership error wording with side-effecting pipe lookup] ****************
+[ERROR]: Task failed: A 'when' expression failed: Error rendering expression: argument of type 'int' is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: membership error wording with side-effecting pipe lookup
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error rendering expression: argument of type 'int' is not iterable
+Origin: <WORK>/playbook.yml:7:13
+
+5       debug:
+6         msg: "x"
+7       when: lookup('pipe', 'echo BC >> counter.txt; printf 7') in 5
+              ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error rendering expression: argument of type 'int' is not iterable"}
+...ignoring
+
+TASK [count] *******************************************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

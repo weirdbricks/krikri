@@ -1,0 +1,11 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: membership error wording with side-effecting pipe lookup
+      debug:
+        msg: "x"
+      when: lookup('pipe', 'echo BC >> counter.txt; printf 7') in 5
+      ignore_errors: true
+    - name: count
+      debug:
+        msg: "{{ lookup('file', 'counter.txt') | length }}"
