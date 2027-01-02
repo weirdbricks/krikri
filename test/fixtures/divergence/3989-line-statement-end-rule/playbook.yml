@@ -1,0 +1,25 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template with line statement and indented next line
+      ansible.builtin.template:
+        src: templates/indent.j2
+        dest: "{{ playbook_dir }}/indent.out"
+    - name: cat indented template
+      ansible.builtin.command: cat "{{ playbook_dir }}/indent.out"
+      register: indented
+    - name: show indented template
+      ansible.builtin.debug:
+        var: indented.stdout
+    - name: template with multi-line string in line statement
+      ansible.builtin.template:
+        src: templates/multiline.j2
+        dest: "{{ playbook_dir }}/multiline.out"
+    - name: cat multi-line template
+      ansible.builtin.command: cat "{{ playbook_dir }}/multiline.out"
+      register: multiline
+    - name: show multi-line template
+      ansible.builtin.debug:
+        var: multiline.stdout
