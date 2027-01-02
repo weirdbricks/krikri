@@ -2665,7 +2665,7 @@ module Krikri
               entries = [item]
             end
             entries.each do |entry|
-              hash = entry.as_h? || raise "lists_mergeby: list item is not a dict: #{entry.to_json}"
+              hash = entry.as_h? || raise "Elements of list arguments for lists_mergeby must be dictionaries. #{PythonRepr.str(entry)} is <class '#{combine_type_name(entry)}'>"
               # community.general's list_mergeby merges only items carrying
               # the merge key; a keyless mapping is skipped.
               item_key = hash[merge_key]?

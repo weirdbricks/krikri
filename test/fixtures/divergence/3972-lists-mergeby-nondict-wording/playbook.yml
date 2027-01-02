@@ -1,0 +1,7 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: lists_mergeby non-dict element
+      debug:
+        msg: "{{ [[1, 2], [3]] | community.general.lists_mergeby('x') }}"

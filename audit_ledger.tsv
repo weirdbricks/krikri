@@ -2585,6 +2585,7 @@ test/fixtures/divergence/3965-atomic-move-path-repr/	divergence-case	corpus:3965
 test/fixtures/divergence/3967-atomic-move-symlink-dest-mode/	divergence-case	corpus:3967-atomic-move-symlink-dest-mode	pending	-	-	-	-	-
 test/fixtures/divergence/3968-crypto-write-file-symlink-dest/	divergence-case	corpus:3968-crypto-write-file-symlink-dest	pending	-	-	-	-	-
 test/fixtures/divergence/3970-dict2items-none-key-serialization/	divergence-case	corpus:3970-dict2items-none-key-serialization	pending	-	-	-	-	-
+test/fixtures/divergence/3972-lists-mergeby-nondict-wording/	divergence-case	corpus:3972-lists-mergeby-nondict-wording	pending	-	-	-	-	-
 test/fixtures/divergence/3974-lists-mergeby-bigint-merge-key/	divergence-case	corpus:3974-lists-mergeby-bigint-merge-key	pending	-	-	-	-	-
 test/fixtures/divergence/3979-arg-binding-did-you-mean/	divergence-case	corpus:3979-arg-binding-did-you-mean	pending	-	-	-	-	-
 test/fixtures/divergence/3986-omit-binary-op-type-names/	divergence-case	corpus:3986-omit-binary-op-type-names	pending	-	-	-	-	-
@@ -4766,6 +4767,7 @@ test/integration/divergence_cases/3965-atomic-move-path-repr.cr	divergence-case	
 test/integration/divergence_cases/3967-atomic-move-symlink-dest-mode.cr	divergence-case	corpus:3967-atomic-move-symlink-dest-mode	pending	-	-	-	-	-
 test/integration/divergence_cases/3968-crypto-write-file-symlink-dest.cr	divergence-case	corpus:3968-crypto-write-file-symlink-dest	pending	-	-	-	-	-
 test/integration/divergence_cases/3970-dict2items-none-key-serialization.cr	divergence-case	corpus:3970-dict2items-none-key-serialization	pending	-	-	-	-	-
+test/integration/divergence_cases/3972-lists-mergeby-nondict-wording.cr	divergence-case	corpus:3972-lists-mergeby-nondict-wording	pending	-	-	-	-	-
 test/integration/divergence_cases/3974-lists-mergeby-bigint-merge-key.cr	divergence-case	corpus:3974-lists-mergeby-bigint-merge-key	pending	-	-	-	-	-
 test/integration/divergence_cases/3979-arg-binding-did-you-mean.cr	divergence-case	corpus:3979-arg-binding-did-you-mean	pending	-	-	-	-	-
 test/integration/divergence_cases/3986-omit-binary-op-type-names.cr	divergence-case	corpus:3986-omit-binary-op-type-names	pending	-	-	-	-	-
