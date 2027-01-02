@@ -624,7 +624,7 @@ src/krikri/variable_substitutor/comparison_evaluator.cr	engine	engine:variable_s
 src/krikri/variable_substitutor/expression_evaluator.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	484911cbb1cc35bf8ba72d92364dd9f3d568e76753c7031ae409bcff718e2645	#3907,#3930	delta re-audit: ternary-None candidate refuted by real (renders empty); probe side-effect guard gaps; quality: comment drift cluster
 src/krikri/variable_substitutor/expression_read_paths.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	2fedb044a0ac777dda038411feaf914340c25ffdb63b93d19262566797354e8f	#3902,#3903	parenthesized operator gate and chain dict-membership narrowing gaps confirmed vs real
 src/krikri/variable_substitutor/filter_core.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	e1223833fb11eb8e21435298179c06a17b0c198869b870bc3b5c11324f9dceed	#3894,#3895,#3896,#3897,#3898,#3899,#3900,#3901,#3931	delta re-audit: union operand wordings, tagged names, log/pow NaN and inf, to_uuid namespace, urlsplit repr, rekey bool/int collision confirmed vs real; quality: dead to_set_items
-src/krikri/variable_substitutor/filter_engine.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	6f3ea70f8b59358280030538b8c8ff11d4794f0837335494aa286b368bb8bc92	#3904,#3933	join missing from STRINGIFYING_FILTERS (deferred member leak) confirmed vs real; quality: stale constructor comment
+src/krikri/variable_substitutor/filter_engine.cr	engine	engine:variable_substitutor	stale	0.9.4485	adb908bd27a	6f3ea70f8b59358280030538b8c8ff11d4794f0837335494aa286b368bb8bc92	#3904,#3933	join missing from STRINGIFYING_FILTERS (deferred member leak) confirmed vs real; quality: stale constructor comment
 src/krikri/variable_substitutor/hostvars_context.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	8a5f95ed3dcd2e82771f36c230732b9a5a4bf5c06d2a45d1a162d727557c6e93	#3719	re-audit: quoted-literal unescape candidate refuted (real keeps escapes verbatim in subscript literals); #3719 still open
 src/krikri/variable_substitutor/jinja_renderer.cr	engine	engine:variable_substitutor	findings	0.9.4485	adb908bd27a	0ea2b46cdcf4242ca157824ea81cc7d7b995dc02d45c3de988a9760f9bf119cd	#3932	delta re-audit behaviorally clean (omit model, unknown-test wording verified vs real); quality: stale comments
 src/krikri/variable_substitutor/jinja_var_resolver.cr	engine	engine:variable_substitutor	audited	0.9.4485	adb908bd27a	a40a651b7f1bf2c796a3f26f8d2460cefb1e61077dec8558f2a67d6ac2bdbb59	#3699	clean: delta re-audit; omit object model and datatag type names verified vs real
@@ -2534,6 +2534,7 @@ test/fixtures/divergence/3898-log-pow-nan/	divergence-case	corpus:3898-log-pow-n
 test/fixtures/divergence/3900-urlsplit-repr-quoting/	divergence-case	corpus:3900-urlsplit-repr-quoting	pending	-	-	-	-	-
 test/fixtures/divergence/3901-rekey-bool-int-collision/	divergence-case	corpus:3901-rekey-bool-int-collision	pending	-	-	-	-	-
 test/fixtures/divergence/3903-chain-dict-membership/	divergence-case	corpus:3903-chain-dict-membership	pending	-	-	-	-	-
+test/fixtures/divergence/3904-join-deferred-member/	divergence-case	corpus:3904-join-deferred-member	pending	-	-	-	-	-
 test/fixtures/divergence/3905-slice-literal-bounds/	divergence-case	corpus:3905-slice-literal-bounds	pending	-	-	-	-	-
 test/fixtures/divergence/3906-slice-key-colon/	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
 test/fixtures/divergence/3908-indexed-lookup-rescue/	divergence-case	corpus:3908-indexed-lookup-rescue	pending	-	-	-	-	-
@@ -4689,6 +4690,7 @@ test/integration/divergence_cases/3898-log-pow-nan.cr	divergence-case	corpus:389
 test/integration/divergence_cases/3900-urlsplit-repr-quoting.cr	divergence-case	corpus:3900-urlsplit-repr-quoting	pending	-	-	-	-	-
 test/integration/divergence_cases/3901-rekey-bool-int-collision.cr	divergence-case	corpus:3901-rekey-bool-int-collision	pending	-	-	-	-	-
 test/integration/divergence_cases/3903-chain-dict-membership.cr	divergence-case	corpus:3903-chain-dict-membership	pending	-	-	-	-	-
+test/integration/divergence_cases/3904-join-deferred-member.cr	divergence-case	corpus:3904-join-deferred-member	pending	-	-	-	-	-
 test/integration/divergence_cases/3905-slice-literal-bounds.cr	divergence-case	corpus:3905-slice-literal-bounds	pending	-	-	-	-	-
 test/integration/divergence_cases/3906-slice-key-colon.cr	divergence-case	corpus:3906-slice-key-colon	pending	-	-	-	-	-
 test/integration/divergence_cases/3908-indexed-lookup-rescue.cr	divergence-case	corpus:3908-indexed-lookup-rescue	pending	-	-	-	-	-

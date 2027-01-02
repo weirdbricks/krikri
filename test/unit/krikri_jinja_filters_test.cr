@@ -822,6 +822,19 @@ describe Krikri::KrikriJinjaFilters do
     end
   end
 
+  # issue #3904: list/sort/map over a dict iterate its keys too, so a
+  # deferred value under a key must not render when the filter never reads it.
+  it "does not resolve deferred dict values for key-only list/sort/map" do
+    vars = {"u" => JSON.parse(%({"a": "{{ undef_member }}", "b": "plain"}))}
+    sub = Krikri::VarSubstitutor.new(vars: vars)
+    sub.substitute(%({{ u | list | join(',') }}), strict: true).must_equal("a,b")
+    sub.substitute(%({{ u | sort | join(',') }}), strict: true).must_equal("a,b")
+    sub.substitute(%({{ u | map('string') | join(',') }}), strict: true).must_equal("a,b")
+    assert_raises_message(Krikri::UndefinedVariableError, /'undef_member' is undefined/) do
+      sub.substitute(%({{ u.values() | list | sort | join(',') }}), strict: true)
+    end
+  end
+
   it "path_join fails like os.path.join on a strict undefined inside a tuple" do
     # ansible's path_join hands a TUPLE operand straight to os.path.join, so
     # a strict undefined crossing it fails THERE, TypeError included in the

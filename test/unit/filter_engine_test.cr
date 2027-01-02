@@ -453,6 +453,24 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(JSON.parse(%({"a": 1, "b": 2})), %(join('-'))).as_s.must_equal("a-b")
   end
 
+  it "fails join on a deferred member without reading a dict's values" do
+    # join stringifies every item (issue #3904); an array's deferred member
+    # must fail, while a dict only iterates its keys (issue #3948).
+    Krikri::VarSubstitutor.with_deferred_leaf_scope do
+      Krikri::VarSubstitutor.record_deferred_leaf("{{ nope }}", "'nope' is undefined", "nope")
+      engine.apply(JSON.parse(%({"a": "{{ nope }}"})), %(join(','))).as_s.must_equal("a")
+      assert_raises_message(Krikri::UndefinedVariableError, "'nope' is undefined") do
+        engine.apply(JSON.parse(%(["{{ nope }}"])), %(join(',')))
+      end
+    end
+  end
+
+  it "iterates a dict's keys for list and map without reading its values" do
+    value = JSON.parse(%({"a": "{{ nope }}", "b": "plain"}))
+    engine.apply(value, "list").as_a.map(&.as_s).must_equal(["a", "b"])
+    engine.apply(value, %(map('string'))).as_a.map(&.as_s).must_equal(["a", "b"])
+  end
+
   it "fails join on a non-iterable operand like ansible, instead of joining nothing" do
     # Python's TypeError for iter(None)/iter(int)/iter(bool)/iter(float)
     # surfaces as ansible's "The filter plugin ... failed" wrapper. The

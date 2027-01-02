@@ -164,12 +164,18 @@ module Krikri
         string upper lower capitalize title trim replace center format
         regex_replace urlencode pprint tojson to_json to_nice_json to_yaml
         to_nice_yaml b64encode hash checksum md5 sha1 to_uuid quote comment
-        escape e forceescape wordcount truncate
+        escape e forceescape wordcount truncate join
       )
 
-      private def strict_render_deferred_leaves(value : JSON::Any) : JSON::Any
+      # `join` turns an iterable into text by stringifying each ITEM; for a
+      # dict that iterates its keys only (Python/Jinja), so its values are
+      # never read (issue #3948/#3904).
+      KEY_ONLY_STRINGIFYING_FILTERS = %w(join)
+
+      private def strict_render_deferred_leaves(value : JSON::Any, skip_hash_values : Bool = false) : JSON::Any
         return value unless value.raw.is_a?(Array) || value.raw.is_a?(Hash)
         return value if chain_root_unsafe?
+        return value if skip_hash_values && value.raw.is_a?(Hash)
         raise_deferred_member(value)
         value
       end

@@ -442,7 +442,7 @@ module Krikri
       # length/count only measure the container; they never read its
       # members, so a lazy container still answers (a direct undefined
       # value is propagated by the engine before this hook).
-      return value if short.in?("length", "count", "list")
+      return value if short.in?("length", "count")
       case short
       when "combine", "selectattr", "rejectattr", "path_join"
         return value
@@ -453,14 +453,15 @@ module Krikri
         return value
       when "random"
         return value
-      when "join", "reverse"
+      when "join", "reverse", "list", "sort"
         # Python/Jinja iterate a dict for its keys only, so a deferred dict
-        # value must never resolve (issue #3948). Handing the filter the key
-        # list also keeps the engine's own nested-undefined propagation from
-        # walking the dict's values before the filter runs.
+        # value must never resolve (issues #3948/#3904). Handing the filter
+        # the key list also keeps the engine's own nested-undefined
+        # propagation from walking the dict's values before the filter runs.
         value = KrikriJinja::AnyValue.new(KrikriJinja.to_iterable(value)) if value.raw.is_a?(Hash)
       when "map"
         unless kwargs.has_key?("attribute")
+          value = KrikriJinja::AnyValue.new(KrikriJinja.to_iterable(value)) if value.raw.is_a?(Hash)
           consume_undefined(value)
           args.each { |arg| consume_undefined(arg) }
           kwargs.each_value { |arg| consume_undefined(arg) }
@@ -513,11 +514,8 @@ module Krikri
         end
         nil
       when Hash
-        raw.each_value do |item|
-          if found = strict_or_nested_undefined(item)
-            return found
-          end
-        end
+        # `list` over a dict reads its keys only, never the mapping values,
+        # so a deferred value under a key must stay unread (issue #3904).
         nil
       when KrikriJinja::TupleValue
         raw.items.each do |item|
@@ -5974,18 +5972,20 @@ module Krikri
     private def self.guard_deferred_leaf_filters : Nil
       VariableSubstitutor::FilterEngine::STRINGIFYING_FILTERS.each do |name|
         next unless builtin = KrikriJinja.default_engine.filters[name]?
+        key_only = VariableSubstitutor::FilterEngine::KEY_ONLY_STRINGIFYING_FILTERS.includes?(name)
         KrikriJinja.default_engine.register_filter(name) do |value, args, kwargs, context|
-          raise_deferred_leaf(value)
+          raise_deferred_leaf(value, skip_hash_values: key_only && value.raw.is_a?(Hash))
           args.each { |arg| raise_deferred_leaf(arg) }
           builtin.call(value, args, kwargs, context)
         end
       end
     end
 
-    private def self.raise_deferred_leaf(value : KrikriJinja::AnyValue, member : Bool = false) : Nil
+    private def self.raise_deferred_leaf(value : KrikriJinja::AnyValue, member : Bool = false, skip_hash_values : Bool = false) : Nil
       case raw = value.raw
-      when Array                   then raw.each { |item| raise_deferred_leaf(item, true) }
-      when Hash                    then raw.each_value { |item| raise_deferred_leaf(item, true) }
+      when Array then raw.each { |item| raise_deferred_leaf(item, true) }
+      when Hash
+        raw.each_value { |item| raise_deferred_leaf(item, true) } unless skip_hash_values
       when KrikriJinja::TupleValue then raw.items.each { |item| raise_deferred_leaf(item, true) }
       when Krikri::DeferredUndefined
         message = raw.hint || "'undefined' is undefined"
