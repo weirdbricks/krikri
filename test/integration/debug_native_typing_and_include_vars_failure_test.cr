@@ -196,6 +196,30 @@ BLOCK
     stderr_text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'nope_zzz' is undefined\nOrigin: PB:7:11")
   end
 
+  it "evaluates a side-effecting bracket lookup once when a later operand is undefined (issue #3958)" do
+    counter = File.tempname("bracket-lookup-once", ".txt")
+    stdout_text, _ = run_krikri(<<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          d:
+            l: [1, 2]
+        tasks:
+          - name: bracket lookup with q alias and undefined after
+            debug:
+              msg: "{{ d['l'].copy()[q('pipe', 'echo x >> #{counter}; echo 0')[0] | int] ~ missing_var }}"
+            ignore_errors: true
+          - name: count
+            debug:
+              msg: "{{ lookup('file', '#{counter}') | length }}"
+      YAML
+    stdout_text.must_include("'missing_var' is undefined")
+    stdout_text.must_include(%("msg": 1))
+    File.read(counter).lines.size.must_equal(1)
+  ensure
+    File.delete(counter) if counter && File.exists?(counter)
+  end
+
   it "fails include_vars with Ansible's result keys and action-level block" do
     stdout_text, _ = run_krikri(<<-YAML)
       - hosts: localhost
