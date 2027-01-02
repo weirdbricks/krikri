@@ -620,7 +620,7 @@ src/krikri/unsafe_values.cr	engine	-	pending	-	-	-	-	-
 src/krikri/value_origin_chain.cr	engine	-	pending	-	-	-	-	-
 src/krikri/var_origin.cr	engine	-	pending	-	-	-	-	-
 src/krikri/variable_substitutor.cr	engine	-	stale	1.0.72	661fd3b462c	8465a5b8365826d79fb51aaf30e69afcb6768570b4da4adaa82e921700763087	#3998,#4001	first audit; substitution core traced vs jinja2 3.1.6 trim semantics and ansible _jinja_bits; probe coverage gap #3998, fail-open gate comment #4001
-src/krikri/variable_substitutor/array_slicer.cr	engine	engine:variable_substitutor	findings	1.0.72	661fd3b462c	75008d9255313dfa734c9adc56e2c447483eb26d61795b48b81e6c9bf2395c41	#3905,#3906,#3995	deltas 955bffdc100/2ce44f1ad3d verified vs jinja2/CPython; None-bound slice divergence confirmed in 3905-style fallback context (#3995); literal over-acceptance and subscript-key candidates did not reproduce centrally, dropped
+src/krikri/variable_substitutor/array_slicer.cr	engine	engine:variable_substitutor	stale	1.0.72	661fd3b462c	75008d9255313dfa734c9adc56e2c447483eb26d61795b48b81e6c9bf2395c41	#3905,#3906,#3995	deltas 955bffdc100/2ce44f1ad3d verified vs jinja2/CPython; None-bound slice divergence confirmed in 3905-style fallback context (#3995); literal over-acceptance and subscript-key candidates did not reproduce centrally, dropped
 src/krikri/variable_substitutor/comparison_evaluator.cr	engine	engine:variable_substitutor	stale	1.0.72	661fd3b462c	e5eed62b978c0f253435cf8dafeb5a06d461eecb39768df6d070212cdede6142	#3907,#3957	no delta; dotted-numeric comparison candidate did not reproduce vs 2.21.6 (when: and debug contexts match) and was dropped; #3957 probe item recorded
 src/krikri/variable_substitutor/expression_evaluator.cr	engine	engine:variable_substitutor	stale	1.0.72	661fd3b462c	fa1787b2e19b114533cda0538b6912e658b841d88e3dd99cf3bc62dcbceb1bd9	#3907,#3930	delta re-audit clean vs 2.21.6; two candidates (omit truthiness in or/and, omit tilde leak) did not reproduce centrally and were dropped
 src/krikri/variable_substitutor/expression_read_paths.cr	engine	engine:variable_substitutor	findings	1.0.72	661fd3b462c	44867845e6cc1ad1ab949ae780fe0be946a7f068b8d73697cd1e32ca08740f1e	#3902,#3903,#3997	deltas verified; negative-literal subscript whole-value over-render confirmed (sibling lookup runs 1x vs real 0x) filed as #3997
@@ -2594,6 +2594,7 @@ test/fixtures/divergence/3987-empty-delimiter-raw-blocks/	divergence-case	corpus
 test/fixtures/divergence/3988-template-tag-close-balance/	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
 test/fixtures/divergence/3989-line-statement-end-rule/	divergence-case	corpus:3989-line-statement-end-rule	pending	-	-	-	-	-
 test/fixtures/divergence/3994-atomic-move-inner-failed-to-replace/	divergence-case	corpus:3994-atomic-move-inner-failed-to-replace	pending	-	-	-	-	-
+test/fixtures/divergence/3995-slice-none-bounds/	divergence-case	corpus:3995-slice-none-bounds	pending	-	-	-	-	-
 test/fixtures/divergence/3996-membership-wording-probe/	divergence-case	corpus:3996-membership-wording-probe	pending	-	-	-	-	-
 test/fixtures/divergence/3999-unreachable-msg-ssh-host-alias/	divergence-case	corpus:3999-unreachable-msg-ssh-host-alias	pending	-	-	-	-	-
 test/fixtures/divergence/4007-role-filter-map-probe/	divergence-case	corpus:4007-role-filter-map-probe	pending	-	-	-	-	-
@@ -4783,6 +4784,7 @@ test/integration/divergence_cases/3986-omit-binary-op-type-names.cr	divergence-c
 test/integration/divergence_cases/3987-empty-delimiter-raw-blocks.cr	divergence-case	corpus:3987-empty-delimiter-raw-blocks	pending	-	-	-	-	-
 test/integration/divergence_cases/3988-template-tag-close-balance.cr	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
 test/integration/divergence_cases/3989-line-statement-end-rule.cr	divergence-case	corpus:3989-line-statement-end-rule	pending	-	-	-	-	-
+test/integration/divergence_cases/3995-slice-none-bounds.cr	divergence-case	corpus:3995-slice-none-bounds	pending	-	-	-	-	-
 test/integration/divergence_cases/3996-membership-wording-probe.cr	divergence-case	corpus:3996-membership-wording-probe	pending	-	-	-	-	-
 test/integration/divergence_cases/3999-unreachable-msg-ssh-host-alias.cr	divergence-case	corpus:3999-unreachable-msg-ssh-host-alias	pending	-	-	-	-	-
 test/integration/divergence_cases/4007-role-filter-map-probe.cr	divergence-case	corpus:4007-role-filter-map-probe	pending	-	-	-	-	-

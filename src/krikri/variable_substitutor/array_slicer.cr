@@ -60,10 +60,12 @@ module Krikri
       end
 
       # Same contract for the step: empty means 1, a non-integer step is
-      # TypeError, and a zero step is ValueError.
+      # TypeError, and a zero step is ValueError. A literal/var `none` is
+      # Python's None, which is the default step rather than a TypeError.
       private def parse_slice_step(str : String) : BigInt
         return BigInt.new(1) if str.empty?
         step = evaluate_slice_int(str)
+        return BigInt.new(1) if step.nil?
         raise RenderExpressionError.new(SLICE_ZERO_STEP_ERROR) if step == 0
         step
       end
@@ -71,8 +73,9 @@ module Krikri
       # Slice bounds are Python expressions, not base-10 Int32 text: literal
       # grammar includes 0x/0o/0b, `_` separators and arbitrary precision
       # (CPython clamps huge bounds), while variable/arithmetic bounds like
-      # `n` or `1 + 1` evaluate against the task vars first.
-      private def evaluate_slice_int(str : String) : BigInt
+      # `n` or `1 + 1` evaluate against the task vars first. Returns nil for
+      # Python's None (`none`, `None`, null var), which is the default bound.
+      private def evaluate_slice_int(str : String) : BigInt?
         if literal = parse_python_int_literal(str)
           return literal
         end
@@ -90,6 +93,8 @@ module Krikri
           BigInt.new(raw)
         when Bool
           BigInt.new(raw ? 1 : 0)
+        when Nil
+          nil
         else
           raise_slice_index_error
         end

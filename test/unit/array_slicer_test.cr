@@ -115,4 +115,16 @@ describe Krikri::VariableSubstitutor::ArraySlicer do
     slicer.slice("a[:n]").must_equal("[1,2]")
     slicer.slice("a[1 + 1:]").must_equal("[3]")
   end
+
+  it "treats none literals and null vars as default slice bounds and step" do
+    v = Hash(String, JSON::Any).new
+    v["a"] = JSON.parse(%([1, 2, 3]))
+    v["nl"] = JSON::Any.new(nil)
+    slicer = Krikri::VariableSubstitutor::ArraySlicer.new(v)
+    slicer.slice("a[none:]").must_equal("[1,2,3]")
+    slicer.slice("a[None:]").must_equal("[1,2,3]")
+    slicer.slice("a[1:none]").must_equal("[2,3]")
+    slicer.slice("a[::none]").must_equal("[1,2,3]")
+    slicer.slice("a[nl:]").must_equal("[1,2,3]")
+  end
 end
