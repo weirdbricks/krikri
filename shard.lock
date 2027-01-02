@@ -20,6 +20,10 @@ shards:
     git: https://github.com/crystal-lang/crystal-db.git
     version: 0.15.0
 
+  flint:
+    git: https://github.com/paddor/flint.cr.git
+    version: 0.1.1+git.commit.d887b2a49ca15e64ddc189d07e0fd95cb7a2ff5b
+
   krikri-aws-signer:
     git: https://github.com/weirdbricks/krikri-aws-signer.git
     version: 1.0.0+git.commit.82fd59dc9d1a4fb168f95b2996ac036e663e7e21
@@ -54,7 +58,7 @@ shards:
 
   openrsync-crystal-core:
     git: https://github.com/weirdbricks/openrsync-crystal-core.git
-    version: 0.8.3
+    version: 0.8.5
 
   openrsync-crystal-ssh:
     git: https://github.com/weirdbricks/openrsync-crystal-ssh.git
