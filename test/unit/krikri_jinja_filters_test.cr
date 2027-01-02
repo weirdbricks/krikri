@@ -1171,6 +1171,39 @@ describe Krikri::KrikriJinjaFilters do
       "dict_to_list_of_dict_key_value_elements() got multiple values for argument 'mydict'")
   end
 
+  it "validates items2dict positional and keyword binding like CPython" do
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ [{'key': 'a', 'value': 1}] | items2dict(bogus=1) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.items2dict' failed: " \
+      "list_of_dict_key_value_elements_to_dict() got an unexpected keyword argument 'bogus'")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ [{'k': 'a', 'v': 1}] | items2dict('k', 'v', 'x') }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.items2dict' failed: " \
+      "list_of_dict_key_value_elements_to_dict() takes from 1 to 3 positional arguments but 4 were given")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ [{'key': 'a', 'value': 1}] | items2dict('k', key_name='k2') }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.items2dict' failed: " \
+      "list_of_dict_key_value_elements_to_dict() got multiple values for argument 'key_name'")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ [{'k': 'a', 'v': 1}] | items2dict('k', 'v', 'x', bogus=1) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.items2dict' failed: " \
+      "list_of_dict_key_value_elements_to_dict() got an unexpected keyword argument 'bogus'")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ [{'key': 'a', 'value': 1}] | items2dict(mylist=2) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.items2dict' failed: " \
+      "list_of_dict_key_value_elements_to_dict() got multiple values for argument 'mylist'")
+  end
+
   it "round-trips a regex pattern that contains a double quote through the FilterEngine delegate" do
     # This bridge hands each resolved argument back to FilterEngine as JSON,
     # so a pattern holding a double quote arrives escaped (`"...\"..."`).
