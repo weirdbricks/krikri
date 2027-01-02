@@ -545,7 +545,7 @@ module Krikri
         # appends the OSError's bytes-repr chain - this is the path an
         # explicit `path: ""` takes ([Errno 2], b'<tmp>' -> b'').
         return PluginResult.module_crash(
-          "Could not replace '#{path}' with '#{tmp}': #{file_os_error_text(ex, tmp, path, bytes_repr: true)}")
+          "Could not replace #{PythonRepr.string(path)} with #{PythonRepr.string(tmp)}: #{file_os_error_text(ex, tmp, path, bytes_repr: true)}")
       end
 
       # known_hosts.py hands its written temp file to AnsibleModule#atomic_move,
@@ -619,8 +619,8 @@ module Krikri
       errno = ex.os_error
       base = errno.is_a?(Errno) ? "[Errno #{errno.value}] #{errno.message}" : (ex.message || "")
       return base unless path
-      quoted = bytes_repr ? "b'#{path}'" : "'#{path}'"
-      second = path2 ? " -> #{bytes_repr ? "b'#{path2}'" : "'#{path2}'"}" : ""
+      quoted = bytes_repr ? PluginHelpers::FileAttrs.python_bytes_repr(path) : PythonRepr.string(path)
+      second = path2 ? " -> #{bytes_repr ? PluginHelpers::FileAttrs.python_bytes_repr(path2) : PythonRepr.string(path2)}" : ""
       "#{base}: #{quoted}#{second}"
     end
 

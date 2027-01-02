@@ -430,7 +430,7 @@ module Krikri
       errno = ex.os_error.try(&.value)
       unless errno && ATOMIC_MOVE_WORKAROUND_ERRNOS.includes?(errno)
         return atomic_move_crash(
-          "Could not replace '#{dest}' with '#{module_tmp_source}'.",
+          "Could not replace #{PythonRepr.string(dest)} with #{PythonRepr.string(module_tmp_source)}.",
           python_os_error_text(ex, module_tmp_source, dest))
       end
 
@@ -442,7 +442,7 @@ module Krikri
           return unsafe_write_fallback(dest, content, secontext)
         end
         return atomic_move_crash(
-          "The destination directory '#{File.dirname(dest)}' is not writable by the current user.",
+          "The destination directory #{PythonRepr.string(File.dirname(dest))} is not writable by the current user.",
           python_os_error_text(ex, stage_path))
       end
 
@@ -454,7 +454,7 @@ module Krikri
           return unsafe_write_fallback(dest, content, secontext)
         end
         return atomic_move_crash(
-          "Failed to replace '#{dest}' with '#{module_tmp_source}'.",
+          "Failed to replace #{PythonRepr.string(dest)} with #{PythonRepr.string(module_tmp_source)}.",
           python_os_error_text(ex, module_tmp_source, stage_path))
       end
 
@@ -466,7 +466,7 @@ module Krikri
           return unsafe_write_fallback(dest, content, secontext)
         end
         return atomic_move_crash(
-          "Unable to make '#{module_tmp_source}' into to '#{dest}', failed final rename from '#{stage_path}'.",
+          "Unable to make #{PythonRepr.string(module_tmp_source)} into to #{PythonRepr.string(dest)}, failed final rename from #{PythonRepr.string(stage_path)}.",
           python_os_error_text(ex, stage_path, dest))
       end
       nil
@@ -545,8 +545,8 @@ module Krikri
     private def python_os_error_text(ex : File::Error, from_path : String, to_path : String? = nil) : String
       errno = ex.os_error
       base = errno.is_a?(Errno) ? "[Errno #{errno.value}] #{errno.message}" : ex.message.to_s
-      return "#{base}: b'#{from_path}' -> b'#{to_path}'" if to_path
-      "#{base}: b'#{from_path}'"
+      return "#{base}: #{PluginHelpers::FileAttrs.python_bytes_repr(from_path)} -> #{PluginHelpers::FileAttrs.python_bytes_repr(to_path)}" if to_path
+      "#{base}: #{PluginHelpers::FileAttrs.python_bytes_repr(from_path)}"
     end
 
     private def should_backup?(being_created : Bool, changed : Bool, path : String, check_mode : Bool) : Bool

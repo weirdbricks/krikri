@@ -382,7 +382,7 @@ module Krikri
         # not replace {dest!r} with {src!r}.') from ex`, rendered with the
         # chained OSError's bytes paths (a sysctl_file that is a
         # directory lands here: EISDIR).
-        return PluginResult.module_crash("Could not replace '#{dest}' with '#{tmp}': #{python_rename_error_text(ex, tmp, dest)}")
+        return PluginResult.module_crash("Could not replace #{PythonRepr.string(dest)} with #{PythonRepr.string(tmp)}: #{python_rename_error_text(ex, tmp, dest)}")
       end
       nil
     end
@@ -403,7 +403,7 @@ module Krikri
     private def python_strerror_text(ex : File::Error, path : String) : String
       errno = ex.os_error
       base = errno.is_a?(Errno) ? "[Errno #{errno.value}] #{errno.message}" : ex.message.to_s
-      "#{base}: '#{path}'"
+      "#{base}: #{PythonRepr.string(path)}"
     end
 
     # str(OSError) for os.rename's failure: both paths in their bytes repr
@@ -411,7 +411,7 @@ module Krikri
     private def python_rename_error_text(ex : File::Error, from_path : String, to_path : String) : String
       errno = ex.os_error
       base = errno.is_a?(Errno) ? "[Errno #{errno.value}] #{errno.message}" : ex.message.to_s
-      "#{base}: b'#{from_path}' -> b'#{to_path}'"
+      "#{base}: #{PluginHelpers::FileAttrs.python_bytes_repr(from_path)} -> #{PluginHelpers::FileAttrs.python_bytes_repr(to_path)}"
     end
 
     # Real set_token_value: `sysctl [-e] -w token="value"` under LANG=C;

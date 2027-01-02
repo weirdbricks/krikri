@@ -1,0 +1,12 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: create unwritable dir with a quote in its name
+      file:
+        path: "{{ playbook_dir }}/a'b"
+        state: directory
+        mode: "0555"
+    - name: write private key into it
+      community.crypto.openssl_privatekey:
+        path: "{{ playbook_dir }}/a'b/key"
+        type: Ed25519

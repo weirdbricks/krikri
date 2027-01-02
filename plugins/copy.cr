@@ -1352,8 +1352,8 @@ module Krikri
     private def rename_errno_text(ex : File::Error, from_path : String, to_path : String? = nil) : String
       errno = ex.os_error
       base = errno.is_a?(Errno) ? "[Errno #{errno.value}] #{errno.message}" : ex.message.to_s
-      return "#{base}: b'#{from_path}' -> b'#{to_path}'" if to_path
-      "#{base}: b'#{from_path}'"
+      return "#{base}: #{PluginHelpers::FileAttrs.python_bytes_repr(from_path)} -> #{PluginHelpers::FileAttrs.python_bytes_repr(to_path)}" if to_path
+      "#{base}: #{PluginHelpers::FileAttrs.python_bytes_repr(from_path)}"
     end
 
     # The crash shape for every atomic_move failure: real's module crash
@@ -1391,7 +1391,7 @@ module Krikri
       errno = first_error.os_error.try(&.value)
       unless errno && ATOMIC_MOVE_WORKAROUND_ERRNOS.includes?(errno)
         return atomic_move_crash(
-          "Could not replace '#{dest}' with b'#{src_echo}'.",
+          "Could not replace #{PythonRepr.string(dest)} with #{PluginHelpers::FileAttrs.python_bytes_repr(src_echo)}.",
           rename_errno_text(first_error, src_echo, dest), content_sha1)
       end
 
@@ -1403,7 +1403,7 @@ module Krikri
           return unsafe_write_fallback(content, dest, secontext)
         end
         return atomic_move_crash(
-          "The destination directory '#{File.dirname(dest)}' is not writable by the current user.",
+          "The destination directory #{PythonRepr.string(File.dirname(dest))} is not writable by the current user.",
           rename_errno_text(err, stage_path), content_sha1)
       end
 
@@ -1415,7 +1415,7 @@ module Krikri
           return unsafe_write_fallback(content, dest, secontext)
         end
         return atomic_move_crash(
-          "Failed to replace '#{dest}' with b'#{src_echo}'.",
+          "Failed to replace #{PythonRepr.string(dest)} with #{PluginHelpers::FileAttrs.python_bytes_repr(src_echo)}.",
           rename_errno_text(err, src_echo, stage_path), content_sha1)
       end
 
@@ -1428,7 +1428,7 @@ module Krikri
           return unsafe_write_fallback(content, dest, secontext)
         end
         return atomic_move_crash(
-          "Unable to make b'#{src_echo}' into to '#{dest}', failed final rename from '#{stage_path}'.",
+          "Unable to make #{PluginHelpers::FileAttrs.python_bytes_repr(src_echo)} into to #{PythonRepr.string(dest)}, failed final rename from #{PythonRepr.string(stage_path)}.",
           rename_errno_text(err, stage_path, dest), content_sha1)
       end
       nil

@@ -4841,8 +4841,11 @@ module Krikri
     # 2.21.6 on assemble's missing-parent-dir crash).
     ATOMIC_MOVE_CAUSE_SPLIT_PREFIXES = [
       "Unable to make b'",
+      "Unable to make b\"",
       "Unable to make '",
+      "Unable to make \"",
       "The destination directory '",
+      "The destination directory \"",
     ]
 
     # The failed-atomic_move detail's one safe split: the atoms neither the

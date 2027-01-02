@@ -722,8 +722,8 @@ module Krikri
     # copy module writing dest and its own result dict already carried
     # both when the ladder died.
     private def final_rename_crash_result(ex : Exception, stage : String, dest : String, content_sha1 : String) : PluginResult
-      detail = "Unable to make b'#{module_tmp_source_path}' into to '#{dest}', " \
-               "failed final rename from '#{stage}': #{rename_errno_text(ex, stage, dest)}"
+      detail = "Unable to make #{PluginHelpers::FileAttrs.python_bytes_repr(module_tmp_source_path)} into to #{PythonRepr.string(dest)}, " \
+               "failed final rename from #{PythonRepr.string(stage)}: #{rename_errno_text(ex, stage, dest)}"
       result = PluginResult.module_crash(detail, key_order: RENAME_CRASH_KEY_ORDER)
       result.extra["checksum"] = JSON::Any.new(content_sha1)
       result
@@ -740,7 +740,7 @@ module Krikri
                else
                  ex.message.to_s
                end
-      "#{reason}: b'#{stage}' -> b'#{dest}'"
+      "#{reason}: #{PluginHelpers::FileAttrs.python_bytes_repr(stage)} -> #{PluginHelpers::FileAttrs.python_bytes_repr(dest)}"
     end
 
     # The b_src the crash detail echoes: real's module staged the rendered

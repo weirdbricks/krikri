@@ -1,0 +1,20 @@
+
+PLAY [local] *******************************************************************
+
+TASK [create unwritable dir with a quote in its name] **************************
+changed: [localhost]
+
+TASK [write private key into it] ***********************************************
+[ERROR]: Task failed: Module failed: Error while writing result: The destination directory "<WORK>/a'b" is not writable by the current user.
+Origin: <WORK>/playbook.yml:9:7
+
+7         state: directory
+8         mode: "0555"
+9     - name: write private key into it
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error while writing result: The destination directory \"<WORK>/a'b\" is not writable by the current user."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
