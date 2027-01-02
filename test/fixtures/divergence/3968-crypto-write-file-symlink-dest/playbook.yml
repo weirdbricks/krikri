@@ -1,0 +1,39 @@
+# Issue #3968: CryptoWriteFile.keep_dest_attrs must copy the follow-stat target's
+# owner/group and mode onto the staged temp before atomic_move replaces a symlink dest.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: reset paths
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ playbook_dir }}/gap3/dh"
+        - "{{ playbook_dir }}/gap3/target"
+    - name: create gap3 directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/gap3"
+        state: directory
+        mode: "0755"
+    - name: create target file mode 0644
+      ansible.builtin.copy:
+        content: "placeholder\n"
+        dest: "{{ playbook_dir }}/gap3/target"
+        mode: "0644"
+    - name: create dh symlink to target
+      ansible.builtin.file:
+        src: "{{ playbook_dir }}/gap3/target"
+        dest: "{{ playbook_dir }}/gap3/dh"
+        state: link
+    - name: write dhparam over symlink dest
+      community.crypto.openssl_dhparam:
+        path: "{{ playbook_dir }}/gap3/dh"
+        size: 1024
+        force: true
+    - name: stat destination
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/gap3/dh"
+      register: st
+    - name: show mode
+      ansible.builtin.debug:
+        msg: "islink={{ st.stat.islnk }} mode={{ st.stat.mode }}"

@@ -1,0 +1,30 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [reset paths] *************************************************************
+ok: [localhost] => (item=<WORK>/gap3/dh)
+ok: [localhost] => (item=<WORK>/gap3/target)
+
+TASK [create gap3 directory] ***************************************************
+changed: [localhost]
+
+TASK [create target file mode 0644] ********************************************
+changed: [localhost]
+
+TASK [create dh symlink to target] *********************************************
+changed: [localhost]
+
+TASK [write dhparam over symlink dest] *****************************************
+changed: [localhost]
+
+TASK [stat destination] ********************************************************
+ok: [localhost]
+
+TASK [show mode] ***************************************************************
+ok: [localhost] => {
+    "msg": "islink=False mode=0644"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

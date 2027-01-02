@@ -128,13 +128,14 @@ module Krikri
 
       # basic.py's keep_dest_attrs: copy dest's owner/group and mode onto
       # the staged source before the rename; EPERM from the chown (non-root
-      # replacing a foreign-owned dest) is swallowed.
+      # replacing a foreign-owned dest) is swallowed. os.stat follows a
+      # symlink dest, so the target's mode is what gets copied (issue #3968).
       private def self.keep_dest_attrs(src : String, dest : String) : Nil
-        return unless File.exists?(dest) && !File.symlink?(dest)
+        return unless File.exists?(dest)
         begin
           dest_info = File.info(dest)
           File.chown(src, uid: dest_info.owner_id.to_i, gid: dest_info.group_id.to_i)
-          if bits = lstat_mode_bits(dest)
+          if bits = stat_mode_bits(dest)
             File.chmod(src, bits)
           end
         rescue ex : File::Error
@@ -149,6 +150,12 @@ module Krikri
       private def self.lstat_mode_bits(path : String) : Int32?
         s = uninitialized LibC::Stat
         return nil unless LibC.lstat(path, pointerof(s)) == 0
+        s.st_mode.to_i32 & 0o7777
+      end
+
+      private def self.stat_mode_bits(path : String) : Int32?
+        s = uninitialized LibC::Stat
+        return nil unless LibC.stat(path, pointerof(s)) == 0
         s.st_mode.to_i32 & 0o7777
       end
 
