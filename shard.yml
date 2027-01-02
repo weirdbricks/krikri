@@ -1,5 +1,5 @@
 name: krikri
-version: 1.0.52
+version: 1.0.53
 
 description: |
   Fast, Ansible-compatible automation tool written in Crystal
