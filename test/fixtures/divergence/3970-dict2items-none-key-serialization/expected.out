@@ -1,0 +1,41 @@
+
+PLAY [dict2items None key serialization] ***************************************
+
+TASK [display keeps Python's str(None) spelling] *******************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "None": "a",
+            "value": 1
+        }
+    ]
+}
+
+TASK [to_json stringifies the None key as null] ********************************
+ok: [localhost] => {
+    "msg": "[{\"null\": \"a\", \"value\": 1}]"
+}
+
+TASK [to_nice_json stringifies the None key as null] ***************************
+ok: [localhost] => {
+    "msg": "[\n    {\n        \"null\": \"a\",\n        \"value\": 1\n    }\n]"
+}
+
+TASK [to_yaml writes the None key as null] *************************************
+ok: [localhost] => {
+    "msg": "- {null: a, value: 1}\n"
+}
+
+TASK [to_nice_yaml writes the None key as null] ********************************
+ok: [localhost] => {
+    "msg": "-   null: a\n    value: 1\n"
+}
+
+TASK [value_name none serializes as null too] **********************************
+ok: [localhost] => {
+    "msg": "[{\"key\": \"a\", \"null\": 1}]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1879,13 +1879,17 @@ module Krikri
       # Recursively sorts dict keys - used by to_nice_json (Ansible's
       # sort_keys=True default). json.dumps sorts the keys AFTER
       # stringifying them, so a marked int key orders by its digits.
-      def self.sort_json_keys(value : JSON::Any) : JSON::Any
+      # *display_keys* selects the callback result dump's spelling of a
+      # None key ("None" rather than "null"), which it also sorts by.
+      def self.sort_json_keys(value : JSON::Any, *, display_keys : Bool = false) : JSON::Any
         case raw = value.raw
         when Hash
-          sorted = raw.to_a.sort_by { |(k, _)| Krikri.key_marker_str(k) || k }
-          JSON::Any.new(sorted.to_h { |(k, v)| {k, sort_json_keys(v)} })
+          sorted = raw.to_a.sort_by do |(k, _)|
+            display_keys ? (Krikri.key_marker_display_str(k) || k) : (Krikri.key_marker_str(k) || k)
+          end
+          JSON::Any.new(sorted.to_h { |(k, v)| {k, sort_json_keys(v, display_keys: display_keys)} })
         when Array
-          JSON::Any.new(raw.map { |v| sort_json_keys(v) })
+          JSON::Any.new(raw.map { |v| sort_json_keys(v, display_keys: display_keys) })
         else
           value
         end

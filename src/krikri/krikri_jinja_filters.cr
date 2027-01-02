@@ -1669,18 +1669,19 @@ module Krikri
         PluginFailure.message("filter", filter_name, "#{python_func}() #{detail}"), 0)
     end
 
-    # dict2items' key_name/value_name become dict keys in real; Python's
-    # json encoder stringifies a scalar non-string key (True -> "true"),
-    # but a None key is str(None) -> "None" rather than JSON's "null".
-    # Lists/dicts are unhashable, so building the result dict raises
-    # TypeError naming the lazy container class (issue #3652).
+    # dict2items' key_name/value_name become dict keys in real, so a None
+    # name is a real Python None dict key (the engine's None KEY_MARKER):
+    # filter serialization (json.dumps/PyYAML) spells it "null", while the
+    # callback display stringifies it with str(None) -> "None" (issues
+    # #3939, #3970). Lists/dicts are unhashable, so building the result dict
+    # raises TypeError naming the lazy container class (issue #3652).
     private def self.mapping_field_name(arg : JSON::Any) : String
       case raw = arg.raw
       when String  then Krikri.bigint_digits(raw) || raw
       when Bool    then raw ? "true" : "false"
       when Int64   then raw.to_s
       when Float64 then PyDump.py_float_str(raw)
-      when Nil     then "None"
+      when Nil     then "#{Krikri::KEY_MARKER}n"
       when Array, Hash
         raise KrikriJinja::TemplateError.new(
           PluginFailure.message("filter", "ansible.builtin.dict2items",
