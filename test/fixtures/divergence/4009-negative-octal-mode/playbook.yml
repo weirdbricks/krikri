@@ -1,0 +1,8 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: touch with negative octal mode
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/target"
+        state: touch
+        mode: "-755"

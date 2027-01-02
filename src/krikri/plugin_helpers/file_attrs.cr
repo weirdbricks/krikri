@@ -338,9 +338,10 @@ module Krikri
       # basic.py tries Python's int(mode, 8) before the symbolic branch. int()
       # strips surrounding whitespace, accepts an optional sign and a 0o/0O
       # base prefix, and permits underscores between digits - so "0o644",
-      # "0000644", "644 " and a wide "77777" are all octal modes (the kernel
-      # masks the wide value to 07777 on chmod); only a string int() rejects is
-      # resolved as symbolic permissions by #apply_mode.
+      # "0000644", "644 ", a wide "77777" and a negative "-755" are all octal
+      # modes (the kernel masks the wide or negative value to 07777 on chmod);
+      # only a string int() rejects is resolved as symbolic permissions by
+      # #apply_mode.
       def self.parse_mode(mode : String) : Int32?
         text = mode.strip
         return nil if text.empty?
@@ -357,8 +358,8 @@ module Krikri
         return nil if text.empty?
 
         value = parse_octal_digits(text, prefixed)
-        return nil if value.nil? || (negative && value != 0)
-        value
+        return nil if value.nil?
+        negative ? -value : value
       end
 
       private def self.parse_octal_digits(text : String, prefixed : Bool) : Int32?

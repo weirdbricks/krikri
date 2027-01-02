@@ -111,6 +111,9 @@ describe Krikri::PluginHelpers::FileAttrs do
       "0o_644"  => 0o644,
       "77777"   => 0o77777,
       "0"       => 0,
+      "-755"    => -0o755,
+      "-0"      => 0,
+      "+644"    => 0o644,
     }.each do |text, expected|
       Krikri::PluginHelpers::FileAttrs.parse_mode(text).must_equal(expected, text)
     end
