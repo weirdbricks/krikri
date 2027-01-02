@@ -9,6 +9,7 @@ require "./attribute_miss_wording"
 require "./unsafe_values"
 require "./test_precedence"
 require "./plugin_failure"
+require "./python_keyword_suggestion"
 require "./unknown_filter"
 require "./engine_plugin_argument_error"
 require "krikri-jinja/krikri_jinja"
@@ -3916,7 +3917,9 @@ module Krikri
       # missing version, strict/version_type exclusion, empty operands,
       # version-type map, operator map, then the comparison itself.
       if unknown = kwargs.keys.find { |k| !{"operator", "version", "strict", "version_type"}.includes?(k) }
-        version_test_fail(test_name, "version_compare() got an unexpected keyword argument '#{unknown}'")
+        version_test_fail(test_name,
+          PythonKeywordSuggestion.unexpected_keyword("version_compare", unknown,
+            ["value", "version", "operator", "strict", "version_type"]))
       end
       compare_to_expr = positional[0]?
       if kwargs.has_key?("version")

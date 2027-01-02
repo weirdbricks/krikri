@@ -2,6 +2,7 @@ require "big"
 require "random/secure"
 require "krikri-jinja/krikri_jinja"
 require "./plugin_failure"
+require "./python_keyword_suggestion"
 require "./py_random"
 
 module Krikri
@@ -33,7 +34,8 @@ module Krikri
 
     private def self.reject_unknown_kwargs(kwargs) : Nil
       if unknown = kwargs.keys.find { |key| !%w[start step seed].includes?(key) }
-        raise failure("random got an unexpected keyword argument '#{unknown}'")
+        raise failure("random " + PythonKeywordSuggestion.keyword_detail(unknown,
+          ["environment", "end", "start", "step", "seed"]))
       end
     end
 

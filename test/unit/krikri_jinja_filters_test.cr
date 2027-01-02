@@ -1543,6 +1543,30 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
   end
 
+  it "appends CPython's Did you mean suggestion to unexpected keyword errors" do
+    [
+      {"{{ [1] is subset(bb=[1]) }}",
+       "The test plugin 'ansible.builtin.subset' failed: issubset() got an unexpected keyword argument 'bb'. Did you mean 'b'?"},
+      {"{{ 1 is contains(valu=1) }}",
+       "The test plugin 'ansible.builtin.contains' failed: contains() got an unexpected keyword argument 'valu'. Did you mean 'value'?"},
+      {"{{ 1 is truthy(convert_boo=true) }}",
+       "The test plugin 'ansible.builtin.truthy' failed: truthy() got an unexpected keyword argument 'convert_boo'. Did you mean 'convert_bool'?"},
+      {"{{ {'a': 1} | dict2items(key_nam='k') }}",
+       "The filter plugin 'ansible.builtin.dict2items' failed: dict_to_list_of_dict_key_value_elements() got an unexpected keyword argument 'key_nam'. Did you mean 'key_name'?"},
+      {"{{ [1] | sort(attribut='x') }}",
+       "do_sort() got an unexpected keyword argument 'attribut'. Did you mean 'attribute'?"},
+      {"{{ [] | subelements(['a'], skip_missin=true) }}",
+       "The filter plugin 'ansible.builtin.subelements' failed: subelements() got an unexpected keyword argument 'skip_missin'. Did you mean 'skip_missing'?"},
+      {"{{ [1] | shuffle(sead=1) }}",
+       "The filter plugin 'ansible.builtin.shuffle' failed: randomize_list() got an unexpected keyword argument 'sead'. Did you mean 'seed'?"},
+      {"{{ 'a' | indent(widthh=2) }}",
+       "do_indent() got an unexpected keyword argument 'widthh'. Did you mean 'width'?"},
+    ].each do |template, message|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.raw_message.must_equal(message)
+    end
+  end
+
   it "raises the any/all test plugin failure for non-iterable operands" do
     render("{{ [1, 2] is any }} {{ [false, 0, ''] is any }} {{ [] is any }} {{ [] is all }} {{ [1, ''] is all }}")
       .must_equal("True False False True False")
@@ -1875,10 +1899,10 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     # A keyword that never existed takes the same rejection, and it wins
     # over the operand TypeError because the call is refused before the
     # filter body runs (verified against real 2.21.6).
-    assert_raises_message(KrikriJinja::TemplateError, "do_indent() got an unexpected keyword argument 'widthh'") do
+    assert_raises_message(KrikriJinja::TemplateError, "do_indent() got an unexpected keyword argument 'widthh'. Did you mean 'width'?") do
       render(%q({{ 'a\nb' | indent(widthh=2) }}))
     end
-    assert_raises_message(KrikriJinja::TemplateError, "do_indent() got an unexpected keyword argument 'firstt'") do
+    assert_raises_message(KrikriJinja::TemplateError, "do_indent() got an unexpected keyword argument 'firstt'. Did you mean 'first'?") do
       render("{{ none | indent(firstt=True) }}")
     end
     render(%q({{ 'a\nb' | indent(width=2, first=True) }})).must_equal("  a\n  b")

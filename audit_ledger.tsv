@@ -222,7 +222,7 @@ src/krikri/child_signal_defaults.cr	engine	-	pending	-	-	-	-	-
 src/krikri/cli_options.cr	engine	-	pending	-	-	-	-	-
 src/krikri/collection_index.cr	engine	-	pending	-	-	-	-	-
 src/krikri/color_mode.cr	engine	-	pending	-	-	-	-	-
-src/krikri/conditional_evaluator.cr	engine	-	findings	1.0.72	45062bfffda	a08635b7dbe9a28b2a768357a256bd26832d04a22f7438b0c4dd7dd2a15fc64e	#4055,#4056,#4057,#4058,#4059,#4060,#4061	audited vs conditional.py + core.py tests + files.py 2.21.6; 6 divergence confirmed both engines (is-changed results scan, is-failed truthiness, abs wrapper, is_abs silence, path-tests silence, ALLOW_BROKEN_CONDITIONALS config+text); comment cluster as #4061; float/None abs type names traced not re-run
+src/krikri/conditional_evaluator.cr	engine	-	stale	1.0.72	45062bfffda	a08635b7dbe9a28b2a768357a256bd26832d04a22f7438b0c4dd7dd2a15fc64e	#4055,#4056,#4057,#4058,#4059,#4060,#4061	audited vs conditional.py + core.py tests + files.py 2.21.6; 6 divergence confirmed both engines (is-changed results scan, is-failed truthiness, abs wrapper, is_abs silence, path-tests silence, ALLOW_BROKEN_CONDITIONALS config+text); comment cluster as #4061; float/None abs type names traced not re-run
 src/krikri/conditional_undefined_cause.cr	engine	-	pending	-	-	-	-	-
 src/krikri/connection_plugin_loader.cr	transport	-	pending	-	-	-	-	-
 src/krikri/connection_settings.cr	transport	-	pending	-	-	-	-	-
@@ -525,6 +525,7 @@ src/krikri/python_action_runner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/python_environment_probe.cr	engine	-	pending	-	-	-	-	-
 src/krikri/python_filter_runner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/python_inventory_runner.cr	engine	-	pending	-	-	-	-	-
+src/krikri/python_keyword_suggestion.cr	engine	-	pending	-	-	-	-	-
 src/krikri/python_literal.cr	engine	-	pending	-	-	-	-	-
 src/krikri/python_lookup_runner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/python_module_runner.cr	engine	-	pending	-	-	-	-	-
@@ -2584,6 +2585,7 @@ test/fixtures/divergence/3965-atomic-move-path-repr/	divergence-case	corpus:3965
 test/fixtures/divergence/3967-atomic-move-symlink-dest-mode/	divergence-case	corpus:3967-atomic-move-symlink-dest-mode	pending	-	-	-	-	-
 test/fixtures/divergence/3968-crypto-write-file-symlink-dest/	divergence-case	corpus:3968-crypto-write-file-symlink-dest	pending	-	-	-	-	-
 test/fixtures/divergence/3970-dict2items-none-key-serialization/	divergence-case	corpus:3970-dict2items-none-key-serialization	pending	-	-	-	-	-
+test/fixtures/divergence/3979-arg-binding-did-you-mean/	divergence-case	corpus:3979-arg-binding-did-you-mean	pending	-	-	-	-	-
 test/fixtures/divergence/3987-empty-delimiter-raw-blocks/	divergence-case	corpus:3987-empty-delimiter-raw-blocks	pending	-	-	-	-	-
 test/fixtures/divergence/3988-template-tag-close-balance/	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
@@ -4759,6 +4761,7 @@ test/integration/divergence_cases/3965-atomic-move-path-repr.cr	divergence-case	
 test/integration/divergence_cases/3967-atomic-move-symlink-dest-mode.cr	divergence-case	corpus:3967-atomic-move-symlink-dest-mode	pending	-	-	-	-	-
 test/integration/divergence_cases/3968-crypto-write-file-symlink-dest.cr	divergence-case	corpus:3968-crypto-write-file-symlink-dest	pending	-	-	-	-	-
 test/integration/divergence_cases/3970-dict2items-none-key-serialization.cr	divergence-case	corpus:3970-dict2items-none-key-serialization	pending	-	-	-	-	-
+test/integration/divergence_cases/3979-arg-binding-did-you-mean.cr	divergence-case	corpus:3979-arg-binding-did-you-mean	pending	-	-	-	-	-
 test/integration/divergence_cases/3987-empty-delimiter-raw-blocks.cr	divergence-case	corpus:3987-empty-delimiter-raw-blocks	pending	-	-	-	-	-
 test/integration/divergence_cases/3988-template-tag-close-balance.cr	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-

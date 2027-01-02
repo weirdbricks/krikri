@@ -1,6 +1,7 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
 require "../task_executor/result_display"
+require "../python_keyword_suggestion"
 require "../variable_substitutor/quote_scan_state"
 
 module Krikri
@@ -95,7 +96,9 @@ module Krikri
             when "value"
               raise_default_binding_error(plugin_name, "ansible_default() got multiple values for argument 'value'")
             else
-              raise_default_binding_error(plugin_name, "ansible_default() got an unexpected keyword argument '#{name}'")
+              raise_default_binding_error(plugin_name,
+                PythonKeywordSuggestion.unexpected_keyword("ansible_default", name,
+                  ["value", "default_value", "boolean"]))
             end
           else
             case positional_count

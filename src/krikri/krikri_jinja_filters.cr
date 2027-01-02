@@ -7,6 +7,7 @@ require "./filter_signatures"
 require "./python_repr"
 require "./no_else_undefined"
 require "./plugin_failure"
+require "./python_keyword_suggestion"
 require "./plugin_helpers/bool_conversion"
 require "./variable_substitutor/filter_core"
 require "./ipaddr_core"
@@ -727,7 +728,7 @@ module Krikri
                      "#{test_name}() got multiple values for argument 'convert_bool'"
                    end
                  else
-                   "#{test_name}() got an unexpected keyword argument '#{key}'"
+                   PythonKeywordSuggestion.unexpected_keyword(test_name, key, ["value", "convert_bool"])
                  end
         raise_plugin_failure("test", "ansible.builtin.#{test_name}", detail) if detail
       end
@@ -800,7 +801,8 @@ module Krikri
       kw_b : KrikriJinja::AnyValue? = nil
       kwargs.each do |key, arg|
         unless key == "a" || key == "b"
-          raise_subset_test_failure(test_name, "#{func}() got an unexpected keyword argument '#{key}'")
+          raise_subset_test_failure(test_name,
+            PythonKeywordSuggestion.unexpected_keyword(func, key, ["a", "b"]))
         end
         if key == "a" || bound_b
           raise_subset_test_failure(test_name, "#{func}() got multiple values for argument '#{key}'")
@@ -1652,7 +1654,8 @@ module Krikri
                 when "value_name" then 2
                 end
         raise_key_value_binding_error(filter_name, python_func,
-          "got an unexpected keyword argument '#{name}'") unless index
+          PythonKeywordSuggestion.keyword_detail(name,
+            [first_param, "key_name", "value_name"])) unless index
         if index < positional_count
           raise_key_value_binding_error(filter_name, python_func,
             "got multiple values for argument '#{name}'")
@@ -2578,7 +2581,8 @@ module Krikri
               )
             }
             unknown = kwargs.keys.find { |k| !{"operator", "version", "strict", "version_type"}.includes?(k) }
-            fail_test.call("version_compare() got an unexpected keyword argument '#{unknown}'") if unknown
+            fail_test.call(PythonKeywordSuggestion.unexpected_keyword("version_compare", unknown,
+              ["value", "version", "operator", "strict", "version_type"])) if unknown
             compare_to = args[0]? || kwargs["version"]?
             fail_test.call("version_compare() got multiple values for argument 'version'") if args[0]? && kwargs.has_key?("version")
             if compare_to.nil?
@@ -2759,7 +2763,7 @@ module Krikri
         unknown = kwargs.keys.find { |key| key != "value" && key != "seq" }
         if unknown
           raise_plugin_failure("test", "ansible.builtin.contains",
-            "contains() got an unexpected keyword argument '#{unknown}'")
+            PythonKeywordSuggestion.unexpected_keyword("contains", unknown, ["seq", "value"]))
         end
         kwargs.each_key do |key|
           duplicate = key == "seq" || (key == "value" && !args.empty?)
@@ -3127,7 +3131,8 @@ module Krikri
         unless key == "passphrase" || key == "return_private_key_data"
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "community.crypto.openssl_privatekey_info",
-              "#{binding} got an unexpected keyword argument '#{key}'"), 0)
+              PythonKeywordSuggestion.unexpected_keyword("openssl_privatekey_info_filter", key,
+                ["data", "passphrase", "return_private_key_data"])), 0)
         end
         if options.has_key?(key)
           raise KrikriJinja::TemplateError.new(
@@ -3440,7 +3445,9 @@ module Krikri
                     "profile", "vault_to_text", "preprocess_unsafe"}
       kwargs.each_key do |key|
         next if allowed.includes?(key)
-        to_nice_json_error("JSONEncoder.__init__() got an unexpected keyword argument '#{key}'")
+        to_nice_json_error(PythonKeywordSuggestion.unexpected_keyword("JSONEncoder.__init__", key,
+          ["self", "skipkeys", "ensure_ascii", "check_circular", "allow_nan",
+           "sort_keys", "indent", "separators", "default"]))
       end
       indent_arg = if args.size >= 1
                      args[0]
@@ -4793,7 +4800,8 @@ module Krikri
         if unknown = kwargs.keys.find { |key| !{"reverse", "case_sensitive", "attribute"}.includes?(key) }
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.sort",
-              "do_sort() got an unexpected keyword argument '#{unknown}'"), 0)
+              PythonKeywordSuggestion.unexpected_keyword("do_sort", unknown,
+                ["environment", "value", "reverse", "case_sensitive", "attribute"])), 0)
         end
         reverse = sort_flag(args[0]?, kwargs["reverse"]?)
         case_sensitive = sort_flag(args[1]?, kwargs["case_sensitive"]?)
@@ -4880,7 +4888,8 @@ module Krikri
           when "skip_missing"
             subelements_failure("subelements() got multiple values for argument 'skip_missing'") if args.size >= 2
           else
-            subelements_failure("subelements() got an unexpected keyword argument '#{key}'")
+            subelements_failure(PythonKeywordSuggestion.unexpected_keyword("subelements", key,
+              ["obj", "subelements", "skip_missing"]))
           end
         end
         if args.size > 2
@@ -4935,7 +4944,7 @@ module Krikri
       KrikriJinjaFilters.register_json_filter("shuffle") do |value, args, kwargs|
         if unknown = kwargs.keys.find { |key| key != "seed" }
           raise_plugin_failure("filter", "ansible.builtin.shuffle",
-            "randomize_list() got an unexpected keyword argument '#{unknown}'")
+            PythonKeywordSuggestion.unexpected_keyword("randomize_list", unknown, ["mylist", "seed"]))
         end
         if args.size > 1
           raise_plugin_failure("filter", "ansible.builtin.shuffle",
@@ -5131,7 +5140,7 @@ module Krikri
       KrikriJinjaFilters.register_json_filter("permutations") do |value, args, kwargs|
         if unknown = kwargs.keys.find { |key| key != "r" }
           raise_plugin_failure("filter", "ansible.builtin.permutations",
-            "permutations() got an unexpected keyword argument '#{unknown}'")
+            PythonKeywordSuggestion.unexpected_keyword("permutations", unknown, ["iterable", "r"]))
         end
         items = combinable_items(value, "permutations")
         r_arg = args[0]? || kwargs["r"]?
@@ -5142,7 +5151,8 @@ module Krikri
       KrikriJinjaFilters.register_json_filter("rekey_on_member") do |value, args, kwargs|
         if unknown = kwargs.keys.find { |k| !{"key", "duplicates"}.includes?(k) }
           raise_plugin_failure("filter", "ansible.builtin.rekey_on_member",
-            "rekey_on_member() got an unexpected keyword argument '#{unknown}'")
+            PythonKeywordSuggestion.unexpected_keyword("rekey_on_member", unknown,
+              ["data", "key", "duplicates"]))
         end
         member = if arg = args[0]? || kwargs["key"]?
                    py_str(arg)
@@ -5805,7 +5815,9 @@ module Krikri
         # before do_indent's body runs. The keyword check has to precede the
         # operand check for the same reason.
         if unknown = kwargs.keys.find { |key| !{"width", "first", "blank"}.includes?(key) }
-          raise KrikriJinja::TemplateError.new("do_indent() got an unexpected keyword argument '#{unknown}'", 0)
+          raise KrikriJinja::TemplateError.new(
+            PythonKeywordSuggestion.unexpected_keyword("do_indent", unknown,
+              ["s", "width", "first", "blank"]), 0)
         end
         unless v.raw.is_a?(String) || v.raw.is_a?(KrikriJinja::Markup)
           raise KrikriJinja::TemplateError.new(
@@ -5863,7 +5875,8 @@ module Krikri
         # CPython's call binding runs before its body: an unexpected
         # keyword, a duplicate `name`, then the positional count.
         if unknown = kwargs.keys.find { |key| key != "name" }
-          attr_raise("do_attr() got an unexpected keyword argument '#{unknown}'")
+          attr_raise(PythonKeywordSuggestion.unexpected_keyword("do_attr", unknown,
+            ["environment", "obj", "name"]))
         end
         if kwargs.has_key?("name") && !args.empty?
           attr_raise("do_attr() got multiple values for argument 'name'")

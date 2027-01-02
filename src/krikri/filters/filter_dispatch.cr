@@ -2,6 +2,7 @@ require "json"
 require "../filter_signatures"
 require "../param_sentinels"
 require "../plugin_failure"
+require "../python_keyword_suggestion"
 require "../unknown_filter"
 require "./filter_names"
 
@@ -384,7 +385,8 @@ module Krikri
           # (issue #2729, live-verified vs 2.21.6).
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
           if unknown = kwargs.keys.find { |key| !{"reverse", "case_sensitive", "attribute"}.includes?(key) }
-            raise "do_sort() got an unexpected keyword argument '#{unknown}'"
+            raise PythonKeywordSuggestion.unexpected_keyword("do_sort", unknown,
+              ["environment", "value", "reverse", "case_sensitive", "attribute"])
           end
           reverse = truthy?(positional[0]? || kwargs["reverse"]? || JSON::Any.new(false))
           case_sensitive = truthy?(positional[1]? || kwargs["case_sensitive"]? || JSON::Any.new(false))
@@ -1325,7 +1327,7 @@ module Krikri
           # expected/got wording inside the filter-plugin wrapper (#3608).
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
           if unknown = kwargs.keys.first?
-            raise "do_urlencode() got an unexpected keyword argument '#{unknown}'"
+            raise PythonKeywordSuggestion.unexpected_keyword("do_urlencode", unknown, ["value"])
           end
           unless positional.empty?
             raise "do_urlencode() takes 1 positional argument but #{positional.size + 1} were given"
