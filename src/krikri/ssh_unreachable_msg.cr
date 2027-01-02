@@ -49,9 +49,9 @@ module Krikri
     end
 
     # Convenience form for the sites that hold the host and a vars context:
-    # the connection host ansible embeds is its own (ansible_host or the
-    # inventory name - Host#connection_host), and pipelining resolves from
-    # the context with the env fallback below.
+    # the connection host ansible embeds is its own (ansible_ssh_host,
+    # then ansible_host, then the inventory name - Host#connection_host),
+    # and pipelining resolves from the context with the env fallback below.
     def self.unreachable_msg(detail : String, vars : Hash(String, JSON::Any)?, host : Host) : String
       unreachable_msg(detail, pipelining_enabled?(vars), host.connection_host)
     end

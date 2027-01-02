@@ -1,0 +1,18 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - add_host:
+        name: web1
+        ansible_connection: ssh
+        ansible_ssh_host: 127.0.0.1
+        ansible_port: 1
+        ansible_pipelining: true
+        ansible_python_interpreter: /usr/bin/python3
+        ansible_ssh_common_args: '-o BatchMode=yes -o ConnectTimeout=2'
+      changed_when: false
+
+- hosts: web1
+  gather_facts: false
+  tasks:
+    - command: echo hi
+      ignore_unreachable: true

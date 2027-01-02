@@ -2593,6 +2593,7 @@ test/fixtures/divergence/3987-empty-delimiter-raw-blocks/	divergence-case	corpus
 test/fixtures/divergence/3988-template-tag-close-balance/	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
 test/fixtures/divergence/3989-line-statement-end-rule/	divergence-case	corpus:3989-line-statement-end-rule	pending	-	-	-	-	-
 test/fixtures/divergence/3994-atomic-move-inner-failed-to-replace/	divergence-case	corpus:3994-atomic-move-inner-failed-to-replace	pending	-	-	-	-	-
+test/fixtures/divergence/3999-unreachable-msg-ssh-host-alias/	divergence-case	corpus:3999-unreachable-msg-ssh-host-alias	pending	-	-	-	-	-
 test/fixtures/divergence/4007-role-filter-map-probe/	divergence-case	corpus:4007-role-filter-map-probe	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4775,6 +4776,7 @@ test/integration/divergence_cases/3986-omit-binary-op-type-names.cr	divergence-c
 test/integration/divergence_cases/3987-empty-delimiter-raw-blocks.cr	divergence-case	corpus:3987-empty-delimiter-raw-blocks	pending	-	-	-	-	-
 test/integration/divergence_cases/3988-template-tag-close-balance.cr	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
 test/integration/divergence_cases/3989-line-statement-end-rule.cr	divergence-case	corpus:3989-line-statement-end-rule	pending	-	-	-	-	-
+test/integration/divergence_cases/3999-unreachable-msg-ssh-host-alias.cr	divergence-case	corpus:3999-unreachable-msg-ssh-host-alias	pending	-	-	-	-	-
 test/integration/divergence_cases/4007-role-filter-map-probe.cr	divergence-case	corpus:4007-role-filter-map-probe	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-

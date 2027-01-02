@@ -66,5 +66,18 @@ describe Krikri::Host do
       host.vars["ansible_host"] = JSON::Any.new(nil)
       host.connection_host.must_equal("web1")
     end
+
+    it "prefers ansible_ssh_host over ansible_host (ansible-core ssh host option order)" do
+      host = Krikri::Host.new("web1")
+      host.vars["ansible_host"] = JSON::Any.new("10.0.0.1")
+      host.vars["ansible_ssh_host"] = JSON::Any.new("127.0.0.1")
+      host.connection_host.must_equal("127.0.0.1")
+    end
+
+    it "uses ansible_ssh_host alone when ansible_host is unset" do
+      host = Krikri::Host.new("web1")
+      host.vars["ansible_ssh_host"] = JSON::Any.new("127.0.0.1")
+      host.connection_host.must_equal("127.0.0.1")
+    end
   end
 end
