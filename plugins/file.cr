@@ -2221,11 +2221,11 @@ module Krikri
     end
 
     private def owner_changed?(uid : LibC::UidT, owner : String) : Bool
-      owner.matches?(/\A\d+\z/) ? uid != owner.to_u32 : owner_name(uid) != owner
+      owner.matches?(/\A\d+\z/) ? uid.to_u64 != owner.to_u64 : owner_name(uid) != owner
     end
 
     private def group_changed?(gid : LibC::GidT, group : String) : Bool
-      group.matches?(/\A\d+\z/) ? gid != group.to_u32 : group_name(gid) != group
+      group.matches?(/\A\d+\z/) ? gid.to_u64 != group.to_u64 : group_name(gid) != group
     end
 
     private def mode_changed?(current_mode_bits : Int32, mode : String) : Bool
@@ -2586,11 +2586,11 @@ module Krikri
       end
     end
 
-    private def resolve_uid(owner : String) : Int32
+    private def resolve_uid(owner : String) : Int64
       if uid = FileAttrs.python_int(owner)
         uid
       elsif user = System::User.find_by?(name: owner)
-        user.id.to_i
+        user.id.to_i64
       elsif uid = nss_user_uid(owner)
         uid
       else
@@ -2598,11 +2598,11 @@ module Krikri
       end
     end
 
-    private def resolve_gid(group : String) : Int32
+    private def resolve_gid(group : String) : Int64
       if gid = FileAttrs.python_int(group)
         gid
       elsif grp = System::Group.find_by?(name: group)
-        grp.id.to_i
+        grp.id.to_i64
       elsif gid = nss_group_gid(group)
         gid
       else
@@ -2624,9 +2624,9 @@ module Krikri
     # The uid/gid projection of an already-fetched stat (see
     # apply_single_file_attributes, which fetches once and reuses it for
     # every compare instead of re-statting per setter).
-    private def stat_id(stat : LibC::Stat?, gid : Bool) : Int32?
+    private def stat_id(stat : LibC::Stat?, gid : Bool) : Int64?
       return nil unless stat
-      (gid ? stat.st_gid : stat.st_uid).to_i
+      (gid ? stat.st_gid : stat.st_uid).to_i64
     end
 
     # A symbolic mode compares unequal to the int bits in basic.py's

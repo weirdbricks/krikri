@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [touch with numeric owner above Int32] ************************************
+[ERROR]: Task failed: Module failed: chown failed: [Errno 1] Operation not permitted: b'<WORK>/own1'
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   gather_facts: false
+10   tasks:
+11     - name: touch with numeric owner above Int32
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "gid": <ID>, "group": "<GROUP>", "mode": "0664", "msg": "chown failed", "owner": "<USER>", "path": "<WORK>/own1", "size": 0, "state": "file", "uid": <ID>}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

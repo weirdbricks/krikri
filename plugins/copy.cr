@@ -1596,8 +1596,8 @@ module Krikri
     # behaviour: compare, report, and skip the chown.
     private def apply_owner_group(path : String, check_only : Bool = false) : Bool
       before = File.info?(path, follow_symlinks: false)
-      uid = -1
-      gid = -1
+      uid = -1_i64
+      gid = -1_i64
 
       if owner = @params["owner"]?
         uid = resolve_owner_uid(owner)

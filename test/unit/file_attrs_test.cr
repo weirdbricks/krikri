@@ -164,4 +164,15 @@ describe Krikri::PluginHelpers::FileAttrs do
       Krikri::PluginHelpers::FileAttrs.python_int(text).must_be_nil(text)
     end
   end
+
+  it "keeps owner/group ids above Int32 instead of overflowing" do
+    {
+      "4000000000"    => 4000000000_i64,
+      "4294967295"    => 4294967295_i64,
+      "+4000000000"   => 4000000000_i64,
+      "4_000_000_000" => 4000000000_i64,
+    }.each do |text, expected|
+      Krikri::PluginHelpers::FileAttrs.python_int(text).must_equal(expected, text)
+    end
+  end
 end

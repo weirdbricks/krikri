@@ -69,23 +69,23 @@ module Krikri
       # also match a name (owner: "05" is uid 5, never the name "05").
       # CPython's int() also takes any Unicode decimal digit (category Nd), so
       # owner: "١٢" is uid 12, never a user name.
-      def self.python_int(value : String) : Int32?
+      # Python ints are unbounded and uid_t allows up to UInt32, so keep the
+      # parsed id out of Int32 (issue #4011).
+      def self.python_int(value : String) : Int64?
         stripped = value.strip { |char| Krikri.python_int_whitespace?(char) }
         sign, digits = split_python_int_sign(stripped)
         magnitude = parse_python_int_digits(digits)
         return nil unless magnitude
-        signed = sign * magnitude
-        return nil if signed < Int32::MIN || signed > Int32::MAX
-        signed.to_i32
+        sign * magnitude
       end
 
-      private def self.split_python_int_sign(text : String) : {Int32, String}
+      private def self.split_python_int_sign(text : String) : {Int64, String}
         if text.starts_with?('+')
-          {1, text[1..]}
+          {1_i64, text[1..]}
         elsif text.starts_with?('-')
-          {-1, text[1..]}
+          {-1_i64, text[1..]}
         else
-          {1, text}
+          {1_i64, text}
         end
       end
 
@@ -320,7 +320,7 @@ module Krikri
       # fails the task with fail_json(path=..., msg=...), whose
       # add_path_info grafts the stat block onto the result (issue #2546:
       # ini_file and the other FileAttrs users reported the msg alone).
-      private def apply_named_attr(path : String, kind : Attr, name : String, current : Int32?,
+      private def apply_named_attr(path : String, kind : Attr, name : String, current : Int64?,
                                    check_mode : Bool) : {Bool, PluginResult?}
         target = begin
           kind.owner? ? resolve_owner_uid(name) : resolve_group_gid(name)
@@ -385,12 +385,12 @@ module Krikri
 
       # basic.py's user_and_group and set_mode_if_different stat with
       # os.lstat (the path itself, not a symlink target).
-      def before_uid(path : String) : Int32?
-        raw_lstat(path).try { |stat| stat.st_uid.to_i }
+      def before_uid(path : String) : Int64?
+        raw_lstat(path).try { |stat| stat.st_uid.to_i64 }
       end
 
-      def before_gid(path : String) : Int32?
-        raw_lstat(path).try { |stat| stat.st_gid.to_i }
+      def before_gid(path : String) : Int64?
+        raw_lstat(path).try { |stat| stat.st_gid.to_i64 }
       end
 
       def before_mode(path : String) : Int32?
@@ -413,15 +413,15 @@ module Krikri
       # otherwise, with the fatal msg and the [ERROR] block text split
       # the way Ansible's own fail_json(msg=..., exception=...) pair
       # renders them.
-      def chown(path : String, uid : Int32) : PluginResult?
-        File.chown(path, uid: uid, gid: -1)
+      def chown(path : String, uid : Int64) : PluginResult?
+        File.chown(path, uid: uid, gid: -1_i64)
         nil
       rescue ex : File::Error
         attrs_failure(path, Attr::Owner, ex)
       end
 
-      def chgrp(path : String, gid : Int32) : PluginResult?
-        File.chown(path, uid: -1, gid: gid)
+      def chgrp(path : String, gid : Int64) : PluginResult?
+        File.chown(path, uid: -1_i64, gid: gid)
         nil
       rescue ex : File::Error
         attrs_failure(path, Attr::Group, ex)
