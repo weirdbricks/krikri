@@ -1571,26 +1571,39 @@ module Krikri
     kind == 'n' ? "null" : payload
   end
 
+  # A marked key's text in a callback result dump: the callback's
+  # fallback-to-str JSON profile stringifies a Python None key with
+  # str(None) -> "None", while int/float/bool keys keep json.dumps'
+  # spellings; that text is also what the dump sorts by (issues #3939,
+  # #3970).
+  def self.key_marker_display_str(key : String) : String?
+    parts = key_marker_parts(key)
+    return nil unless parts
+    kind, payload = parts
+    kind == 'n' ? "None" : payload
+  end
+
   # The JSON/text form of marked keys: each marker string becomes the plain
   # string json.dumps writes, still quoted, exactly as a Python non-string
   # key is stringified on the wire and in a JSON dump. Serialized JSON
   # escapes the marker character, so the patterns carry the `\u0000` escape
-  # text rather than the raw byte.
-  def self.unquote_key_marker_json(text : String) : String
+  # text rather than the raw byte. A callback display dump passes "None" as
+  # *none_text*: its profile encoder spells a None key str(None), not "null".
+  def self.unquote_key_marker_json(text : String, none_text : String = "null") : String
     escaped = "\\u0000"
     return text unless text.includes?(escaped)
     text = text.gsub(/"\\u0000i:(-?(?:0|[1-9]\d*))"/) { "\"#{$1}\"" }
     text = text.gsub(/"\\u0000f:([^"\\]*)"/) { "\"#{$1}\"" }
     text = text.gsub(/"\\u0000b:(true|false)"/) { "\"#{$1}\"" }
-    text.gsub(/"\\u0000n"/) { "\"null\"" }
+    text.gsub(/"\\u0000n"/) { "\"#{none_text}\"" }
   end
 
   # Serialized JSON with both host markers resolved to the text real Python
   # writes: a wide integer bare (a Python int is unquoted JSON) and a
   # non-string dict key stringified. Every plugin/python wire and JSON dump
   # applies this, so a marked key can never reach a module as marker text.
-  def self.wire_json(text : String) : String
-    unquote_key_marker_json(unquote_bigint_json(text))
+  def self.wire_json(text : String, none_text : String = "null") : String
+    unquote_key_marker_json(unquote_bigint_json(text), none_text)
   end
 
   # Non-finite floats (Infinity/-Infinity/NaN) cannot be written by

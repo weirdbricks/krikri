@@ -5190,9 +5190,9 @@ module Krikri
       # value is swapped for a marked string before the dump and unquoted
       # back to bare digits afterwards, the same convention the bigint
       # marker uses for an integer JSON::Any cannot hold.
-      text = VariableSubstitutor::FilterCore.sort_json_keys(mark_float_texts(result)).to_pretty_json("    ")
+      text = VariableSubstitutor::FilterCore.sort_json_keys(mark_float_texts(result), display_keys: true).to_pretty_json("    ")
       text = Krikri::OutputRouting.scrub_undecodable(text)
-      Krikri.unescape_user_markers(Krikri.wire_json(text).gsub(FLOAT_TEXT_PATTERN) { $1 })
+      Krikri.unescape_user_markers(Krikri.wire_json(text, "None").gsub(FLOAT_TEXT_PATTERN) { $1 })
     end
 
     FLOAT_TEXT_PREFIX = "\u{E000}float:"
@@ -5220,7 +5220,7 @@ module Krikri
     # indent is given (tree callback), (", "/": " -> ",", ": ") with
     # indent=0 (oneline callback).
     private def self.dump_compact(result : JSON::Any, item_sep : String) : String
-      text = String.build { |io| dump_compact_io(VariableSubstitutor::FilterCore.sort_json_keys(result), io, item_sep) }
+      text = String.build { |io| dump_compact_io(VariableSubstitutor::FilterCore.sort_json_keys(result, display_keys: true), io, item_sep) }
       Krikri.unescape_user_markers(text)
     end
 
@@ -5262,7 +5262,7 @@ module Krikri
         io << '{'
         raw.each_with_index do |(key, item), index|
           io << item_sep if index > 0
-          (Krikri.key_marker_str(key) || key).to_json(io)
+          (Krikri.key_marker_display_str(key) || key).to_json(io)
           io << ": "
           dump_compact_io(item, io, item_sep)
         end
@@ -5659,8 +5659,8 @@ module Krikri
       when Hash(String, JSON::Any)
         # json.dumps stringifies a non-string dict key before sorting, so a
         # marked key orders and prints by its Python text (issue #2801).
-        pairs = raw.to_a.sort_by { |(k, _)| Krikri.key_marker_str(k) || k }
-        "{#{pairs.map { |k, v| "#{Krikri.unescape_user_markers(Krikri.key_marker_str(k) || k).to_json}: #{python_json_value(v)}" }.join(", ")}}"
+        pairs = raw.to_a.sort_by { |(k, _)| Krikri.key_marker_display_str(k) || k }
+        "{#{pairs.map { |k, v| "#{Krikri.unescape_user_markers(Krikri.key_marker_display_str(k) || k).to_json}: #{python_json_value(v)}" }.join(", ")}}"
       when Array(JSON::Any)
         "[#{raw.map { |item| python_json_value(item) }.join(", ")}]"
       when Nil

@@ -1,0 +1,23 @@
+---
+- name: dict2items None key serialization #3970
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: display keeps Python's str(None) spelling
+      debug:
+        msg: "{{ {'a': 1} | dict2items(key_name=none) }}"
+    - name: to_json stringifies the None key as null
+      debug:
+        msg: "{{ {'a': 1} | dict2items(key_name=none) | to_json }}"
+    - name: to_nice_json stringifies the None key as null
+      debug:
+        msg: "{{ {'a': 1} | dict2items(key_name=none) | to_nice_json }}"
+    - name: to_yaml writes the None key as null
+      debug:
+        msg: "{{ {'a': 1} | dict2items(key_name=none) | to_yaml }}"
+    - name: to_nice_yaml writes the None key as null
+      debug:
+        msg: "{{ {'a': 1} | dict2items(key_name=none) | to_nice_yaml }}"
+    - name: value_name none serializes as null too
+      debug:
+        msg: "{{ {'a': 1} | dict2items(value_name=none) | to_json }}"

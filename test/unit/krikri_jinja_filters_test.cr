@@ -1151,11 +1151,25 @@ describe Krikri::KrikriJinjaFilters do
     )
   end
 
-  it "stringifies dict2items key_name/value_name None as Python's None" do
-    render("{{ {'a': 1} | dict2items(key_name=None) | first | tojson }}")
-      .must_equal(%({"None": "a", "value": 1}))
-    render("{{ {'a': 1} | dict2items(value_name=None) | first | tojson }}")
-      .must_equal(%({"None": 1, "key": "a"}))
+  it "serializes dict2items key_name/value_name None as null" do
+    # A None name is a real Python None dict key, so json.dumps/PyYAML spell
+    # it "null" (issue #3970); only the callback display dump writes "None".
+    render("{{ {'a': 1} | dict2items(key_name=None) | first | to_json }}")
+      .must_equal(%({"null": "a", "value": 1}))
+    render("{{ {'a': 1} | dict2items(value_name=None) | first | to_json }}")
+      .must_equal(%({"key": "a", "null": 1}))
+    render("{{ {'a': 1} | dict2items(key_name=None) | to_json }}")
+      .must_equal(%([{"null": "a", "value": 1}]))
+    render("{{ {'a': 1} | dict2items(key_name=None) | first | to_nice_json }}")
+      .must_equal("{\n    \"null\": \"a\",\n    \"value\": 1\n}")
+    render("{{ {'a': 1} | dict2items(key_name=None) | first | to_yaml }}")
+      .must_equal("{null: a, value: 1}\n")
+    render("{{ {'a': 1} | dict2items(key_name=None) | first | to_nice_yaml }}")
+      .must_equal("null: a\nvalue: 1\n")
+    render("{{ none in ({'a': 1} | dict2items(key_name=None) | first) }}")
+      .must_equal("True")
+    render("{{ ({'a': 1} | dict2items(key_name=None) | first | list) | to_json }}")
+      .must_equal("[null, \"value\"]")
   end
 
   it "returns an empty list for dict2items on an empty dict even with unhashable names" do
