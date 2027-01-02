@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create work directory] ***************************************************
+changed: [localhost]
+
+TASK [reset paths] *************************************************************
+ok: [localhost] => (item=<WORK>/work/key)
+ok: [localhost] => (item=<WORK>/work/key.pub)
+ok: [localhost] => (item=<WORK>/work/target)
+
+TASK [create target file mode 0644] ********************************************
+changed: [localhost]
+
+TASK [create dest symlink to target] *******************************************
+changed: [localhost]
+
+TASK [seed existing key.pub] ***************************************************
+changed: [localhost]
+
+TASK [write keypair over symlink dest] *****************************************
+changed: [localhost]
+
+TASK [stat destination] ********************************************************
+ok: [localhost]
+
+TASK [show mode] ***************************************************************
+ok: [localhost] => {
+    "msg": "islink=False mode=0644"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

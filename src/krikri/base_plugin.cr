@@ -1770,6 +1770,14 @@ module Krikri
       lstat_raw_mode(path).try(&.&(0o7777))
     end
 
+    # basic.py's `stat.S_IMODE(os.stat(path).st_mode)` - os.stat follows a
+    # symlink, which is what keep_dest_attrs needs for a symlink dest (#3967).
+    protected def stat_mode_bits(path : String) : Int32?
+      s = uninitialized LibC::Stat
+      return nil unless LibC.stat(path, pointerof(s)) == 0
+      s.st_mode.to_i32 & 0o7777
+    end
+
     # basic.py's '0%03o' permission mode rendering (see #add_path_info's
     # comment for why it is not the stat module's "%04o").
     private def file_mode_string(bits : Int32) : String
@@ -1838,21 +1846,23 @@ module Krikri
     # basic.py's keep_dest_attrs block (its default True): when dest
     # exists, dest's owner/group and FULL st_mode go onto src BEFORE
     # the rename, so the moved file keeps them on both the optimistic
-    # and the fallback path. The mode comes from a raw lstat -
+    # and the fallback path. The mode comes from raw st_mode bits -
     # File::Info#permissions carries only the 0o777 bits and would
     # drop a 4755 dest's setuid bit (issue #3792) - and chown precedes
     # chmod the way basic.py orders chown/copystat, because Linux
     # clears the setuid/setgid bits of a group/other-executable file
-    # on ANY chown, even a no-op one. A symlink dest is skipped: the
-    # final rename replaces the link itself (#3791), so the link's
-    # own lstat mode (0777) is never what a kept-dest overwrite
-    # carries - the same guard staging_temp_mode uses.
+    # on ANY chown, even a no-op one. basic.py stats dest with os.stat
+    # and copystat, both of which FOLLOW symlinks, so a symlink dest
+    # carries its TARGET's owner/group and mode onto src even though
+    # the final rename replaces the link itself (#3791, #3967) - lstat
+    # here would copy the link's own 0777. A dangling symlink makes
+    # os.path.exists false and is skipped, as basic.py does.
     private def keep_dest_attrs(src : String, dest : String) : Nil
-      return unless File.exists?(dest) && !File.symlink?(dest)
+      return unless File.exists?(dest)
       begin
         dest_info = File.info(dest)
         File.chown(src, uid: dest_info.owner_id.to_i, gid: dest_info.group_id.to_i)
-        if mode_bits = lstat_mode_bits(dest)
+        if mode_bits = stat_mode_bits(dest)
           File.chmod(src, mode_bits)
         end
       rescue ex : File::Error
