@@ -5041,11 +5041,18 @@ module Krikri
         # when len(terms) < 2 - the piped list alone is one term with
         # no merge key (issue #3804).
         raise KrikriJinja::TemplateError.new("At least one list and index are needed.", 0) if args.empty?
-        VariableSubstitutor::FilterCore.lists_mergeby(
-          [value] + args[0..-2], py_str(args[-1]),
-          py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
-          py_str(kwargs["list_merge"]? || JSON::Any.new("replace"))
-        )
+        begin
+          VariableSubstitutor::FilterCore.lists_mergeby(
+            [value] + args[0..-2], py_str(args[-1]),
+            py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
+            py_str(kwargs["list_merge"]? || JSON::Any.new("replace"))
+          )
+        rescue ex : KrikriJinja::TemplateError
+          raise ex
+        rescue ex
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "community.general.lists_mergeby", ex.message || "filter failed"), 0)
+        end
       end
 
       {"zip" => false, "zip_longest" => true}.each do |filter_name, longest|

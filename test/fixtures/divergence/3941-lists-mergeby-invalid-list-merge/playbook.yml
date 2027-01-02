@@ -1,0 +1,7 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: invalid list_merge
+      debug:
+        msg: "{{ [{'name':'a','v':[1]}] | community.general.lists_mergeby([{'name':'a','v':[2]}], 'name', list_merge='bogus') }}"

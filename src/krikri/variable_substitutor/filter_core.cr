@@ -2438,15 +2438,21 @@ module Krikri
 
       VALID_LIST_MERGE = {"replace", "keep", "append", "prepend", "append_rp", "prepend_rp"}
 
+      # merge_hash refuses an unknown list_merge spelling before touching
+      # any dictionary.
+      private def self.validate_list_merge(list_merge : String) : Nil
+        unless VALID_LIST_MERGE.includes?(list_merge)
+          raise "merge_hash: 'list_merge' argument can only be equal to 'replace', 'keep', 'append', 'prepend', 'append_rp' or 'prepend_rp'"
+        end
+      end
+
       # merge_hash's two guards in its own order: the list_merge spelling
       # first, then every merged pair's mapping types, in the high-to-low
       # priority order combine merges them (ansible-core 2.21.6
       # utils/vars.py). A term list with a single dictionary never reaches
       # merge_hash, so real validates nothing there and neither does this.
       private def self.validate_combine_merge(dictionaries : Array(JSON::Any), list_merge : String) : Nil
-        unless VALID_LIST_MERGE.includes?(list_merge)
-          raise "merge_hash: 'list_merge' argument can only be equal to 'replace', 'keep', 'append', 'prepend', 'append_rp' or 'prepend_rp'"
-        end
+        validate_list_merge(list_merge)
         accumulated = dictionaries[-1]
         (dictionaries.size - 2).downto(0) do |index|
           lower = dictionaries[index]
@@ -2595,6 +2601,8 @@ module Krikri
       # flat `list_of_dicts | lists_mergeby('k')` form) appends as one
       # item either way.
       def self.lists_mergeby(lists : Array(JSON::Any), merge_key : String, recursive : Bool, list_merge : String) : JSON::Any
+        list_count = lists_mergeby_list_count(lists)
+        validate_list_merge_pending = list_count > 1
         index = {} of String => JSON::Any
         key_values = {} of String => JSON::Any
         lists.each do |list|
@@ -2607,7 +2615,16 @@ module Krikri
             end
             entries.each do |entry|
               hash = entry.as_h? || raise "lists_mergeby: list item is not a dict: #{entry.to_json}"
-              item_key = hash[merge_key]? || raise "lists_mergeby: merge key '#{merge_key}' not found in list item: #{entry.to_json}"
+              # community.general's list_mergeby merges only items carrying
+              # the merge key; a keyless mapping is skipped.
+              item_key = hash[merge_key]?
+              next unless item_key
+              # merge_hash validates list_merge on every keyed item, but the
+              # single-list shortcut returns before list_mergeby ever runs.
+              if validate_list_merge_pending
+                validate_list_merge(list_merge)
+                validate_list_merge_pending = false
+              end
               key = item_key.to_json
               key_values[key] = item_key unless key_values.has_key?(key)
               if existing = index[key]?
@@ -2621,6 +2638,40 @@ module Krikri
           end
         end
         JSON::Any.new(sort_mergeby_items(index, key_values))
+      end
+
+      # Python's Sequence check for pre-index arguments: lists (and strings)
+      # are Sequences; an int/bool/float/None/mapping is not, and a marked
+      # bigint string is the integer it represents.
+      private def self.lists_mergeby_sequence?(value : JSON::Any) : Bool
+        return true if value.as_a?
+        if text = value.as_s?
+          return !Krikri.bigint_digits(text)
+        end
+        false
+      end
+
+      # Mirrors upstream's flatten (before its single-list shortcut): reject
+      # a non-Sequence term with its exact wording, then count how many lists
+      # the call will actually merge.
+      private def self.lists_mergeby_list_count(terms : Array(JSON::Any)) : Int32
+        count = 0
+        terms.each do |sublist|
+          unless lists_mergeby_sequence?(sublist)
+            raise "All arguments before the argument index for community.general.lists_mergeby must be lists. #{PythonRepr.str(sublist)} is <class '#{combine_type_name(sublist)}'>"
+          end
+          if items = sublist.as_a?
+            next if items.empty?
+            if items.all? { |item| lists_mergeby_sequence?(item) }
+              count += items.size
+            else
+              count += 1
+            end
+          elsif text = sublist.as_s?
+            count += text.size unless Krikri.bigint_digits(text)
+          end
+        end
+        count
       end
 
       # community.general's lists_mergeby ends with
