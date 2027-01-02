@@ -93,3 +93,7 @@ install: check-install-perms build-release
 uninstall:
     rm -f {{PREFIX}}/bin/krikri-playbook {{PREFIX}}/bin/krikri {{PREFIX}}/bin/krikri-lint {{PREFIX}}/bin/krikri-vault
     rm -rf {{PREFIX}}/bin/plugins
+
+# Audit the next batch of units: bin/audit_ledger --auto (10 units).
+audit:
+    bin/audit_ledger --auto
