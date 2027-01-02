@@ -471,6 +471,17 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(value, %(map('string'))).as_a.map(&.as_s).must_equal(["a", "b"])
   end
 
+  it "iterates a string per character for list and fails a scalar like python list()" do
+    # Jinja's do_list is `list(value)`: a str yields its characters and a
+    # non-iterable raises the Python TypeError (live-verified vs 2.21.6,
+    # issue #3985). The old list branch returned strings and scalars as-is.
+    engine.apply(s("ab"), "list").as_a.map(&.as_s).must_equal(["a", "b"])
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.list' failed: 'int' object is not iterable") do
+      engine.apply(JSON::Any.new(5), "list")
+    end
+  end
+
   it "fails join on a non-iterable operand like ansible, instead of joining nothing" do
     # Python's TypeError for iter(None)/iter(int)/iter(bool)/iter(float)
     # surfaces as ansible's "The filter plugin ... failed" wrapper. The

@@ -471,9 +471,12 @@ module Krikri
           items = python_iterable_items(value)
           JSON::Any.new(items.map { |v| as_string(v) }.join(sep))
         when "list"
-          # Python/Jinja list() iterates an iterable: a dict yields its KEYS
-          # (never its values), so a deferred dict member must stay unread.
-          value.raw.is_a?(Hash) ? JSON::Any.new(python_iterable_items(value)) : value
+          # Jinja's do_list is Python's list(): a dict yields its KEYS (never
+          # its values, so a deferred dict member must stay unread), a string
+          # per CHARACTER, and any non-iterable raises the "'<type>' object
+          # is not iterable" TypeError that #apply wraps as the filter-plugin
+          # failure (live-verified vs ansible-core 2.21.6; issue #3985).
+          JSON::Any.new(python_iterable_items(value))
         when "first"
           # Jinja2's `first`/`last` (do_first/do_last) take `list(seq)`
           # first, so they accept exactly the iterables `join` does: a
