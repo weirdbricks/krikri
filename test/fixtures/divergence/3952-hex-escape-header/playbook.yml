@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template hex escape header
+      ansible.builtin.template:
+        src: t.j2
+        dest: "{{ playbook_dir }}/out.txt"

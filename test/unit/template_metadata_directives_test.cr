@@ -111,6 +111,22 @@ describe "template directives helper" do
     options.block_start.must_equal("{%")
   end
 
+  it "decodes Python string escapes in quoted header values" do
+    directive, _ = Krikri::PluginHelpers::TemplateDirectives.parse(
+      "#jinja2: block_start_string: \"\\x41\\102\\u0043\\U00000044\\N{LATIN SMALL LETTER E}\\q\\n\", " \
+      "variable_start_string: '\\x7b\\x7b'\nbody\n")
+    directive.block_start_string.must_equal("ABCDe\\q\n")
+    directive.variable_start_string.must_equal("{{")
+  end
+
+  it "reports CPython's unicodeescape error for a malformed quoted escape" do
+    error = assert_raises(Krikri::PluginHelpers::TemplateDirectives::Error) do
+      Krikri::PluginHelpers::TemplateDirectives.parse("#jinja2: block_start_string: \"\\x4\"\nbody\n")
+    end
+    error.message.must_equal(
+      "(unicode error) 'unicodeescape' codec can't decode bytes in position 0-2: truncated \\xXX escape (<unknown>, line 1)")
+  end
+
   it "raises TemplateOverrides' validation error for a quoted bool" do
     error = assert_raises(Krikri::PluginHelpers::TemplateDirectives::Error) do
       Krikri::PluginHelpers::TemplateDirectives.parse("#jinja2: trim_blocks: \"true\"\nbody\n")
