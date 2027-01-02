@@ -2893,6 +2893,17 @@ module Krikri
           break
         end
         core_end = close_idx + (right_strip ? 1 : 0) + end_delim.size
+        if kind == "block_begin" && !opener.empty? &&
+           raw_block_tag?(content, start, close_idx, plus_right)
+          # Jinja's raw state consumes the body literally until `{% endraw %}`
+          # without consulting the root alternation (live-verified vs 2.21.6:
+          # an empty comment_start leaves `#}` inside a raw body alone).
+          if raw_end = TemplateDoTagScanner.raw_block_end(content, core_end, options.block_start, options.block_end)
+            io << content[pos...raw_end]
+            pos = raw_end
+            next
+          end
+        end
         io << sentinel if empty
         io << content[pos...core_end]
         after = core_end
@@ -2914,6 +2925,14 @@ module Krikri
         end
         pos = after
       end
+      # An empty variable/block opener also matches at the end of the template:
+      # Jinja emits a dangling opener there, so the variable one fails with
+      # `unexpected 'end of template'` and the block one with `tag name
+      # expected` (live-verified vs 2.21.6). An empty comment opener at EOF is
+      # silently dropped instead.
+      if pos >= content.size && (empty_kind[0] == "variable_begin" || empty_kind[0] == "block_begin")
+        io << sentinel
+      end
       new_options = KrikriJinja::LexerOptions.new(
         block_start: empty_kind[0] == "block_begin" ? sentinel : options.block_start,
         block_end: options.block_end,
@@ -2927,6 +2946,19 @@ module Krikri
         verbatim_expression_strings: options.verbatim_expression_strings
       )
       {io.to_s, new_options}
+    end
+
+    # Whether the block tag body is Jinja's `raw` opener, including its
+    # leading/trailing whitespace-control markers.
+    private def raw_block_tag?(content : String, start : Int32, close_idx : Int32,
+                               plus_right : Bool) : Bool
+      body = content[start...close_idx]
+      body = body.rchop if plus_right && body.ends_with?('+')
+      body = body.strip
+      while body.starts_with?('-') || body.starts_with?('+')
+        body = body[1..].strip
+      end
+      body == "raw"
     end
 
     # A two-character sentinel absent from the template and not colliding

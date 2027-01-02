@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [empty comment start with a raw block body] *******************************
+changed: [localhost]
+
+TASK [empty variable start with a raw block] ***********************************
+[ERROR]: Task failed: Syntax error in template: unexpected 'end of template'
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6         src: "{{ playbook_dir }}/t1.j2"
+7         dest: "{{ playbook_dir }}/out1.txt"
+8     - name: empty variable start with a raw block
+        ^ column 7
+
+<<< caused by >>>
+
+Syntax error in template: unexpected 'end of template'
+Origin: <WORK>/t2.j2:1
+
+1 #jinja2: variable_start_string: ''
+  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: unexpected 'end of template'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

@@ -526,6 +526,48 @@ describe Krikri::TemplateActionPlugin do
     FileUtils.rm_rf(dir) if dir
   end
 
+  # Jinja's raw state consumes the body literally until `{% endraw %}` without
+  # consulting the root alternation, so an empty comment_start_string must not
+  # re-lex `#}` inside a raw body (issue #3987, live-verified vs 2.21.6).
+  it "leaves a raw body untouched with an empty comment_start_string" do
+    dir = PluginSpecHelper.tmp_path("empty-comment-start-raw")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "t.j2")
+    File.write(path, "#jinja2: comment_start_string: ''\n{% raw %}a#}b{% endraw %}\n")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "out.txt")} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(true)
+    result.modified_params.not_nil!["content"].must_equal("a#}b\n")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  # An empty variable_start_string still matches at EOF after the raw block
+  # ends, leaving a dangling print-statement opener real Jinja rejects with
+  # `unexpected 'end of template'` (issue #3987, live-verified vs 2.21.6).
+  it "fails a raw block with an empty variable_start_string at EOF" do
+    dir = PluginSpecHelper.tmp_path("empty-variable-start-raw")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "t.j2")
+    File.write(path, "#jinja2: variable_start_string: ''\n{% raw %}hello{% endraw %}\n")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "out.txt")} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(false)
+    result.error_detail?.must_equal("Syntax error in template: unexpected 'end of template'")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
   # Real ansible's template action resolves `mode: preserve` from the
   # controller template source's own os.stat mode before handing it to the
   # copy path; the literal word would otherwise reach the module's mode

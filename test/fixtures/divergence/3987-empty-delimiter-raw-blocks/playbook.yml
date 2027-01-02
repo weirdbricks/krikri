@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: empty comment start with a raw block body
+      template:
+        src: "{{ playbook_dir }}/t1.j2"
+        dest: "{{ playbook_dir }}/out1.txt"
+    - name: empty variable start with a raw block
+      ignore_errors: true
+      template:
+        src: "{{ playbook_dir }}/t2.j2"
+        dest: "{{ playbook_dir }}/out2.txt"
