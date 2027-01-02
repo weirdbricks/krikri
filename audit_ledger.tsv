@@ -2571,6 +2571,7 @@ test/fixtures/divergence/3953-hex-int-header-value/	divergence-case	corpus:3953-
 test/fixtures/divergence/3954-broken-header-syntax/	divergence-case	corpus:3954-broken-header-syntax	pending	-	-	-	-	-
 test/fixtures/divergence/3955-template-header-bytes-literal/	divergence-case	corpus:3955-template-header-bytes-literal	pending	-	-	-	-	-
 test/fixtures/divergence/3956-role-filter-probe-rerun/	divergence-case	corpus:3956-role-filter-probe-rerun	pending	-	-	-	-	-
+test/fixtures/divergence/3959-lists-mergeby-nonstring-key/	divergence-case	corpus:3959-lists-mergeby-nonstring-key	pending	-	-	-	-	-
 test/fixtures/divergence/3961-copy-remote-src-new-dest-mode/	divergence-case	corpus:3961-copy-remote-src-new-dest-mode	pending	-	-	-	-	-
 test/fixtures/divergence/3962-copy-validate-setgid-group/	divergence-case	corpus:3962-copy-validate-setgid-group	pending	-	-	-	-	-
 test/fixtures/divergence/3968-crypto-write-file-symlink-dest/	divergence-case	corpus:3968-crypto-write-file-symlink-dest	pending	-	-	-	-	-
@@ -4734,6 +4735,7 @@ test/integration/divergence_cases/3953-hex-int-header-value.cr	divergence-case	c
 test/integration/divergence_cases/3954-broken-header-syntax.cr	divergence-case	corpus:3954-broken-header-syntax	pending	-	-	-	-	-
 test/integration/divergence_cases/3955-template-header-bytes-literal.cr	divergence-case	corpus:3955-template-header-bytes-literal	pending	-	-	-	-	-
 test/integration/divergence_cases/3956-role-filter-probe-rerun.cr	divergence-case	corpus:3956-role-filter-probe-rerun	pending	-	-	-	-	-
+test/integration/divergence_cases/3959-lists-mergeby-nonstring-key.cr	divergence-case	corpus:3959-lists-mergeby-nonstring-key	pending	-	-	-	-	-
 test/integration/divergence_cases/3961-copy-remote-src-new-dest-mode.cr	divergence-case	corpus:3961-copy-remote-src-new-dest-mode	pending	-	-	-	-	-
 test/integration/divergence_cases/3962-copy-validate-setgid-group.cr	divergence-case	corpus:3962-copy-validate-setgid-group	pending	-	-	-	-	-
 test/integration/divergence_cases/3968-crypto-write-file-symlink-dest.cr	divergence-case	corpus:3968-crypto-write-file-symlink-dest	pending	-	-	-	-	-

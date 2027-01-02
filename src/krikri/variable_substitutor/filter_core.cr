@@ -2646,8 +2646,9 @@ module Krikri
       # call is normally already a dict item. A bare dict element (the
       # flat `list_of_dicts | lists_mergeby('k')` form) appends as one
       # item either way.
-      def self.lists_mergeby(lists : Array(JSON::Any), merge_key : String, recursive : Bool, list_merge : String) : JSON::Any
+      def self.lists_mergeby(lists : Array(JSON::Any), merge_key_value : JSON::Any, recursive : Bool, list_merge : String) : JSON::Any
         list_count = lists_mergeby_list_count(lists)
+        merge_key = lists_mergeby_merge_key(merge_key_value, list_count)
         validate_list_merge_pending = list_count > 1
         index = {} of String => JSON::Any
         key_values = {} of String => JSON::Any
@@ -2684,6 +2685,18 @@ module Krikri
           end
         end
         JSON::Any.new(sort_mergeby_items(index, key_values))
+      end
+
+      # upstream checks the merge key is a str after flattening and after its
+      # empty/single-list early returns, so those shapes never reach the check.
+      private def self.lists_mergeby_merge_key(value : JSON::Any, list_count : Int32) : String
+        if list_count > 1
+          if text = value.as_s?
+            return text
+          end
+          raise "First argument after the lists for community.general.lists_mergeby must be string. #{PythonRepr.str(value)} is <class '#{combine_type_name(value)}'>"
+        end
+        value.as_s? || py_str(value)
       end
 
       # Python's Sequence check for pre-index arguments: lists (and strings)
