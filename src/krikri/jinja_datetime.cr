@@ -1,6 +1,7 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
 require "./plugin_failure"
+require "./python_keyword_suggestion"
 require "./param_sentinels"
 require "./krikri_jinja_filters"
 
@@ -665,7 +666,8 @@ module Krikri
       KrikriJinja.register_default_filter("to_datetime") do |value, args, kwargs, _ctx|
         if unknown = kwargs.keys.find { |key| key != "format" }
           Krikri::KrikriJinjaFilters.raise_plugin_failure("filter", "ansible.builtin.to_datetime",
-            "to_datetime() got an unexpected keyword argument '#{unknown}'")
+            Krikri::PythonKeywordSuggestion.unexpected_keyword("to_datetime", unknown,
+              ["string", "format"]))
         end
         if args.size > 1
           Krikri::KrikriJinjaFilters.raise_plugin_failure("filter", "ansible.builtin.to_datetime",
