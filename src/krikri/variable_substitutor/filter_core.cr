@@ -1265,8 +1265,8 @@ module Krikri
         if (text = namespace.as_s?) && !Krikri.bigint_digits(text)
           begin
             return UUID.v5(s, parse_uuid(text)).to_s
-          rescue ArgumentError
-            raise "Invalid value '#{text}' for 'namespace': badly formed hexadecimal UUID string"
+          rescue ex : ArgumentError
+            raise "Invalid value '#{text}' for 'namespace': #{ex.message}"
           end
         end
         type = uuid_namespace_type_name(namespace, tagged)
@@ -1308,7 +1308,11 @@ module Krikri
         hex = value.gsub("urn:", "").gsub("uuid:", "")
         hex = hex.strip("{}").delete('-')
         raise ArgumentError.new("badly formed hexadecimal UUID string") unless hex.size == 32
-        UUID.new(hex)
+        begin
+          UUID.new(hex)
+        rescue ArgumentError
+          raise ArgumentError.new("invalid literal for int() with base 16: '#{hex}'")
+        end
       end
 
       # b64encode/b64decode - Ansible's base64 filters, with urlsafe
