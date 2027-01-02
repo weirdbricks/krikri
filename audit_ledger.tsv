@@ -2555,6 +2555,7 @@ test/fixtures/divergence/3940-items2dict-arg-validation/	divergence-case	corpus:
 test/fixtures/divergence/3942-chdir-eacces/	divergence-case	corpus:3942-chdir-eacces	pending	-	-	-	-	-
 test/fixtures/divergence/3944-root-nan/	divergence-case	corpus:3944-root-nan	pending	-	-	-	-	-
 test/fixtures/divergence/3945-to-uuid-namespace-cause/	divergence-case	corpus:3945-to-uuid-namespace-cause	pending	-	-	-	-	-
+test/fixtures/divergence/3947-items2dict-bool-int-keys/	divergence-case	corpus:3947-items2dict-bool-int-keys	pending	-	-	-	-	-
 test/fixtures/divergence/3948-deferred-dict-key-only/	divergence-case	corpus:3948-deferred-dict-key-only	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4701,6 +4702,7 @@ test/integration/divergence_cases/3940-items2dict-arg-validation.cr	divergence-c
 test/integration/divergence_cases/3942-chdir-eacces.cr	divergence-case	corpus:3942-chdir-eacces	pending	-	-	-	-	-
 test/integration/divergence_cases/3944-root-nan.cr	divergence-case	corpus:3944-root-nan	pending	-	-	-	-	-
 test/integration/divergence_cases/3945-to-uuid-namespace-cause.cr	divergence-case	corpus:3945-to-uuid-namespace-cause	pending	-	-	-	-	-
+test/integration/divergence_cases/3947-items2dict-bool-int-keys.cr	divergence-case	corpus:3947-items2dict-bool-int-keys	pending	-	-	-	-	-
 test/integration/divergence_cases/3948-deferred-dict-key-only.cr	divergence-case	corpus:3948-deferred-dict-key-only	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-

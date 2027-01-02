@@ -1,0 +1,7 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ [{'key': true, 'value': 'a'}, {'key': 1, 'value': 'b'}] | items2dict }}"
+    - debug:
+        msg: "{{ [{'key': true, 'value': 'a'}] | items2dict }}"

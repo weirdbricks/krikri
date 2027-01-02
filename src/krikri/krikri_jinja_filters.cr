@@ -3459,6 +3459,35 @@ module Krikri
        ensure_ascii: ensure_ascii, allow_nan: allow_nan}
     end
 
+    # The engine's marked-key encoding for a scalar items2dict key, keeping
+    # its Python type (bool/int/float); None and containers keep the previous
+    # Python str form (real's debug JSON writes a None key as "None").
+    private def self.items2dict_key_text(entry_key : JSON::Any) : String
+      value = KrikriJinja.from_json_any(entry_key)
+      case value.raw
+      when String, Bool, Int64, Float64, KrikriJinja::BigIntValue
+        KrikriJinja.dict_key(value)
+      else
+        py_str(entry_key)
+      end
+    end
+
+    # CPython dict equality for an items2dict key: bool aliases an int
+    # (True == 1, False == 0) and integral floats encode as their int
+    # already, so those share one token while strings and other types stay
+    # distinct (issue #3947).
+    private def self.items2dict_key_equality(entry_key : JSON::Any) : String
+      value = KrikriJinja.from_json_any(entry_key)
+      case raw = value.raw
+      when Bool
+        KrikriJinja.dict_key(KrikriJinja::AnyValue.new(raw ? 1_i64 : 0_i64))
+      when String, Int64, Float64, KrikriJinja::BigIntValue, Nil
+        KrikriJinja.dict_key(value)
+      else
+        "\u0000x:#{py_str(entry_key)}"
+      end
+    end
+
     def self.register : Nil
       KrikriJinja.default_engine.finalize = KrikriJinja::ANSIBLE_OUTPUT_FINALIZE
       # Undefined propagates through filters and consuming tests instead of
@@ -5329,6 +5358,7 @@ module Krikri
               "items2dict requires a list, got <class '#{lazy_container_qualified_name(value)}'> instead."), 0)
         end
         result = {} of String => JSON::Any
+        stored_keys = {} of String => String
         items.each do |entry|
           # Real builds the dict with a generator, so a non-mapping entry
           # trips TypeError ("requires a list of dictionaries") while a
@@ -5348,17 +5378,22 @@ module Krikri
                 "items2dict requires each dictionary in the list to contain the keys '#{key_name}' and " \
                 "'#{value_name}', got #{ResultDisplay.python_repr(value)} instead."), 0)
           end
-          # A JSON object's keys are always strings, so the integer type
-          # Python keeps for `{1: 'x'}` has to travel as the engine's key
-          # marker; the renderers decode it back to a bare int while JSON
-          # wire output still quotes it (issue #2770). Other key types keep
-          # their previous text form.
-          key_text = if entry_key.raw.is_a?(Int64) || Krikri.bigint_digits(entry_key)
-                       KrikriJinja.dict_key(KrikriJinja.from_json_any(entry_key))
-                     else
-                       py_str(entry_key)
-                     end
-          result[key_text] = entry_value
+          # A JSON object's keys are always strings, so the Python type
+          # items2dict keeps for a non-string key has to travel as the
+          # engine's key marker; the renderers decode it back to the bare
+          # Python key (issue #2770).
+          key_text = items2dict_key_text(entry_key)
+          equality = items2dict_key_equality(entry_key)
+          if existing = stored_keys[equality]?
+            # Python dict assignment onto an equal key updates the value but
+            # keeps the first key object (True == 1 == 1.0, False == 0 ==
+            # 0.0), so a bool key stays bool when an int overwrites it
+            # (issue #3947).
+            result[existing] = entry_value
+          else
+            stored_keys[equality] = key_text
+            result[key_text] = entry_value
+          end
         end
         JSON::Any.new(result)
       end
