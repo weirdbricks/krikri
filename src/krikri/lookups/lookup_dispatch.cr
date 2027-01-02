@@ -146,7 +146,7 @@ module Krikri
         # render below would execute it again (the no-double-execute
         # convention the strict probes everywhere else in this evaluator
         # follow).
-        if !Krikri.probe_has_side_effecting_call?(literal) &&
+        if !Krikri.probe_has_side_effecting_call?(literal, @vars) &&
            (failure = JinjaRenderer.strict_render_undefined_failure(literal, @vars))
           raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
         end
@@ -404,7 +404,7 @@ module Krikri
         stripped = expr.strip
         return if stripped.empty? || quoted_string_literal(stripped)
         return if stripped.matches?(/\Aundef\s*\(/)
-        return if Krikri.probe_has_side_effecting_call?(stripped)
+        return if Krikri.probe_has_side_effecting_call?(stripped, @vars)
         JinjaRenderer.evaluate_structured(stripped, @vars, strict: true)
       rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
         raise ex
@@ -800,7 +800,7 @@ module Krikri
         # goes through - whenever nothing would run twice; a
         # side-effecting call keeps the text path, which owns its own
         # sentinel and double-templating handling.
-        unless Krikri.probe_has_side_effecting_call?(part)
+        unless Krikri.probe_has_side_effecting_call?(part, @vars)
           typed = (evaluate_structured(part) rescue nil)
           return typed if typed
         end

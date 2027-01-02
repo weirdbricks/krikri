@@ -1578,7 +1578,7 @@ module Krikri
         return unless (raw_raw = raw.raw).is_a?(Array) || raw_raw.is_a?(Hash)
         return if VarSubstitutor.resolved_var_name?(VarSubstitutor.host_from_vars(vars), root)
         return if VarSubstitutor.unsafe_root?(vars, expr)
-        return unless unforced_template_text?(raw.to_s)
+        return unless unforced_template_text?(raw.to_s, vars)
         raw
       end
 
@@ -1597,9 +1597,9 @@ module Krikri
       # would chase, and no side-effecting lookup a forced pass would run
       # twice (the probe convention every evaluation path in this file
       # follows - the engine's own scope preparation runs lookups once).
-      private def self.unforced_template_text?(text : String) : Bool
+      private def self.unforced_template_text?(text : String, vars : Hash(String, JSON::Any)) : Bool
         return false unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
-        !Krikri.probe_has_side_effecting_call?(text)
+        !Krikri.probe_has_side_effecting_call?(text, vars)
       end
 
       # Names currently being prepared on this fiber. A lazy-var chain

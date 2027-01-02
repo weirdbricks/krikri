@@ -425,7 +425,7 @@ module Krikri
       # capability gap into a task failure.
       private def fail_template_render_undefined(template_content : String, render_vars : Hash(String, JSON::Any),
                                                  resolved_path : String, renderer : JinjaRenderer? = nil) : Nil
-        return if Krikri.probe_has_side_effecting_call?(template_content)
+        return if Krikri.probe_has_side_effecting_call?(template_content, render_vars)
         if failure = JinjaRenderer.strict_render_undefined_failure(template_content, render_vars, renderer)
           raise TemplateRenderUndefinedError.new(failure.message, resolved_path, failure.blamed_name)
         end

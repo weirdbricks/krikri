@@ -636,7 +636,7 @@ module Krikri
       # `| default(...)` guard). Skipped when the constant itself carries
       # a lookup/query/q call: the probe's strict render would EXECUTE it
       # and the real render below would execute it again.
-      unless Krikri.probe_has_side_effecting_call?(raw)
+      unless Krikri.probe_has_side_effecting_call?(raw, term_probe_vars(ctx))
         if message = VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(raw, term_probe_vars(ctx))
           raise KrikriJinja::TemplateError.new(message, 0, kind: KrikriJinja::ErrorKind::Undefined)
         end
@@ -1342,7 +1342,7 @@ module Krikri
         # raises without rendering.
         probe_vars = nested_probe_vars(ctx, extra)
         VarSubstitutor.emit_template_source_hostvars_fact_deprecations(content, probe_vars)
-        unless Krikri.probe_has_side_effecting_call?(content)
+        unless Krikri.probe_has_side_effecting_call?(content, probe_vars)
           if failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(content, probe_vars)
             raise TemplateRenderUndefinedError.new(failure.message, resolved, failure.blamed_name)
           end

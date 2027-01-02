@@ -6018,7 +6018,7 @@ module Krikri
          (stripped.in?("true", "True", "false", "False", "None", "null") || stripped.to_i64?)
         if !VarSubstitutor.single_top_level_span?(raw.strip)
           return Krikri::NON_STRING_PARAM_PREFIX + substituted.to_json
-        elsif !Krikri.probe_has_side_effecting_call?(raw)
+        elsif !Krikri.probe_has_side_effecting_call?(raw, vars)
           rendered = bigint_structured_eval(raw, vars)
           if rendered && rendered.raw.is_a?(String)
             return Krikri::NON_STRING_PARAM_PREFIX + substituted.to_json
@@ -6027,7 +6027,7 @@ module Krikri
       end
       return substituted unless stripped.matches?(/\A-?(0|[1-9]\d*)\z/) && stripped.to_i64?.nil?
       return substituted unless raw && VarSubstitutor.single_top_level_span?(raw.strip)
-      return substituted if Krikri.probe_has_side_effecting_call?(raw)
+      return substituted if Krikri.probe_has_side_effecting_call?(raw, vars)
       structured = bigint_structured_eval(raw, vars)
       return substituted unless structured && (digits = Krikri.bigint_digits(structured)) &&
                                 digits == stripped
