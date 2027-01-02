@@ -1,0 +1,50 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [t1] **********************************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: t1
+        ^ column 7
+
+failed: [h1] (item=1) => {"ansible_loop_var": "item", "changed": false, "item": 1, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused", "unreachable": true}
+failed: [h1] (item=2) => {"ansible_loop_var": "item", "changed": false, "item": 2, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused", "unreachable": true}
+fatal: [h1]: UNREACHABLE! => {"changed": false, "msg": "All items completed", "results": [{"ansible_loop_var": "item", "changed": false, "exception": "(traceback unavailable)", "item": 1, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused", "unreachable": true}, {"ansible_loop_var": "item", "changed": false, "exception": "(traceback unavailable)", "item": 2, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused", "unreachable": true}], "unreachable": true}
+...ignoring
+
+TASK [show] ********************************************************************
+ok: [h1] => {
+    "r": {
+        "changed": false,
+        "failed": false,
+        "msg": "All items completed",
+        "results": [
+            {
+                "ansible_loop_var": "item",
+                "changed": false,
+                "exception": "(traceback unavailable)",
+                "failed": false,
+                "item": 1,
+                "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused",
+                "unreachable": true
+            },
+            {
+                "ansible_loop_var": "item",
+                "changed": false,
+                "exception": "(traceback unavailable)",
+                "failed": false,
+                "item": 2,
+                "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused",
+                "unreachable": true
+            }
+        ],
+        "unreachable": true
+    }
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

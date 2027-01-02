@@ -68,6 +68,31 @@ describe "looped-task register aggregate shape" do
     output.must_include("failed=True")
     output.must_include("msg=One or more items failed")
   end
+
+  it "carries unreachable: true and the completed msg when every item is unreachable" do
+    code, output = run_play(<<-YAML)
+      - hosts: all
+        gather_facts: false
+        tasks:
+          - name: t1
+            ansible.builtin.ping:
+            vars:
+              ansible_connection: ssh
+              ansible_host: 127.0.0.1
+              ansible_port: 1
+              ansible_user: nobody
+              ansible_python_interpreter: /usr/bin/python3
+              ansible_host_key_checking: false
+            loop: [1, 2]
+            ignore_unreachable: true
+            register: r
+          - ansible.builtin.debug:
+              msg: "agg unreachable={{ r.unreachable | default('none') }} failed={{ r.failed }} msg={{ r.msg }} item_failed={{ r.results[0].failed }} item_unreachable={{ r.results[0].unreachable }}"
+      YAML
+
+    code.must_equal(0)
+    output.must_include("agg unreachable=True failed=False msg=All items completed item_failed=False item_unreachable=True")
+  end
 end
 
 # Real's loop-registered stat item orders invocation BEFORE the trailing

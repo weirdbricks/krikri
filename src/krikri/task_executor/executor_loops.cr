@@ -4024,6 +4024,12 @@ module Krikri
         # `skipped` key (live-verified TOPLOOP shape). `changed`/`failed`
         # stay bool-always.
         aggregate["skipped"] = JSON::Any.new(true) if all_items_skipped
+        # UnifiedTaskResult#unreachable is any(loop_result.unreachable) and
+        # exports only when true, so an unreachable item makes the whole
+        # registered aggregate carry "unreachable": true even though the
+        # item itself does not count as failed (live-verified vs 2.21.6,
+        # issue #3936).
+        aggregate["unreachable"] = JSON::Any.new(true) if any_unreachable
         aggregate["changed"] = JSON::Any.new(true) if any_changed
         if any_failed
           aggregate["failed"] = JSON::Any.new(true)

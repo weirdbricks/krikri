@@ -1,0 +1,11 @@
+- hosts: h1
+  gather_facts: false
+  tasks:
+    - name: t1
+      ping:
+      loop: [1, 2]
+      ignore_unreachable: true
+      register: r
+    - name: show
+      debug:
+        var: r
