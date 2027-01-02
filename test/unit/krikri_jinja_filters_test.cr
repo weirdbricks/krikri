@@ -2058,6 +2058,26 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     Krikri::PluginFailure.split_chain(ex.raw_message)[1].must_be_nil
   end
 
+  # issue #3946: to_uuid hands the raw namespace object to uuid.UUID();
+  # non-string types fail in hex.replace() naming their class, None hits
+  # uuid.UUID's TypeError, and only malformed text is ValueError wording.
+  it "keeps to_uuid namespace type names in filter failures" do
+    {"none"     => "one of the hex, bytes, bytes_le, fields, or int arguments must be given",
+     "5"        => "Invalid value '5' for 'namespace': 'int' object has no attribute 'replace'",
+     "true"     => "Invalid value 'True' for 'namespace': 'bool' object has no attribute 'replace'",
+     "[1]"      => "Invalid value '[1]' for 'namespace': '_AnsibleLazyTemplateList' object has no attribute 'replace'",
+     "{'a': 1}" => "Invalid value '{'a': 1}' for 'namespace': '_AnsibleLazyTemplateDict' object has no attribute 'replace'"}.each do |namespace, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) do
+        render("{{ 'x' | to_uuid(namespace=#{namespace}) }}")
+      end
+      ex.message.to_s.must_include("The filter plugin 'ansible.builtin.to_uuid' failed: #{detail}")
+    end
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render_tagged("{{ 'x' | to_uuid(namespace=n) }}", {"n" => JSON::Any.new(5_i64)})
+    end
+    ex.message.to_s.must_include("Invalid value '5' for 'namespace': '_AnsibleTaggedInt' object has no attribute 'replace'")
+  end
+
   # issue #3041: a YAML/template int wider than Int64 reaches the JSON layer
   # as BIGINT_SENTINEL_PREFIX + digits, but real ansible sees a Python int;
   # string/hash filters stringify it as its bare decimal digits.

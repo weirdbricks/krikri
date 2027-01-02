@@ -29,4 +29,35 @@ describe "Krikri::VarSubstitutor::FilterCore.to_uuid namespace" do
       VariableSubstitutor::FilterCore.to_uuid("x", "not-a-uuid")
     end
   end
+
+  # issue #3946: real passes the raw namespace object to uuid.UUID(); only
+  # a malformed string reaches the ValueError, None raises TypeError, and
+  # int/bool/float/lazy containers fail in hex.replace() naming their class.
+  it "keeps non-string namespace types instead of stringifying them" do
+    assert_raises_message(Exception,
+      "one of the hex, bytes, bytes_le, fields, or int arguments must be given") do
+      VariableSubstitutor::FilterCore.to_uuid("x", JSON::Any.new(nil))
+    end
+    int_ns = JSON::Any.new(5_i64)
+    assert_raises_message(Exception,
+      "Invalid value '5' for 'namespace': 'int' object has no attribute 'replace'") do
+      VariableSubstitutor::FilterCore.to_uuid("x", int_ns)
+    end
+    assert_raises_message(Exception,
+      "Invalid value '5' for 'namespace': '_AnsibleTaggedInt' object has no attribute 'replace'") do
+      VariableSubstitutor::FilterCore.to_uuid("x", int_ns, true)
+    end
+    assert_raises_message(Exception,
+      "Invalid value 'True' for 'namespace': 'bool' object has no attribute 'replace'") do
+      VariableSubstitutor::FilterCore.to_uuid("x", JSON::Any.new(true))
+    end
+    assert_raises_message(Exception,
+      "Invalid value '[1]' for 'namespace': '_AnsibleLazyTemplateList' object has no attribute 'replace'") do
+      VariableSubstitutor::FilterCore.to_uuid("x", JSON.parse("[1]"))
+    end
+    assert_raises_message(Exception,
+      "Invalid value '{'a': 1}' for 'namespace': '_AnsibleLazyTemplateDict' object has no attribute 'replace'") do
+      VariableSubstitutor::FilterCore.to_uuid("x", JSON.parse("{\"a\": 1}"))
+    end
+  end
 end

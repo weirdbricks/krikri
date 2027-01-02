@@ -1,0 +1,192 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [to_uuid none namespace] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: one of the hex, bytes, bytes_le, fields, or int arguments must be given
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: to_uuid none namespace
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4     - name: to_uuid none namespace
+5       ignore_errors: true
+6       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: one of the hex, bytes, bytes_le, fields, or int arguments must be given
+Origin: <WORK>/playbook.yml:7:14
+
+5       ignore_errors: true
+6       debug:
+7         msg: "{{ 'x' | to_uuid(namespace=none) }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: one of the hex, bytes, bytes_le, fields, or int arguments must be given"}
+...ignoring
+
+TASK [to_uuid int namespace] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value '5' for 'namespace': 'int' object has no attribute 'replace'
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       debug:
+7         msg: "{{ 'x' | to_uuid(namespace=none) }}"
+8     - name: to_uuid int namespace
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     - name: to_uuid int namespace
+ 9       ignore_errors: true
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed.
+Origin: <WORK>/playbook.yml:11:14
+
+ 9       ignore_errors: true
+10       debug:
+11         msg: "{{ 'x' | to_uuid(namespace=5) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value '5' for 'namespace': 'int' object has no attribute 'replace'
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value '5' for 'namespace': 'int' object has no attribute 'replace'"}
+...ignoring
+
+TASK [to_uuid bool namespace] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value 'True' for 'namespace': 'bool' object has no attribute 'replace'
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       debug:
+11         msg: "{{ 'x' | to_uuid(namespace=5) }}"
+12     - name: to_uuid bool namespace
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12     - name: to_uuid bool namespace
+13       ignore_errors: true
+14       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed.
+Origin: <WORK>/playbook.yml:15:14
+
+13       ignore_errors: true
+14       debug:
+15         msg: "{{ 'x' | to_uuid(namespace=true) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'True' for 'namespace': 'bool' object has no attribute 'replace'
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value 'True' for 'namespace': 'bool' object has no attribute 'replace'"}
+...ignoring
+
+TASK [to_uuid list namespace] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value '[1]' for 'namespace': '_AnsibleLazyTemplateList' object has no attribute 'replace'
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14       debug:
+15         msg: "{{ 'x' | to_uuid(namespace=true) }}"
+16     - name: to_uuid list namespace
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16     - name: to_uuid list namespace
+17       ignore_errors: true
+18       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed.
+Origin: <WORK>/playbook.yml:19:14
+
+17       ignore_errors: true
+18       debug:
+19         msg: "{{ 'x' | to_uuid(namespace=[1]) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value '[1]' for 'namespace': '_AnsibleLazyTemplateList' object has no attribute 'replace'
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value '[1]' for 'namespace': '_AnsibleLazyTemplateList' object has no attribute 'replace'"}
+...ignoring
+
+TASK [to_uuid dict namespace] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value '{'a': 1}' for 'namespace': '_AnsibleLazyTemplateDict' object has no attribute 'replace'
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18       debug:
+19         msg: "{{ 'x' | to_uuid(namespace=[1]) }}"
+20     - name: to_uuid dict namespace
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20     - name: to_uuid dict namespace
+21       ignore_errors: true
+22       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed.
+Origin: <WORK>/playbook.yml:23:14
+
+21       ignore_errors: true
+22       debug:
+23         msg: "{{ 'x' | to_uuid(namespace={'a': 1}) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value '{'a': 1}' for 'namespace': '_AnsibleLazyTemplateDict' object has no attribute 'replace'
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_uuid' failed: Invalid value '{'a': 1}' for 'namespace': '_AnsibleLazyTemplateDict' object has no attribute 'replace'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

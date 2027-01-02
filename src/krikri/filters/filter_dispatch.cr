@@ -1682,7 +1682,7 @@ module Krikri
           # Positional or keyword (`to_uuid(x, ns)` / `to_uuid(x,
           # namespace=ns)` - real filter_plugin's plain second parameter).
           positional, kwargs = split_positional_and_kwargs(filter_args, ["namespace"])
-          namespace = as_string(kwargs["namespace"]? || positional[0]? || JSON::Any.new("361E6D51-FAEC-444A-9079-341386DA8E2E"))
+          namespace = kwargs["namespace"]? || positional[0]? || JSON::Any.new(FilterCore::ANSIBLE_UUID_NAMESPACE)
           JSON::Any.new(FilterCore.to_uuid(as_string(value), namespace))
         when "symmetric_difference"
           # symmetric_difference(other) - Ansible filter: elements

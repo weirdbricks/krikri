@@ -74,7 +74,7 @@ module Krikri
         cause.starts_with?("Invalid match_type specified. ") ||
         cause.starts_with?(Krikri::JsonSurrogateRefusal::PREFIX) ||
         (cause.starts_with?("Invalid value '") &&
-          cause.includes?("' for 'namespace': badly formed hexadecimal UUID string"))
+          cause.includes?("' for 'namespace': "))
     end
 
     JSON_QUERY_PREFIX = "JMESPathError in json_query filter plugin:\n"

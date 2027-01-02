@@ -1247,15 +1247,57 @@ module Krikri
         PluginHelpers::CryptHash.filter_password_hash(s, hashtype, salt, salt_size, rounds)
       end
 
+      ANSIBLE_UUID_NAMESPACE = "361E6D51-FAEC-444A-9079-341386DA8E2E"
+
       # to_uuid(namespace=ANSIBLE_NAMESPACE) - deterministic UUID5
-      # (SHA1-based) using Ansible's own default namespace. A caller-
-      # supplied namespace is parsed like Python's uuid.UUID() (any
-      # case, braces stripped) - invalid text is Ansible's own
-      # "badly formed hexadecimal UUID string" ValueError.
-      def self.to_uuid(s : String, namespace : String = "361E6D51-FAEC-444A-9079-341386DA8E2E") : String
-        UUID.v5(s, parse_uuid(namespace)).to_s
-      rescue ArgumentError
-        raise "Invalid value '#{namespace}' for 'namespace': badly formed hexadecimal UUID string"
+      # (SHA1-based) using Ansible's own default namespace. Real hands the
+      # raw namespace object to uuid.UUID(): None raises that function's
+      # TypeError outside the filter's `except (AttributeError, ValueError)`
+      # (so the detail stays on the plugin wrapper line), while an int,
+      # bool, float or lazy container dies in hex.replace() and is wrapped
+      # as "Invalid value '<str>' for 'namespace': '<type>' object has no
+      # attribute 'replace'". A malformed string carries its ValueError
+      # wording (ansible-core 2.21.6 plugins/filter/core.py to_uuid).
+      def self.to_uuid(s : String, namespace : JSON::Any, tagged : Bool = false) : String
+        if namespace.raw.nil?
+          raise "one of the hex, bytes, bytes_le, fields, or int arguments must be given"
+        end
+        if (text = namespace.as_s?) && !Krikri.bigint_digits(text)
+          begin
+            return UUID.v5(s, parse_uuid(text)).to_s
+          rescue ArgumentError
+            raise "Invalid value '#{text}' for 'namespace': badly formed hexadecimal UUID string"
+          end
+        end
+        type = uuid_namespace_type_name(namespace, tagged)
+        detail = "Invalid value '#{PythonRepr.str(namespace)}' for 'namespace': " \
+                 "'#{type}' object has no attribute 'replace'"
+        raise detail
+      end
+
+      def self.to_uuid(s : String, namespace : String = ANSIBLE_UUID_NAMESPACE) : String
+        to_uuid(s, JSON::Any.new(namespace))
+      end
+
+      # Python's type(value).__name__ for a namespace that reaches
+      # uuid.UUID()'s hex.replace: ansible wraps variable-sourced scalars
+      # in _AnsibleTagged*/_AnsibleLazyTemplate* classes, while a literal
+      # int/bool/float keeps its plain name (live-verified vs 2.21.6).
+      private def self.uuid_namespace_type_name(namespace : JSON::Any, tagged : Bool) : String
+        case raw = namespace.raw
+        when Nil     then "NoneType"
+        when Bool    then "bool"
+        when Int64   then tagged ? "_AnsibleTaggedInt" : "int"
+        when Float64 then tagged ? "_AnsibleTaggedFloat" : "float"
+        when String
+          if Krikri.bigint_digits(raw)
+            tagged ? "_AnsibleTaggedInt" : "int"
+          else
+            tagged ? "_AnsibleTaggedStr" : "str"
+          end
+        when Array then "_AnsibleLazyTemplateList"
+        else            "_AnsibleLazyTemplateDict"
+        end
       end
 
       # Python's uuid.UUID() normalizes its input before parsing: it drops any

@@ -1,0 +1,23 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: to_uuid none namespace
+      ignore_errors: true
+      debug:
+        msg: "{{ 'x' | to_uuid(namespace=none) }}"
+    - name: to_uuid int namespace
+      ignore_errors: true
+      debug:
+        msg: "{{ 'x' | to_uuid(namespace=5) }}"
+    - name: to_uuid bool namespace
+      ignore_errors: true
+      debug:
+        msg: "{{ 'x' | to_uuid(namespace=true) }}"
+    - name: to_uuid list namespace
+      ignore_errors: true
+      debug:
+        msg: "{{ 'x' | to_uuid(namespace=[1]) }}"
+    - name: to_uuid dict namespace
+      ignore_errors: true
+      debug:
+        msg: "{{ 'x' | to_uuid(namespace={'a': 1}) }}"

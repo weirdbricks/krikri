@@ -649,18 +649,21 @@ module Krikri
         rescue ex : KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::UndefinedVariableError | Krikri::LookupPluginError | Krikri::PythonLookupRunner::LookupError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::VariableSubstitutor::UnknownTestError | Krikri::VariableSubstitutor::TemplateSyntaxError
           raise ex
         rescue ex
-          # A JSON-level filter that RAN and raised gets ansible's plugin
-          # wrapper here, naming the filter the caller wrote, instead of
-          # leaking the bare exception as a generic rendering failure on
-          # routes that do not fall back through FilterEngine (debug
-          # `var:` expression evaluation, issue #3609). A failure that
-          # already carries the wrapper keeps its own chain.
-          message = ex.message || "filter failed"
-          raise ex if message.starts_with?("The filter plugin '") || message.starts_with?("The test plugin '")
-          fqcn = name.includes?('.') ? name : "ansible.builtin.#{name}"
-          raise KrikriJinja::TemplateError.new(PluginFailure.message("filter", fqcn, message), 0)
+          raise_wrapped_filter_error(name, ex)
         end
       end
+    end
+
+    # A JSON-level filter that RAN and raised gets ansible's plugin wrapper
+    # here, naming the filter the caller wrote, instead of leaking the bare
+    # exception as a generic rendering failure on routes that do not fall
+    # back through FilterEngine (debug `var:` expression evaluation, issue
+    # #3609). A failure that already carries the wrapper keeps its own chain.
+    private def self.raise_wrapped_filter_error(name : String, ex : Exception) : NoReturn
+      message = ex.message || "filter failed"
+      raise ex if message.starts_with?("The filter plugin '") || message.starts_with?("The test plugin '")
+      fqcn = name.includes?('.') ? name : "ansible.builtin.#{name}"
+      raise KrikriJinja::TemplateError.new(PluginFailure.message("filter", fqcn, message), 0)
     end
 
     # Per-node provenance for the json_query filter: containers crossing
@@ -4446,18 +4449,18 @@ module Krikri
 
       # to_uuid's namespace: positional or keyword (`to_uuid(x, ns)` /
       # `to_uuid(x, namespace=ns)` - real filter_plugin's plain second
-      # parameter).
-      KrikriJinjaFilters.register_json_filter("to_uuid") do |value, args, kwargs|
-        namespace = kwargs["namespace"]? || args[0]? || JSON::Any.new("361E6D51-FAEC-444A-9079-341386DA8E2E")
-        # Python's uuid.UUID(None) raises a TypeError before ansible's
-        # (AttributeError, ValueError) handler can wrap it, so the filter
-        # reports that bare sentence inline with no caused-by record.
-        if namespace.raw.nil?
-          raise_plugin_failure("filter", "ansible.builtin.to_uuid",
-            "one of the hex, bytes, bytes_le, fields, or int arguments must be given")
-        end
+      # parameter). Registered natively so the namespace's AnyValue keeps
+      # its ansible_tagged provenance: real names _AnsibleTaggedInt/Float
+      # for a variable-sourced scalar, but a literal keeps the plain name.
+      KrikriJinja.register_default_filter("to_uuid") do |value, args, kwargs, _ctx|
+        namespace_arg = kwargs["namespace"]? || args[0]?
+        namespace = namespace_arg ? jsonify_deferred(namespace_arg) : JSON::Any.new(VariableSubstitutor::FilterCore::ANSIBLE_UUID_NAMESPACE)
+        tagged = namespace_arg.try(&.ansible_tagged?) || false
         begin
-          JSON::Any.new(VariableSubstitutor::FilterCore.to_uuid(py_str(value), py_str(namespace)))
+          result = VariableSubstitutor::FilterCore.to_uuid(py_str(jsonify_deferred(value)), namespace, tagged)
+          KrikriJinja::AnyValue.new(result)
+        rescue ex : KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::UndefinedVariableError | Krikri::LookupPluginError | Krikri::PythonLookupRunner::LookupError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::VariableSubstitutor::UnknownTestError | Krikri::VariableSubstitutor::TemplateSyntaxError
+          raise ex
         rescue ex
           detail = ex.message || "filter failed"
           # ansible catches uuid.UUID's ValueError/AttributeError and raises
@@ -4465,7 +4468,7 @@ module Krikri
           # chains the Invalid value namespace detail as its own stanza.
           raise_plugin_failure("filter", "ansible.builtin.to_uuid", detail,
             chained: true) if detail.starts_with?("Invalid value '")
-          raise ex
+          raise_wrapped_filter_error("to_uuid", ex)
         end
       end
 
