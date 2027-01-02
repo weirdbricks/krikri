@@ -262,6 +262,32 @@ describe "BasePlugin#atomic_move" do
       File.info(dest).group_id.to_i.must_equal(target_gid)
     end
   end
+
+  it "keeps a symlink dest target's mode on the replacement file" do
+    # issue #3967: basic.py stats dest with os.stat and copystat, both of
+    # which follow symlinks, so overwriting a symlink dest carries its
+    # TARGET's mode onto src even though the final rename replaces the link
+    # itself. lstat would copy the link's own 0777 instead.
+    with_temp_dir do |dir|
+      src = File.join(dir, "src.conf")
+      dest = File.join(dir, "dest.conf")
+      target = File.join(dir, "target.conf")
+      File.write(src, "payload\n")
+      File.chmod(src, 0o600)
+      File.write(target, "old\n")
+      File.chmod(target, 0o644)
+      File.symlink(target, dest)
+
+      probe.move(src, dest)
+
+      File.symlink?(dest).must_equal(false)
+      File.read(dest).must_equal("payload\n")
+      File.read(target).must_equal("old\n")
+      stat = uninitialized LibC::Stat
+      LibC.lstat(dest, pointerof(stat)).must_equal(0)
+      (stat.st_mode & 0o7777).to_i.must_equal(0o644)
+    end
+  end
 end
 
 describe "openssh_keypair: cross-device temp-to-dest move" do

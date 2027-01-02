@@ -1,0 +1,42 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: create work directory
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/work'
+        state: directory
+        mode: '0700'
+    - name: reset paths
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - '{{ playbook_dir }}/work/key'
+        - '{{ playbook_dir }}/work/key.pub'
+        - '{{ playbook_dir }}/work/target'
+    - name: create target file mode 0644
+      ansible.builtin.copy:
+        content: "placeholder\n"
+        dest: '{{ playbook_dir }}/work/target'
+        mode: "0644"
+    - name: create dest symlink to target
+      ansible.builtin.file:
+        src: '{{ playbook_dir }}/work/target'
+        dest: '{{ playbook_dir }}/work/key'
+        state: link
+    - name: seed existing key.pub
+      ansible.builtin.copy:
+        content: "placeholder\n"
+        dest: '{{ playbook_dir }}/work/key.pub'
+        mode: "0600"
+    - name: write keypair over symlink dest
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/key'
+        regenerate: always
+    - name: stat destination
+      ansible.builtin.stat:
+        path: '{{ playbook_dir }}/work/key'
+      register: st
+    - name: show mode
+      ansible.builtin.debug:
+        msg: "islink={{ st.stat.islnk }} mode={{ st.stat.mode }}"
