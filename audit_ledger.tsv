@@ -2567,6 +2567,7 @@ test/fixtures/divergence/3945-to-uuid-namespace-cause/	divergence-case	corpus:39
 test/fixtures/divergence/3946-to-uuid-namespace-types/	divergence-case	corpus:3946-to-uuid-namespace-types	pending	-	-	-	-	-
 test/fixtures/divergence/3947-items2dict-bool-int-keys/	divergence-case	corpus:3947-items2dict-bool-int-keys	pending	-	-	-	-	-
 test/fixtures/divergence/3948-deferred-dict-key-only/	divergence-case	corpus:3948-deferred-dict-key-only	pending	-	-	-	-	-
+test/fixtures/divergence/3952-hex-escape-header/	divergence-case	corpus:3952-hex-escape-header	pending	-	-	-	-	-
 test/fixtures/divergence/3953-hex-int-header-value/	divergence-case	corpus:3953-hex-int-header-value	pending	-	-	-	-	-
 test/fixtures/divergence/3954-broken-header-syntax/	divergence-case	corpus:3954-broken-header-syntax	pending	-	-	-	-	-
 test/fixtures/divergence/3955-template-header-bytes-literal/	divergence-case	corpus:3955-template-header-bytes-literal	pending	-	-	-	-	-
@@ -4732,6 +4733,7 @@ test/integration/divergence_cases/3945-to-uuid-namespace-cause.cr	divergence-cas
 test/integration/divergence_cases/3946-to-uuid-namespace-types.cr	divergence-case	corpus:3946-to-uuid-namespace-types	pending	-	-	-	-	-
 test/integration/divergence_cases/3947-items2dict-bool-int-keys.cr	divergence-case	corpus:3947-items2dict-bool-int-keys	pending	-	-	-	-	-
 test/integration/divergence_cases/3948-deferred-dict-key-only.cr	divergence-case	corpus:3948-deferred-dict-key-only	pending	-	-	-	-	-
+test/integration/divergence_cases/3952-hex-escape-header.cr	divergence-case	corpus:3952-hex-escape-header	pending	-	-	-	-	-
 test/integration/divergence_cases/3953-hex-int-header-value.cr	divergence-case	corpus:3953-hex-int-header-value	pending	-	-	-	-	-
 test/integration/divergence_cases/3954-broken-header-syntax.cr	divergence-case	corpus:3954-broken-header-syntax	pending	-	-	-	-	-
 test/integration/divergence_cases/3955-template-header-bytes-literal.cr	divergence-case	corpus:3955-template-header-bytes-literal	pending	-	-	-	-	-

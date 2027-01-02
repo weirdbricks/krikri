@@ -1,4 +1,5 @@
 require "krikri-jinja/krikri_jinja"
+require "../unicode_names_data"
 
 module Krikri
   module PluginHelpers
@@ -22,6 +23,20 @@ module Krikri
         "line_statement_prefix", "line_comment_prefix",
         "trim_blocks", "lstrip_blocks",
         "newline_sequence", "keep_trailing_newline",
+      }
+
+      # The single-character escapes CPython's unicode-escape codec decodes.
+      SIMPLE_ESCAPES = {
+        '\\' => "\\",
+        '\'' => "'",
+        '"'  => "\"",
+        'a'  => "\a",
+        'b'  => "\b",
+        'f'  => "\f",
+        'n'  => "\n",
+        'r'  => "\r",
+        't'  => "\t",
+        'v'  => "\v",
       }
 
       # The literal_eval ValueError's text with the unmatchable address
@@ -148,14 +163,18 @@ module Krikri
           next if sep.empty? || key.strip != "newline_sequence"
           raw = value.strip
           next unless python_literal_kind(raw) == "str"
-          seq = parse_literal_value(raw)
+          seq = begin
+            parse_literal_value(raw)
+          rescue Error
+            next
+          end
           result = seq if ["\n", "\r\n", "\r"].includes?(seq)
         end
         result
       end
 
       # ast.literal_eval for a directive's scalar values: quoted strings
-      # (basic Python escapes) and True/False booleans.
+      # and True/False booleans.
       def self.parse_literal_value(raw : String) : String
         return raw unless quoted_literal?(raw)
         decode_quote_escapes(raw[1...-1])
@@ -175,32 +194,104 @@ module Krikri
         quoted_literal?(raw[match[0].size..])
       end
 
+      # CPython's unicode-escape decoding of a quoted literal's interior,
+      # which ast.literal_eval runs on every `#jinja2:` string value. A
+      # `\x41` header delimiter is the single character A, not the four
+      # characters Jinja would otherwise take as the opener. An escape
+      # Python does not recognize keeps its backslash; a truncated or
+      # invalid numeric/named escape is a SyntaxError, worded as CPython
+      # words it (ast.literal_eval reports `<unknown>, line 1`).
       private def self.decode_quote_escapes(body : String) : String
-        out = String::Builder.new
-        i = 0
-        while i < body.size
-          char = body[i]
-          if char == '\\' && i + 1 < body.size
-            i += 1
-            out << decode_quote_escape(body[i])
-          else
-            out << char
+        chars = body.chars
+        String.build do |io|
+          i = 0
+          while i < chars.size
+            if chars[i] != '\\'
+              io << chars[i]
+              i += 1
+              next
+            end
+            decoded, i = decode_quote_escape(chars, i)
+            io << decoded
           end
-          i += 1
         end
-        out.to_s
       end
 
-      private def self.decode_quote_escape(char : Char) : Char
-        case char
-        when 'n'  then '\n'
-        when 'r'  then '\r'
-        when 't'  then '\t'
-        when '\\' then '\\'
-        when '"'  then '"'
-        when '\'' then '\''
-        else           char
+      private def self.decode_quote_escape(chars : Array(Char), index : Int32) : {String, Int32}
+        if index + 1 >= chars.size
+          raise error("unterminated string literal (detected at line 1); perhaps you escaped the end quote? (<unknown>, line 1)")
         end
+        marker = chars[index + 1]
+        if simple = SIMPLE_ESCAPES[marker]?
+          return {simple, index + 2}
+        end
+        case marker
+        when '\n' then {"", index + 2}
+        when '\r'
+          {chars[index + 2]? == '\n' ? "" : "\\\r", chars[index + 2]? == '\n' ? index + 3 : index + 2}
+        when '0'..'7' then octal_escape(chars, index)
+        when 'x'      then hex_escape(chars, index, 2, "truncated \\xXX escape")
+        when 'u'      then hex_escape(chars, index, 4, "truncated \\uXXXX escape")
+        when 'U'      then hex_escape(chars, index, 8, "truncated \\UXXXXXXXX escape")
+        when 'N'      then named_escape(chars, index)
+        else               {"\\" + marker, index + 2}
+        end
+      end
+
+      private def self.octal_escape(chars : Array(Char), start : Int32) : {String, Int32}
+        value = 0
+        index = start + 1
+        digits = 0
+        while index < chars.size && digits < 3 && chars[index] >= '0' && chars[index] <= '7'
+          value = value * 8 + (chars[index].ord - '0'.ord)
+          index += 1
+          digits += 1
+        end
+        {value.unsafe_chr.to_s, index}
+      end
+
+      private def self.hex_escape(chars : Array(Char), start : Int32, digits : Int32,
+                                  reason : String) : {String, Int32}
+        value = 0
+        index = start + 2
+        consumed = 0
+        while consumed < digits
+          raise_escape(start, index, reason) if index >= chars.size
+          digit = hex_digit(chars[index])
+          raise_escape(start, index, reason) unless digit
+          value = value * 16 + digit
+          index += 1
+          consumed += 1
+        end
+        raise_escape(start, index, "illegal Unicode character") if value > 0x10FFFF
+        {value.unsafe_chr.to_s, index}
+      end
+
+      private def self.hex_digit(char : Char) : Int32?
+        case char
+        when '0'..'9' then char.ord - '0'.ord
+        when 'a'..'f' then char.ord - 'a'.ord + 10
+        when 'A'..'F' then char.ord - 'A'.ord + 10
+        end
+      end
+
+      private def self.named_escape(chars : Array(Char), start : Int32) : {String, Int32}
+        if start + 2 >= chars.size || chars[start + 2] != '{'
+          raise_escape(start, start + 2, "malformed \\N character escape")
+        end
+        close = (start + 3...chars.size).find { |position| chars[position] == '}' }
+        raise_escape(start, chars.size, "malformed \\N character escape") if close.nil?
+        close = close.as(Int32)
+        raise_escape(start, close, "malformed \\N character escape") if close == start + 3
+        name = chars[(start + 3)...close].join
+        codepoint = Krikri::UnicodeNames.lookup(name)
+        raise_escape(start, close + 1, "unknown Unicode character name") unless codepoint
+        {codepoint.unsafe_chr.to_s, close + 1}
+      end
+
+      private def self.raise_escape(start : Int32, stop : Int32, reason : String) : NoReturn
+        position = stop <= start + 1 ? "position #{start}" : "position #{start}-#{stop - 1}"
+        raise error("(unicode error) 'unicodeescape' codec can't decode bytes in #{position}: #{reason} (<unknown>, line 1)")
       end
 
       # Jinja2's line_statement_prefix / line_comment_prefix prose is lexed
@@ -333,7 +424,12 @@ module Krikri
       # ast.literal_eval's own failure, raised while the header is still being
       # read - see #parse for why that pass comes before dataclass validation.
       private def self.literal!(raw : String) : String
-        return raw if python_literal_kind(raw)
+        kind = python_literal_kind(raw)
+        if kind == "str"
+          parse_literal_value(raw)
+          return raw
+        end
+        return raw if kind
         raise error(INVALID_SYNTAX) unless python_expression_syntax_valid?(raw)
         raise error(MALFORMED_LITERAL)
       end
