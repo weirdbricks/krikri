@@ -1,0 +1,13 @@
+# Issue #4013 - file.py's owner:/group: id path: basic.py runs int() before
+# the pwd/grp lookup, and CPython's int() accepts Unicode decimal digits, so
+# owner: "\u0661\u0662" is uid 12 (not a user name). The chown then fails
+# EPERM for an unprivileged runner; krikri used to misroute it to a name lookup.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: "File #4013.0 owner with Unicode decimal digits"
+      file:
+        path: "{{ playbook_dir }}/own3"
+        state: touch
+        owner: "\u0661\u0662"

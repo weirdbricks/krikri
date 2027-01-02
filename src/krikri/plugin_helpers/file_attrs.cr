@@ -1,3 +1,5 @@
+require "../param_sentinels"
+
 module Krikri
   module PluginHelpers
     # AnsibleModule.set_fs_attributes_if_different (basic.py) and
@@ -65,8 +67,11 @@ module Krikri
       # surrounding whitespace, a leading sign, and single underscores between
       # digits are accepted, and any such string is an id even when it would
       # also match a name (owner: "05" is uid 5, never the name "05").
+      # CPython's int() also takes any Unicode decimal digit (category Nd), so
+      # owner: "١٢" is uid 12, never a user name.
       def self.python_int(value : String) : Int32?
-        sign, digits = split_python_int_sign(value.strip)
+        stripped = value.strip { |char| Krikri.python_int_whitespace?(char) }
+        sign, digits = split_python_int_sign(stripped)
         magnitude = parse_python_int_digits(digits)
         return nil unless magnitude
         signed = sign * magnitude
@@ -92,8 +97,7 @@ module Krikri
           if char == '_'
             return nil if digit_count == 0 || previous_underscore
             previous_underscore = true
-          elsif char.ascii_number?
-            digit = char.ord - '0'.ord
+          elsif digit = Krikri.python_decimal_digit_value(char)
             return nil if magnitude > (Int64::MAX - digit) // 10
             magnitude = magnitude * 10 + digit
             digit_count += 1

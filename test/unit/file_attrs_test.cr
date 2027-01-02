@@ -144,4 +144,21 @@ describe Krikri::PluginHelpers::FileAttrs do
       Krikri::PluginHelpers::FileAttrs.python_int(text).must_equal(expected, text)
     end
   end
+
+  it "accepts Unicode decimal digits and whitespace like CPython int()" do
+    {
+      "١٢"            => 12,
+      "１２"            => 12,
+      "१२"            => 12,
+      "+١_٢"          => 12,
+      "-١٢"           => -12,
+      "\u00a01\u00a0" => 1,
+    }.each do |text, expected|
+      Krikri::PluginHelpers::FileAttrs.python_int(text).must_equal(expected, text)
+    end
+    # Category No numerics and U+001C separators are not int() input.
+    {"²", "\u001c1\u001c"}.each do |text|
+      Krikri::PluginHelpers::FileAttrs.python_int(text).must_be_nil(text)
+    end
+  end
 end
