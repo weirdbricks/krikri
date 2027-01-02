@@ -262,11 +262,12 @@ module Krikri
       # truthiness or shape even when no dot/subscript/filter marks them:
       # `d and flag`, `not d`, `d if flag else x`, `d == y` must still be
       # scoped so laziness can keep an untouched member's lookup unrun
-      # (issue #3700).
+      # (issue #3700). Jinja allows the operand to start with `(`, so the
+      # keyword is not always followed by a space (`not(d)`, `1 in(d)`).
       private def self.operator_expression?(expr : String) : Bool
-        expr.includes?(" and ") || expr.includes?(" or ") || expr.includes?("not ") ||
-          expr.includes?(" if ") || expr.includes?(" else ") ||
-          expr.includes?("==") || expr.includes?("!=") || expr.includes?("<") || expr.includes?(">")
+        return true if expr.includes?("==") || expr.includes?("!=") ||
+                       expr.includes?("<") || expr.includes?(">")
+        expr.matches?(/(?<![A-Za-z0-9_])(?:and|or|not|in|if|else)(?![A-Za-z0-9_])/)
       end
 
       # Whether the member at *path* inside *name*'s container is inside one
