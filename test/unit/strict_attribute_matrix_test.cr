@@ -270,6 +270,25 @@ describe "strict missing-attribute matrix (ansible-core 2.19 semantics)" do
     end
   end
 
+  # Issue #3719: a DYNAMIC hostvars key is its own sub-expression, and an
+  # error raised while evaluating it must fail the task like real ansible
+  # (live-verified vs 2.21.6: "The test plugin 'ansible.builtin.search'
+  # failed: unterminated character set at position 0") - not be swallowed
+  # into a nil key that degrades the whole read to an undefined-tolerant
+  # current-scope fallback rendering "undefined".
+  it "propagates a test-plugin error raised by a dynamic hostvars key expression" do
+    vars = matrix_vars_hash
+    vars["hostvars"] = JSON.parse(%({"myhost": {}}))
+    vars["inventory_hostname"] = JSON::Any.new("myhost")
+
+    error = assert_raises(Krikri::TestPluginError) do
+      Krikri::VarSubstitutor.new(vars: vars).substitute(
+        "{{ hostvars['abc' is search('[')].who }}", strict: true)
+    end
+    error.message.must_equal(
+      "The test plugin 'ansible.builtin.search' failed: unterminated character set at position 0")
+  end
+
   it "raises/tolerates the same shapes in when:/changed_when: conditions" do
     vars = matrix_vars_hash
     dict_miss = "object of type 'dict' has no attribute 'missing'"

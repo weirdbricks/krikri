@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: dynamic hostvars key raises a test plugin error
+      debug:
+        msg: "val={{ hostvars['abc' is search('[')].who }}"

@@ -178,11 +178,18 @@ module Krikri
 
       # A dynamic host key (`hostvars[item]`, `hostvars[groups['db'][0]]`)
       # - evaluated against the reading host's scope. A key that does not
-      # evaluate to a string (or fails to evaluate at all) yields nil and
-      # the caller falls back to current-scope rendering.
+      # evaluate to a string yields nil and the caller falls back to
+      # current-scope rendering. An error the evaluation itself RAISES
+      # (filter/test plugin failure, undefined name) is not a fallback
+      # case: real ansible fails the task when the key expression raises
+      # (live-verified vs 2.21.6: `hostvars['abc' is search('[')].who`
+      # dies with "The test plugin 'ansible.builtin.search' failed"), so
+      # those propagate like the other evaluators' errors do.
       private def self.resolve_key_expr(key_text : String, vars : Hash(String, JSON::Any)) : String?
         rendered = begin
           ExpressionEvaluator.new(vars).evaluate(key_text)
+        rescue e : Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::UndefinedVariableError
+          raise e
         rescue e
           VariableSubstitutor::Rerender.re_raise_recursion(e)
           return nil
