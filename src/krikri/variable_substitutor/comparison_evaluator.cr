@@ -234,6 +234,12 @@ module Krikri
         # root cause, exactly the "found and fixed independently,
         # repeatedly" pattern this codebase's own AGENTS.md warns about.
         if expr.includes?("|") || expr.starts_with?('(') || expr.includes?("~") || expr.includes?("[")
+          # Real ansible templates an expression once; evaluating the operand
+          # both hand-rolled and structurally would run a side-effecting
+          # lookup twice, so the structured engine result is the only pass.
+          if Krikri.probe_has_side_effecting_call?(expr, @vars)
+            return evaluate_structured_operand(expr) || JSON::Any.new(nil)
+          end
           rendered = ExpressionEvaluator.new(@vars).evaluate(expr)
           parsed = Krikri.parse_json_or_python_literal(rendered)
           # A delegated sub-expression that bottomed out at an undefined

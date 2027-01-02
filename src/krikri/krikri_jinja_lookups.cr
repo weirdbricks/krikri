@@ -93,6 +93,7 @@ module Krikri
           else
             # The replay wraps the errors= handling, so its warning prints once.
             PythonLookupRunner::LookupError.reset_engine_cause
+            EngineErrorStash.clear
             result = begin
               LookupReplay.call(function_name, args, kwargs) do
                 terms = prepare_lookup_terms(args[1..], ctx)
@@ -102,6 +103,10 @@ module Krikri
               end
             rescue ex : PythonLookupRunner::LookupError
               PythonLookupRunner::LookupError.record_engine_cause(ex.cause_record)
+              EngineErrorStash.record(ex)
+              raise ex
+            rescue ex : Krikri::UndefinedVariableError | Krikri::ExpressionFailure
+              EngineErrorStash.record(ex)
               raise ex
             end
             # ansible-core's _invoke_lookup does ",".join(result) and, on

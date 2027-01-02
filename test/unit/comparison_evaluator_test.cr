@@ -339,5 +339,15 @@ describe Krikri::VariableSubstitutor::ComparisonEvaluator do
         evaluator.evaluate("((true) | length) == 1")
       end
     end
+
+    it "evaluates a side-effecting operand once instead of probing it again" do
+      counter = PluginSpecHelper.tmp_path("comparison-retype-side-effect")
+      evaluator = Krikri::VariableSubstitutor::ComparisonEvaluator.new(Hash(String, JSON::Any).new)
+      assert_raises_message(Krikri::VariableSubstitutor::ComparisonTypeError,
+        /'<' not supported between instances of/) do
+        evaluator.evaluate("(lookup('pipe', 'echo x >> #{counter}; echo 7') | trim) < 10")
+      end
+      File.read_lines(counter).size.must_equal(1)
+    end
   end
 end

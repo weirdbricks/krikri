@@ -41,6 +41,26 @@ describe "debug native typing and include_vars failures" do
     msgs.must_equal([%("msg": 1), %("msg": true), %("msg": "1"), %("msg": 1), %("msg": true), %("msg": true), %("msg": "n=1"), %("msg": "1")])
   end
 
+  it "runs a side-effecting lookup in a failing comparison only once" do
+    counter = PluginSpecHelper.tmp_path("debug-comparison-side-effect")
+    stdout_text, _ = run_krikri(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: comparison retype probe with side-effecting pipe lookup
+            debug:
+              msg: "{{ (lookup('pipe', 'echo x >> #{counter}; echo 7') | trim) < 10 }}"
+            ignore_errors: true
+          - name: count
+            debug:
+              msg: "{{ lookup('file', '#{counter}') | length }}"
+      YAML
+    File.read_lines(counter).size.must_equal(1)
+    stdout_text.must_include("'<' not supported between instances of 'str' and 'int'")
+    stdout_text.must_include(%("msg": 1))
+  end
+
   it "keeps a YAML list msg a real list with per-item templating" do
     stdout_text, _ = run_krikri(<<-YAML)
       - hosts: localhost

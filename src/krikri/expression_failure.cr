@@ -11,4 +11,28 @@ module Krikri
   # UnknownFilterError parent, so sites that need it name it beside this.
   class ExpressionFailure < Exception
   end
+
+  # krikri-jinja wraps every non-TemplateError raised by a registered
+  # lookup function into a generic TemplateError, dropping the exception
+  # type, Origin path and innermost record. A side-effecting expression
+  # must not fall back to the hand-rolled evaluator after that failure
+  # (that re-runs the lookup), so the original domain error is stashed per
+  # fiber here before the engine wraps it and re-raised instead.
+  module EngineErrorStash
+    extend self
+
+    @@errors = {} of Fiber => Exception
+
+    def clear : Nil
+      @@errors.delete(Fiber.current)
+    end
+
+    def record(error : Exception) : Nil
+      @@errors[Fiber.current] = error
+    end
+
+    def take : Exception?
+      @@errors.delete(Fiber.current)
+    end
+  end
 end

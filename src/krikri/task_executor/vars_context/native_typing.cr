@@ -156,6 +156,24 @@ module Krikri
           raise PluginFailure.filter_plugin_error(e, detail)
         end
         raise e if surface_structured_failure?(stripped_value, substitutor, e)
+        # The comparison re-type TypeError ("'<' not supported between
+        # instances of ...", kind Type) is the expression's OWN failure, not
+        # the side-effecting call's: the plain-substitution fallback below
+        # would evaluate the expression again, re-running the lookup where
+        # real templates it once (issue #3957). Any other engine failure may
+        # come from inside the side-effecting call itself (a nested template
+        # render error, a failed lookup - issue #3796) and keeps the
+        # fallback's richer Origin chain, like the surface check above; an
+        # executed lookup's own failure is already converted to
+        # LookupPluginError before reaching here.
+        if Krikri.probe_has_side_effecting_call?(expr, substitutor.vars) &&
+           e.kind == KrikriJinja::ErrorKind::Type &&
+           e.raw_message.matches?(/\A'[<>]=?' not supported between instances of/)
+          if original = Krikri::EngineErrorStash.take
+            raise original
+          end
+          raise e
+        end
         nil
       rescue ex
         # A lookup that RAN and failed is the task's own failure, never a

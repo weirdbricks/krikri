@@ -1056,6 +1056,25 @@ module Krikri
             if Krikri::PlusMinusOperandError.zero_division_message?(err.raw_message)
               raise Krikri::PlusMinusOperandError.new(err.raw_message)
             end
+            # The fallback below would evaluate the comparison again, running
+            # a side-effecting lookup a second time; the engine's failure is
+            # the expression's own failure.
+            if Krikri.probe_has_side_effecting_call?(expr, @vars)
+              if original = Krikri::EngineErrorStash.take
+                raise original
+              end
+              if py = Krikri::PlusMinusOperandError.from_engine_message(err.raw_message)
+                raise py
+              end
+              if err.kind == KrikriJinja::ErrorKind::Type &&
+                 err.raw_message.matches?(/\A'[<>]=?' not supported between instances of/)
+                raise Krikri::VariableSubstitutor::ComparisonTypeError.new(err.raw_message)
+              end
+              if detail = Krikri::LookupPluginError.executed_detail(err.message)
+                raise Krikri::LookupPluginError.from_engine_error(detail)
+              end
+              raise err
+            end
             # The lenient render consumed an undefined value (an attribute
             # missing on a registered result, a name nothing defines): real
             # Jinja2 raises at that READ - "object of type 'dict' has no
