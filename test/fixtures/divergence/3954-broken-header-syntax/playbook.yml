@@ -1,0 +1,9 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template with invalid header value syntax
+      ansible.builtin.template:
+        src: templates/bad-syntax.j2
+        dest: "{{ playbook_dir }}/out.txt"

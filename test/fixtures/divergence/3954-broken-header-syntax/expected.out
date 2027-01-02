@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template with invalid header value syntax] *******************************
+[ERROR]: Task failed: Syntax error in template: invalid syntax (<unknown>, line 1)
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: template with invalid header value syntax
+        ^ column 7
+
+<<< caused by >>>
+
+Syntax error in template: invalid syntax (<unknown>, line 1)
+Origin: <WORK>/templates/bad-syntax.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: invalid syntax (<unknown>, line 1)"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

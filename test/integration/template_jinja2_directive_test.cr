@@ -100,6 +100,14 @@ describe "template #jinja2: directive value validation" do
     output.wont_include("TemplateOverrides")
   end
 
+  it "reports invalid Python syntax like ast.literal_eval's SyntaxError" do
+    status, output = run_directive_playbook("#jinja2: trim_blocks: True+")
+
+    status.exit_code.must_equal(2)
+    output.must_include("Syntax error in template: invalid syntax (<unknown>, line 1)")
+    output.wont_include("malformed node or string")
+  end
+
   it "still accepts a real Python bool literal" do
     status, output = run_directive_playbook("#jinja2: trim_blocks: True")
 

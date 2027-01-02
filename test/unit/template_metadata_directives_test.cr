@@ -118,6 +118,19 @@ describe "template directives helper" do
     error.message.must_equal("TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'str'>")
   end
 
+  it "reports invalid Python syntax before literal_eval's malformed-node ValueError" do
+    syntax_error = assert_raises(Krikri::PluginHelpers::TemplateDirectives::Error) do
+      Krikri::PluginHelpers::TemplateDirectives.parse("#jinja2: trim_blocks: True+\nbody\n")
+    end
+    syntax_error.message.must_equal("invalid syntax (<unknown>, line 1)")
+
+    value_error = assert_raises(Krikri::PluginHelpers::TemplateDirectives::Error) do
+      Krikri::PluginHelpers::TemplateDirectives.parse("#jinja2: trim_blocks: true\nbody\n")
+    end
+    value_error.message.must_equal(
+      "malformed node or string on line 1: <ast.Name object at 0x000000000000>")
+  end
+
   it "rewrites line_statement_prefix lines into block tags, consuming trailing whitespace" do
     directive, content = Krikri::PluginHelpers::TemplateDirectives.parse(
       "#jinja2: line_statement_prefix: '#'\n# for i in [1, 2]\n\nitem {{ i }}\n# endfor\ntail\n")
