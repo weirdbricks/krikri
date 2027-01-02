@@ -3259,16 +3259,27 @@ module Krikri
     scan.matches?(/\b(?:lookup|query|q)\s*\(/)
   end
 
+  # A `map('bump', ...)` / `select` / `reject` / `selectattr` call names its
+  # filter or test as a quoted string argument, not after a `|`, so the pipe
+  # scan cannot see it even though Jinja still dispatches a role-local filter
+  # plugin from there.
+  FILTER_CALL_ARG_SITE = /\b(?:map|select|reject|selectattr)\s*\(\s*(?:'([A-Za-z_][A-Za-z0-9_.]*)'|"([A-Za-z_][A-Za-z0-9_.]*)")/
+
   # A role-local/playbook-adjacent `filter_plugins/*.py` filter runs in a
   # child python process, so a probe re-evaluating a span that calls one
   # would run its side effects a second time. The filter-name inventory
   # comes from the same sources the renderer resolves custom filters from.
   def self.probe_has_plugin_filter_call?(expr : String, vars : Hash(String, JSON::Any)) : Bool
-    return false unless expr.includes?('|')
+    return false unless expr.includes?('|') || expr.includes?('(')
     scan = expr.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
     filters = [] of String
     scan.scan(/\|\s*([A-Za-z_][A-Za-z0-9_.]*)/) do |match|
       name = match[1]
+      filters << name unless builtin_filter_name?(name)
+    end
+    expr.scan(FILTER_CALL_ARG_SITE) do |match|
+      next if quoted_literal_at?(expr, match.begin(0))
+      name = match[1]? || match[2]? || next
       filters << name unless builtin_filter_name?(name)
     end
     return false if filters.empty?
@@ -3279,6 +3290,26 @@ module Krikri
     names = PythonFilterRunner.filter_names(sources)
     return false if names.empty?
     filters.any? { |name| names.includes?(name) }
+  end
+
+  private def self.quoted_literal_at?(expr : String, index : Int32) : Bool
+    quote = nil
+    escaped = false
+    expr.each_char_with_index do |character, position|
+      break if position >= index
+      if quote
+        if escaped
+          escaped = false
+        elsif character == '\\'
+          escaped = true
+        elsif character == quote
+          quote = nil
+        end
+      elsif character == '\'' || character == '"'
+        quote = character
+      end
+    end
+    !quote.nil?
   end
 
   private def self.builtin_filter_name?(name : String) : Bool

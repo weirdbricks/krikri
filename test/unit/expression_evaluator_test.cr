@@ -3814,5 +3814,23 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       evaluator.evaluate_output("'' | bump(count_dir)").must_equal("[1]")
       File.read(File.join(dir, "count.txt")).size.must_equal(1)
     end
+
+    it "recognizes a custom filter named in a map/select string argument" do
+      dir = PluginSpecHelper.tmp_path("expression-filter-call-arg-guard")
+      Dir.mkdir_p(File.join(dir, "filter_plugins"))
+      File.write(File.join(dir, "filter_plugins", "bump.py"), <<-PY)
+        class FilterModule(object):
+            def filters(self):
+                return {"bump": lambda value: value}
+        PY
+      v = Hash(String, JSON::Any).new
+      v["role_path"] = JSON::Any.new(dir)
+      v["playbook_dir"] = JSON::Any.new(dir)
+      Krikri.probe_has_plugin_filter_call?("['a'] | map('bump', count_dir)", v).must_equal(true)
+      Krikri.probe_has_plugin_filter_call?("['a'] | select('bump')", v).must_equal(true)
+      Krikri.probe_has_plugin_filter_call?("['a'] | reject('bump')", v).must_equal(true)
+      Krikri.probe_has_plugin_filter_call?("['a'] | selectattr('bump')", v).must_equal(true)
+      Krikri.probe_has_plugin_filter_call?("\"map('bump')\" == x", v).must_equal(false)
+    end
   end
 end
