@@ -1,0 +1,6 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: to_json a keyword collides with the piped value
+      ansible.builtin.debug:
+        msg: "{{ '{}' | to_json(a=1) }}"

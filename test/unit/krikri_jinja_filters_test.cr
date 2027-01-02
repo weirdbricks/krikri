@@ -534,6 +534,16 @@ describe Krikri::KrikriJinjaFilters do
       .must_equal(true)
   end
 
+  # issue #4015: to_json(a, ...) binds the piped value to positional `a`, so a
+  # keyword `a` collides with that binding before JSONEncoder's kwargs check.
+  it "reports to_json's a keyword as a positional binding collision" do
+    error = assert_raises(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError) do
+      render("{{ '{}' | to_json(a=1) }}")
+    end
+    error.message.to_s.includes?("to_json() got multiple values for argument 'a'")
+      .must_equal(true)
+  end
+
   it "registers the string/collection shaping filters" do
     render("{{ 'hello' | b64encode }}").must_equal("aGVsbG8=")
     render("{{ 'aGVsbG8=' | b64decode }}").must_equal("hello")
