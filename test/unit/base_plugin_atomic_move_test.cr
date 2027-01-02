@@ -167,6 +167,38 @@ describe "BasePlugin#atomic_move" do
     end
   end
 
+  it "reports basic.py's unwritable destination directory when stage creation is refused" do
+    skip "root ignores the 0555 directory this spec needs" if PluginSpecHelper.running_as_root?
+
+    base = PluginSpecHelper.tmp_path("atomic-move-ro")
+    dir = File.join(base, "w")
+    Dir.mkdir_p(dir)
+    src = File.join(base, "src.conf")
+    File.write(src, "payload\n")
+    dest = File.join(dir, "dest.conf")
+    File.chmod(dir, 0o555)
+
+    begin
+      error : Krikri::AtomicMoveError? = nil
+      begin
+        probe.move(src, dest)
+      rescue ex : Krikri::AtomicMoveError
+        error = ex
+      end
+
+      error.wont_be_nil
+      message = error.try(&.message) || ""
+      message.must_equal("The destination directory '#{dir}' is not writable by the current user.")
+      detail = error.try(&.crash_detail) || ""
+      detail.starts_with?("The destination directory '#{dir}' is not writable by the current user: [Errno 13] Permission denied: b'#{dir}/.ansible_tmp").must_equal(true)
+      detail.ends_with?("dest.conf'").must_equal(true)
+      File.exists?(dest).must_equal(false)
+      File.exists?(src).must_equal(true)
+    ensure
+      File.chmod(dir, 0o755)
+    end
+  end
+
   it "preserves an existing dest's full st_mode - setuid included - for the moved file" do
     # issue #3792: the dest's mode went through File::Info#permissions,
     # which carries only the 0o777 bits, so a 4755 dest came back 0755.

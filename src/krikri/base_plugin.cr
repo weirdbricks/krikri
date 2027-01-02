@@ -453,6 +453,29 @@ module Krikri
   class DockerClientConfigError < Exception
   end
 
+  # basic.py's AnsibleModule.atomic_move raises chained exceptions (`raise
+  # Exception(...) from ex`): Ansible's module crash wrapper joins the outer
+  # message and its OSError cause with ": " (the outer message's trailing
+  # period stripped) into the fatal msg, and ResultDisplay splits them back
+  # out under "<<< caused by >>>". Plugins that convert the crash to a
+  # PluginResult use #crash_detail; #message keeps just the outer sentence.
+  class AtomicMoveError < Exception
+    getter detail : String
+    getter cause_text : String?
+
+    def initialize(@detail : String, @cause_text : String? = nil)
+      super(@detail)
+    end
+
+    def crash_detail : String
+      if cause = @cause_text
+        "#{@detail.rstrip(". ")}: #{cause}"
+      else
+        @detail
+      end
+    end
+  end
+
   # A digest name basic.py's digest_from_file has no entry for
   # (AVAILABLE_HASH_ALGORITHMS[algorithm] KeyError -> fail_json with
   # "Could not hash file '<path>' with algorithm '<name>'. Available
@@ -1893,7 +1916,7 @@ module Krikri
         raise ex unless errno && ATOMIC_MOVE_FALLBACK_ERRNOS.includes?(errno)
       end
 
-      stage_file = File.tempfile(".ansible_tmp", File.basename(dest), dir: File.dirname(dest))
+      stage_file = create_atomic_move_stage(dest)
       stage = stage_file.path
       begin
         stage_file.close
@@ -1917,9 +1940,9 @@ module Krikri
         begin
           File.rename(stage, dest)
         rescue ex : File::Error
-          raise Exception.new(
+          raise AtomicMoveError.new(
             "Unable to make '#{src}' into to '#{dest}', failed final rename from '#{stage}'.",
-            ex
+            atomic_move_rename_error_text(ex, stage, dest)
           )
         end
         File.delete(src)
@@ -1928,6 +1951,32 @@ module Krikri
         raise ex
       end
       apply_creating_dest_group(dest) if creating
+    end
+
+    # basic.py raises the destination-directory wording when its
+    # tempfile.mkstemp(dir=dirname(dest)) fails (e.g. unwritable dir):
+    # a raw Crystal File error would otherwise escape with the wrong
+    # message (issue #3963).
+    private def create_atomic_move_stage(dest : String) : File
+      File.tempfile(".ansible_tmp", File.basename(dest), dir: File.dirname(dest))
+    rescue ex : File::Error
+      stage_path = ex.file || File.dirname(dest)
+      raise AtomicMoveError.new(
+        "The destination directory '#{File.dirname(dest)}' is not writable by the current user.",
+        PluginHelpers::FileAttrs.os_error_text(ex, stage_path)
+      )
+    end
+
+    # Python's str(OSError) for os.rename(from, to): both filenames ride as
+    # bytes reprs, joined by " -> ".
+    private def atomic_move_rename_error_text(ex : File::Error, from : String, to : String) : String
+      errno = ex.os_error.try(&.value)
+      base = if errno
+               "[Errno #{errno}] #{ex.os_error.try(&.message) || "Unknown error"}"
+             else
+               ex.message || "OSError"
+             end
+      "#{base}: #{python_bytes_repr(from)} -> #{python_bytes_repr(to)}"
     end
 
     protected def remote_upload(local_path : String, remote_path : String) : Nil

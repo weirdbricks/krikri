@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [write a repository entry under /etc] *************************************
+[ERROR]: Task failed: Module failed: The destination directory '/etc/apt/sources.list.d' is not writable by the current user: [Errno 13] Permission denied: b'/etc/apt/sources.list.d/.ansible_tmp<RND>krikri-triage-3870.sources'
+
+Task failed: Module failed: The destination directory '/etc/apt/sources.list.d' is not writable by the current user.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: write a repository entry under /etc
+        ^ column 7
+
+<<< caused by >>>
+
+[Errno 13] Permission denied: b'/etc/apt/sources.list.d/.ansible_tmp<RND>krikri-triage-3870.sources'
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: The destination directory '/etc/apt/sources.list.d' is not writable by the current user: [Errno 13] Permission denied: b'/etc/apt/sources.list.d/.ansible_tmp<RND>krikri-triage-3870.sources'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: write a repository entry under /etc
+      deb822_repository:
+        name: krikri-triage-3870
+        types: deb
+        uris: http://example.invalid/debian
+        suites: stable
+        components: main
