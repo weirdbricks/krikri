@@ -175,6 +175,14 @@ module Krikri
     # `deb:` path the role names itself) is untouched.
     FETCH_FILE_RAND8 = %r{(\/\.ansible\/tmp\/ansible-tmp-[\d.]+-\d+-\d+\/[^\s"']*?)[a-z0-9_]{8}(\.(?:deb|rpm))(?![a-z0-9_])}
 
+    # atomic_move's sibling stage tempfile (basic.py's
+    # tempfile.mkstemp(prefix=b'.ansible_tmp', suffix=b_dest_basename)): the
+    # 8-character random middle differs every run of either engine and is
+    # echoed in the unwritable-destination OSError (issue #3963). Only the
+    # random middle is masked - the prefix, destination basename and wording
+    # around it still compare.
+    ATOMIC_MOVE_STAGE_RAND = /(\.ansible_tmp)[a-z0-9_]{8}/
+
     # Ansible's per-module ansiballz payload directory (issue #3120): the
     # wrapper stages the module payload in
     # `tempfile.mkdtemp(prefix='ansible_<module>_payload_')` under the
@@ -447,6 +455,9 @@ module Krikri
       text = text.gsub(STAGED_VALIDATE_KRIKRI, STAGED_VALIDATE_PATH)
       text = text.gsub(STAGED_ANSIBLE_HOME, ANSIBLE_HOME)
       text = text.gsub(FETCH_FILE_RAND8, "\\1<RND>\\2")
+      text = text.gsub(ATOMIC_MOVE_STAGE_RAND) do |_match, captures|
+        "#{captures[1]}<RND>"
+      end
       text = text.gsub(STAGED_ANSIBLE_TMP, STAGED_ANSIBLE_RND)
       text = text.gsub(STAGED_ANSIBLE_TMP_NAME, STAGED_ANSIBLE_TMP_NAME_RND)
       text = text.gsub(ANSIBLE_PAYLOAD_DIR, ANSIBLE_PAYLOAD_RND)

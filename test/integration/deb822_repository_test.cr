@@ -455,6 +455,28 @@ describe "deb822_repository plugin" do
       (result["size"].as_i > 0).must_equal(true)
     end
 
+    it "reports basic.py's unwritable destination directory when the sources dir refuses staging" do
+      skip "root ignores the 0555 directory this spec needs" if PluginSpecHelper.running_as_root?
+      require_python3_debian
+      sources, keyrings = scratch_tree
+      File.chmod(sources, 0o555)
+
+      begin
+        result = run_with_tree({
+          "name" => "scratch-ro",
+          "uris" => "http://example.org/debian",
+        }, sources, keyrings)
+
+        result["failed"].as_bool.must_equal(true)
+        msg = result["msg"].as_s
+        msg.starts_with?("Task failed: Module failed: The destination directory '#{sources}' is not writable by the current user: [Errno 13] Permission denied: b'#{sources}/.ansible_tmp").must_equal(true)
+        msg.ends_with?("scratch-ro.sources'").must_equal(true)
+        File.exists?(File.join(sources, "scratch-ro.sources")).must_equal(false)
+      ensure
+        File.chmod(sources, 0o755)
+      end
+    end
+
     it "reports a failed signed_by URL download as real's uncaught module crash" do
       require_python3_debian
       sources, keyrings = scratch_tree

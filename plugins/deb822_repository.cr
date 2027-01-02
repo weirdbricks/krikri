@@ -424,30 +424,49 @@ module Krikri
       begin
         download_binary(url, tmp)
       rescue ex
-        File.delete(tmp) if File.exists?(tmp)
+        discard_signed_by_temp(tmp)
         return {nil, false, fetch_failure(ex)}
       end
 
       if File.exists?(tmp) && File.size(tmp) == 0
-        File.delete(tmp)
+        discard_signed_by_temp(tmp)
         return {url, false, nil}
       end
 
-      # is_armored() looks for the marker anywhere in the payload.
-      armored = File.read(tmp).includes?("-----BEGIN PGP PUBLIC KEY BLOCK-----")
-      filename = File.join(keyrings_dir, "#{@slug}.#{armored ? "asc" : "gpg"}")
+      filename = signed_by_key_filename(tmp)
+      changed, failure = install_signed_by_key(tmp, filename, check_mode)
+      discard_signed_by_temp(tmp)
+      return {nil, false, failure} if failure
+      {filename, changed, nil}
+    end
 
+    # is_armored() looks for the marker anywhere in the payload.
+    private def signed_by_key_filename(tmp : String) : String
+      armored = File.read(tmp).includes?("-----BEGIN PGP PUBLIC KEY BLOCK-----")
+      File.join(keyrings_dir, "#{@slug}.#{armored ? "asc" : "gpg"}")
+    end
+
+    private def install_signed_by_key(tmp : String, filename : String, check_mode : Bool) : {Bool, PluginResult?}
       changed = false
-      if !File.exists?(filename) || sha256_of(filename) != sha256_of(tmp)
+      unless File.exists?(filename) && sha256_of(filename) == sha256_of(tmp)
         ensure_keyrings_dir(check_mode)
-        atomic_move(tmp, filename) unless check_mode
+        if failure = store_signed_by_key(tmp, filename, check_mode)
+          return {false, failure}
+        end
         changed = true
       end
-      File.delete(tmp) if File.exists?(tmp)
-
       mode_changed, mode_failure = set_mode_if_different(filename, "0644", check_mode)
-      return {nil, false, mode_failure} if mode_failure
-      {filename, changed || mode_changed, nil}
+      return {false, mode_failure} if mode_failure
+      {changed || mode_changed, nil}
+    end
+
+    private def store_signed_by_key(tmp : String, filename : String, check_mode : Bool) : PluginResult?
+      return nil if check_mode
+      atomic_move_failure(tmp, filename)
+    end
+
+    private def discard_signed_by_temp(tmp : String) : Nil
+      File.delete(tmp) if File.exists?(tmp)
     end
 
     # binary-safe download with redirect following — response.body_io
@@ -469,6 +488,25 @@ module Krikri
       dir = module_remote_tmp || Dir.tempdir
       Dir.mkdir_p(dir)
       File.join(dir, "deb822-signed-by-#{Process.pid}-#{Random::Secure.hex(6)}.tmp")
+    end
+
+    # The module stages the rendered .sources file with
+    # tempfile.mkstemp(dir=module.tmpdir) before module.atomic_move puts it
+    # next to the destination (issue #3963).
+    private def sources_temp_path : String
+      dir = module_remote_tmp || Dir.tempdir
+      Dir.mkdir_p(dir)
+      File.join(dir, "tmp#{Random::Secure.hex(4)}")
+    end
+
+    # basic.py's atomic_move crashes the module on an uncaught exception;
+    # Ansible's crash wrapper joins the outer message with the chained
+    # OSError cause, which is what real's fatal msg carries.
+    private def atomic_move_failure(src : String, dest : String) : PluginResult?
+      atomic_move(src, dest)
+      nil
+    rescue ex : AtomicMoveError
+      PluginResult.module_crash(ex.crash_detail)
     end
 
     private def sha256_of(path : String) : String?
@@ -541,7 +579,15 @@ module Krikri
         # File.write default is 0644), which is what a task whose mode:
         # never lands - an invalid one, or an explicit null - leaves
         # behind and reports in its result's stat block.
-        File.write(target, new_content, perm: 0o666)
+        tmp = sources_temp_path
+        begin
+          File.write(tmp, new_content, perm: 0o666)
+          if failure = atomic_move_failure(tmp, target)
+            return failure
+          end
+        ensure
+          File.delete(tmp) if File.exists?(tmp)
+        end
       end
 
       # set_mode_if_different runs on EVERY exit, not just when the
