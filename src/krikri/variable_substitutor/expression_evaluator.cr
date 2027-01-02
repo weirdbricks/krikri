@@ -1983,13 +1983,16 @@ module Krikri
         end
         values = parts.map { |pth| resolve_plus_operand(pth) }
         result = values[0]
+        result_source = parts[0]?
         ops.each_with_index do |op, idx|
-          result = combine_mult_div(result, values[idx + 1], op)
+          result = combine_mult_div(result, values[idx + 1], op, result_source, parts[idx + 1]?)
+          result_source = nil
         end
         @lookup.format_value(result)
       end
 
-      private def combine_mult_div(a : JSON::Any, b : JSON::Any, op : String) : JSON::Any
+      private def combine_mult_div(a : JSON::Any, b : JSON::Any, op : String,
+                                   a_source : String? = nil, b_source : String? = nil) : JSON::Any
         # Real Python gives a wide tagged int exact results for numeric operators (issue #3529, live-verified
         # vs 2.21.6), so a marked bigint never flows through the float funnel below - it would lose the digits.
         if bigint_arith_operand?(a) || bigint_arith_operand?(b)
@@ -2080,12 +2083,13 @@ module Krikri
         # (`unsupported operand type(s) for /: 'str' and 'float'`) and
         # Ansible fails the task; the old `JSON::Any.new(nil)` here
         # silently rendered "" instead.
+        runtime = sentinel_operand?(a) || sentinel_operand?(b)
         if op == "**"
           raise PlusMinusOperandError.new(
-            "unsupported operand type(s) for ** or pow(): '#{python_type_name(a)}' and '#{python_type_name(b)}'")
+            "unsupported operand type(s) for ** or pow(): '#{error_operand_type_name(a_source, a, runtime)}' and '#{error_operand_type_name(b_source, b, runtime)}'")
         end
         raise PlusMinusOperandError.new(
-          "unsupported operand type(s) for #{op}: '#{python_type_name(a)}' and '#{python_type_name(b)}'")
+          "unsupported operand type(s) for #{op}: '#{error_operand_type_name(a_source, a, runtime)}' and '#{error_operand_type_name(b_source, b, runtime)}'")
       end
 
       # Python `*` repeat semantics: a String or Array operand repeated by
@@ -2321,9 +2325,11 @@ module Krikri
         tuple_flags = segments.map { |seg| tuple_literal_operand?(seg) }
         acc = values.first
         acc_tuple = tuple_flags.first
+        acc_source = segments.first?
         values.each_with_index do |value, i|
           next if i == 0
-          acc, acc_tuple = combine_plus_operand(acc, acc_tuple, value, tuple_flags[i])
+          acc, acc_tuple = combine_plus_operand(acc, acc_tuple, acc_source, value, tuple_flags[i], segments[i]?)
+          acc_source = nil
         end
         acc
       end
@@ -2337,7 +2343,8 @@ module Krikri
       # changes what `+` means. The tuple-ness has to come from the
       # operand's SOURCE shape: this evaluator's JSON store can only carry
       # a tuple's items as a plain array.
-      private def combine_plus_operand(a : JSON::Any, a_tuple : Bool, b : JSON::Any, b_tuple : Bool) : {JSON::Any, Bool}
+      private def combine_plus_operand(a : JSON::Any, a_tuple : Bool, a_source : String?,
+                                       b : JSON::Any, b_tuple : Bool, b_source : String?) : {JSON::Any, Bool}
         # An operand whose resolution did not yield the array of its items
         # (an unresolved name inside the literal, an evaluator gap) is no
         # tuple here - the ordinary operand-class handling owns it.
@@ -2351,7 +2358,7 @@ module Krikri
         if b_items
           raise PlusMinusOperandError.new(tuple_right_operand_message(a))
         end
-        {combine_plus(a, b), false}
+        {combine_plus(a, b, a_source, b_source), false}
       end
 
       # Python's wording for a non-tuple LEFT operand meeting a tuple: the
@@ -3239,7 +3246,34 @@ module Krikri
         end
       end
 
-      private def combine_plus(a : JSON::Any, b : JSON::Any) : JSON::Any
+      private def sentinel_operand?(value : JSON::Any) : Bool
+        value.raw == OMIT_SENTINEL || value.raw == UNDEFINED_MARKER_SENTINEL
+      end
+
+      private def error_operand_type_name(source : String?, value : JSON::Any, runtime : Bool) : String
+        runtime ? runtime_operand_type_name(source, value) : python_type_name(value)
+      end
+
+      # Python's runtime class name for an operand when wording a TypeError:
+      # unlike #python_type_name, this keeps the engine's boxed value (a
+      # markupsafe Markup from `| safe`, ansible's datatagged/lazy classes
+      # for playbook-sourced variables) so the wording matches real's.
+      private def runtime_operand_type_name(source : String?, value : JSON::Any) : String
+        return "_OmitType" if value.raw == OMIT_SENTINEL
+        return "UndefinedMarker" if value.raw == UNDEFINED_MARKER_SENTINEL
+        if source && !side_effecting_call?(source)
+          begin
+            if typed = render_via_jinja_value_typed(source).try(&.[0])
+              return JinjaRenderer.runtime_type_name(typed)
+            end
+          rescue
+          end
+        end
+        source ? range_operand_type_name(source, value) : python_type_name(value)
+      end
+
+      private def combine_plus(a : JSON::Any, b : JSON::Any, a_source : String? = nil,
+                               b_source : String? = nil) : JSON::Any
         # The omit sentinel is itself a String, so it would otherwise hit
         # the {String, String} branch below and silently concatenate -
         # Ansible fails the task on an omit operand (`_OmitType`).
@@ -3251,19 +3285,27 @@ module Krikri
         # operand as UndefinedMarker (issue #531).
         if a.raw == OMIT_SENTINEL || a.raw == UNDEFINED_MARKER_SENTINEL
           raise PlusMinusOperandError.new(
-            "unsupported operand type(s) for +: '#{python_type_name(a)}' and '#{python_type_name(b)}'")
+            "unsupported operand type(s) for +: '#{runtime_operand_type_name(a_source, a)}' and '#{runtime_operand_type_name(b_source, b)}'")
         end
         if b.raw == OMIT_SENTINEL || b.raw == UNDEFINED_MARKER_SENTINEL
+          a_name = runtime_operand_type_name(a_source, a)
+          b_name = runtime_operand_type_name(b_source, b)
           case a.raw
           when String
+            # markupsafe's Markup.__add__ returns NotImplemented for
+            # non-str operands, so CPython names both classes instead.
+            if a_name == "Markup"
+              raise PlusMinusOperandError.new(
+                "unsupported operand type(s) for +: '#{a_name}' and '#{b_name}'")
+            end
             raise PlusMinusOperandError.new(
-              %(can only concatenate str (not "#{python_type_name(b)}") to str))
+              %(can only concatenate str (not "#{b_name}") to str))
           when Array
             raise PlusMinusOperandError.new(
-              %(can only concatenate list (not "#{python_type_name(b)}") to list))
+              %(can only concatenate list (not "#{b_name}") to list))
           else
             raise PlusMinusOperandError.new(
-              "unsupported operand type(s) for +: '#{python_type_name(a)}' and '#{python_type_name(b)}'")
+              "unsupported operand type(s) for +: '#{a_name}' and '#{b_name}'")
           end
         end
 
@@ -3506,19 +3548,20 @@ module Krikri
       private def evaluate_minus(left_expr : String, right_expr : String) : String
         left = resolve_minus_operand(left_expr)
         right = resolve_plus_operand(right_expr, strict: true)
-        @lookup.format_value(combine_minus(left, right))
+        @lookup.format_value(combine_minus(left, right, left_expr, right_expr))
       end
 
       private def resolve_minus_operand(expr : String) : JSON::Any
         if minus = split_top_level_minus(expr)
           sub_left, sub_right = minus
-          combine_minus(resolve_minus_operand(sub_left), resolve_plus_operand(sub_right, strict: true))
+          combine_minus(resolve_minus_operand(sub_left), resolve_plus_operand(sub_right, strict: true), sub_left, sub_right)
         else
           resolve_plus_operand(expr, strict: true)
         end
       end
 
-      private def combine_minus(a : JSON::Any, b : JSON::Any) : JSON::Any
+      private def combine_minus(a : JSON::Any, b : JSON::Any, a_source : String? = nil,
+                                b_source : String? = nil) : JSON::Any
         if (a_epoch = datetime_epoch(a)) && (b_epoch = datetime_epoch(b))
           return timedelta(a_epoch - b_epoch)
         end
@@ -3529,10 +3572,9 @@ module Krikri
         # UNDEFINED_MARKER_SENTINEL joins it for the same reason (issue
         # #531): a method-call-on-None operand is UndefinedMarker, not
         # NoneType, and must fail rather than silently subtract.
-        if a.raw == OMIT_SENTINEL || b.raw == OMIT_SENTINEL ||
-           a.raw == UNDEFINED_MARKER_SENTINEL || b.raw == UNDEFINED_MARKER_SENTINEL
+        if sentinel_operand?(a) || sentinel_operand?(b)
           raise PlusMinusOperandError.new(
-            "unsupported operand type(s) for -: '#{python_type_name(a)}' and '#{python_type_name(b)}'")
+            "unsupported operand type(s) for -: '#{runtime_operand_type_name(a_source, a)}' and '#{runtime_operand_type_name(b_source, b)}'")
         end
 
         if bigint_arith_operand?(a) || bigint_arith_operand?(b)

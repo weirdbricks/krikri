@@ -629,7 +629,7 @@ src/krikri/variable_substitutor/filter_engine.cr	engine	engine:variable_substitu
 src/krikri/variable_substitutor/hostvars_context.cr	engine	engine:variable_substitutor	stale	1.0.72	661fd3b462c	8a5f95ed3dcd2e82771f36c230732b9a5a4bf5c06d2a45d1a162d727557c6e93	#3719	#3719 rescue-swallow confirmed still live at HEAD (reopened); key-expr double-run candidate not reproducible (lookup ran once), dropped
 src/krikri/variable_substitutor/jinja_renderer.cr	engine	engine:variable_substitutor	findings	1.0.72	661fd3b462c	b68718adc660740d647221c465fb1fe01ee377663b41c80ff4373de3f1244eef	#3932,#3996	delta 0078c47343c verified; membership-wording probe re-runs side-effecting lookups (2 vs 1 runs) confirmed filed as #3996 (same class as open #3957)
 src/krikri/variable_substitutor/jinja_var_resolver.cr	engine	engine:variable_substitutor	audited	1.0.72	661fd3b462c	a40a651b7f1bf2c796a3f26f8d2460cefb1e61077dec8558f2a67d6ac2bdbb59	-	lazy resolution, vars/omit precedence and one-level vars self-copy re-verified vs 2.21.6; clean
-src/krikri/variable_substitutor/omit_value.cr	engine	engine:variable_substitutor	findings	1.0.72	661fd3b462c	3fc6d5412870ad4e80602eac62861f67dfed94da08bc07341030b616ce01e367	#3891,weirdbricks/krikri-jinja#26,#3893,#3986,weirdbricks/krikri-jinja#126	delta 100a692156b verified vs CPython binary-op wordings; Markup misroute and datatag/lazy naming confirmed (#3986); shard type_label collapse filed as krikri-jinja#126
+src/krikri/variable_substitutor/omit_value.cr	engine	engine:variable_substitutor	stale	1.0.72	661fd3b462c	3fc6d5412870ad4e80602eac62861f67dfed94da08bc07341030b616ce01e367	#3891,weirdbricks/krikri-jinja#26,#3893,#3986,weirdbricks/krikri-jinja#126	delta 100a692156b verified vs CPython binary-op wordings; Markup misroute and datatag/lazy naming confirmed (#3986); shard type_label collapse filed as krikri-jinja#126
 src/krikri/variable_substitutor/quote_scan_state.cr	engine	engine:variable_substitutor	audited	1.0.72	661fd3b462c	586dfcf18e2bcee37fa5ac84d4025b2953525ec4ffc56039dc8fe93ce3392604	-	group re-audit clean (escape rule vs jinja2 string_re re-confirmed)
 src/krikri/variable_substitutor/templated_origin_span.cr	engine	engine:variable_substitutor	audited	1.0.72	661fd3b462c	aa8c6cbae1c67d030173a3e067fe3496bd4482efcbc46f4f360c1c7f73fd99c9	-	group re-audit clean
 src/krikri/variable_substitutor/undefined.cr	engine	engine:variable_substitutor	audited	1.0.72	661fd3b462c	8ffd0791ee4b357f7c2efbaca4f68ef6038765c1214bf83f50a8651ca2f1ae02	-	group re-audit clean
@@ -2586,6 +2586,7 @@ test/fixtures/divergence/3967-atomic-move-symlink-dest-mode/	divergence-case	cor
 test/fixtures/divergence/3968-crypto-write-file-symlink-dest/	divergence-case	corpus:3968-crypto-write-file-symlink-dest	pending	-	-	-	-	-
 test/fixtures/divergence/3970-dict2items-none-key-serialization/	divergence-case	corpus:3970-dict2items-none-key-serialization	pending	-	-	-	-	-
 test/fixtures/divergence/3979-arg-binding-did-you-mean/	divergence-case	corpus:3979-arg-binding-did-you-mean	pending	-	-	-	-	-
+test/fixtures/divergence/3986-omit-binary-op-type-names/	divergence-case	corpus:3986-omit-binary-op-type-names	pending	-	-	-	-	-
 test/fixtures/divergence/3987-empty-delimiter-raw-blocks/	divergence-case	corpus:3987-empty-delimiter-raw-blocks	pending	-	-	-	-	-
 test/fixtures/divergence/3988-template-tag-close-balance/	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
@@ -4762,6 +4763,7 @@ test/integration/divergence_cases/3967-atomic-move-symlink-dest-mode.cr	divergen
 test/integration/divergence_cases/3968-crypto-write-file-symlink-dest.cr	divergence-case	corpus:3968-crypto-write-file-symlink-dest	pending	-	-	-	-	-
 test/integration/divergence_cases/3970-dict2items-none-key-serialization.cr	divergence-case	corpus:3970-dict2items-none-key-serialization	pending	-	-	-	-	-
 test/integration/divergence_cases/3979-arg-binding-did-you-mean.cr	divergence-case	corpus:3979-arg-binding-did-you-mean	pending	-	-	-	-	-
+test/integration/divergence_cases/3986-omit-binary-op-type-names.cr	divergence-case	corpus:3986-omit-binary-op-type-names	pending	-	-	-	-	-
 test/integration/divergence_cases/3987-empty-delimiter-raw-blocks.cr	divergence-case	corpus:3987-empty-delimiter-raw-blocks	pending	-	-	-	-	-
 test/integration/divergence_cases/3988-template-tag-close-balance.cr	divergence-case	corpus:3988-template-tag-close-balance	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
