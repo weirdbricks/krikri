@@ -1,0 +1,41 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [probe : when condition map filter name and undefined] ********************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'missing_var' is undefined
+
+Task failed.
+Origin: <WORK>/roles/probe/tasks/main.yml:1:3
+
+1 - name: when condition map filter name and undefined
+    ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'missing_var' is undefined
+Origin: <WORK>/roles/probe/tasks/main.yml:4:9
+
+2   debug:
+3     msg: hi
+4   when: (['a'] | map('bump', count_dir) | list) and missing_var
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'missing_var' is undefined"}
+...ignoring
+
+TASK [probe : count] ***********************************************************
+ok: [localhost] => {
+    "msg": "1"
+}
+
+TASK [probe : when condition map filter name defined] **************************
+skipping: [localhost]
+
+TASK [probe : count after defined condition] ***********************************
+ok: [localhost] => {
+    "msg": "2"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=1   
+
