@@ -131,6 +131,15 @@ describe "template directives helper" do
       "malformed node or string on line 1: <ast.Name object at 0x000000000000>")
   end
 
+  it "reports a Python bytes literal by its bytes type name" do
+    [%q(b"A"), %q(b'A')].each do |literal|
+      error = assert_raises(Krikri::PluginHelpers::TemplateDirectives::Error) do
+        Krikri::PluginHelpers::TemplateDirectives.parse("#jinja2: variable_start_string: #{literal}\nbody\n")
+      end
+      error.message.must_equal("TemplateOverrides.variable_start_string must be <class 'str'> instead of <class 'bytes'>")
+    end
+  end
+
   it "rewrites line_statement_prefix lines into block tags, consuming trailing whitespace" do
     directive, content = Krikri::PluginHelpers::TemplateDirectives.parse(
       "#jinja2: line_statement_prefix: '#'\n# for i in [1, 2]\n\nitem {{ i }}\n# endfor\ntail\n")

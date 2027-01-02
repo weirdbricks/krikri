@@ -167,6 +167,14 @@ module Krikri
             (raw.starts_with?('\'') && raw.ends_with?('\'')))
       end
 
+      # ast.literal_eval accepts Python's case-insensitive b/br/rb prefixes;
+      # TemplateOverrides validation reports their result as <class 'bytes'>.
+      private def self.bytes_literal?(raw : String) : Bool
+        match = raw.match(/\A(?:[bB][rR]?|[rR][bB])/)
+        return false unless match
+        quoted_literal?(raw[match[0].size..])
+      end
+
       private def self.decode_quote_escapes(body : String) : String
         out = String::Builder.new
         i = 0
@@ -405,6 +413,7 @@ module Krikri
       private def self.python_literal_kind(raw : String) : String?
         return "bool" if raw == "True" || raw == "False"
         return "NoneType" if raw == "None"
+        return "bytes" if bytes_literal?(raw)
         return "str" if quoted_literal?(raw)
         if container = container_literal_kind(raw)
           return container
