@@ -1,0 +1,28 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    v: "{{ nope }}"
+    nl: null
+  tasks:
+    - name: literal array slice none bounds and step
+      debug:
+        msg:
+          - "{{ [1,2,3][none:] }}"
+          - "{{ [1,2,3][1:none] }}"
+          - "{{ [1,2,3][::none] }}"
+          - "{{ [1,2,3][None:] }}"
+          - "{{ [1,2,3][nl:] }}"
+    - name: fallback slice none bound
+      debug:
+        msg: "{{ v[none:] }}"
+      ignore_errors: true
+    - name: fallback slice none stop
+      debug:
+        msg: "{{ v[:none] }}"
+      ignore_errors: true
+    - name: fallback slice none step
+      debug:
+        msg: "{{ v[::none] }}"
+      ignore_errors: true
