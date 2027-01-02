@@ -75,6 +75,15 @@ describe "template #jinja2: directive value validation" do
     output.must_include("TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'int'>")
   end
 
+  it "reports non-decimal and underscore integer literals as int" do
+    ["0x1", "0o1", "0b1", "1_000"].each do |literal|
+      status, output = run_directive_playbook("#jinja2: trim_blocks: #{literal}")
+
+      status.exit_code.must_equal(2)
+      output.must_include("TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'int'>")
+    end
+  end
+
   it "names trim_blocks before lstrip_blocks whatever order the header lists them in" do
     status, output = run_directive_playbook(%(#jinja2: lstrip_blocks: "false", trim_blocks: "true"))
 

@@ -392,9 +392,16 @@ module Krikri
         if container = container_literal_kind(raw)
           return container
         end
-        return "int" if raw.matches?(/\A[+-]?\d+\z/)
+        return "int" if integer_literal?(raw)
         return "float" if float_literal?(raw)
         nil
+      end
+
+      # ast.literal_eval folds Python's base-prefixed and underscore-separated
+      # integer forms into int constants just like decimal digits, so the
+      # dataclass bool check reports <class 'int'> for them too.
+      private def self.integer_literal?(raw : String) : Bool
+        raw.matches?(/\A[+-]?(?:\d(?:_?\d)*|0[xX]_?[0-9a-fA-F](?:_?[0-9a-fA-F])*|0[oO]_?[0-7](?:_?[0-7])*|0[bB]_?[01](?:_?[01])*)\z/)
       end
 
       private def self.container_literal_kind(raw : String) : String?

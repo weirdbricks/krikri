@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template with hex int header value] **************************************
+[ERROR]: Task failed: Syntax error in template: TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'int'>
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: template with hex int header value
+        ^ column 7
+
+<<< caused by >>>
+
+Syntax error in template: TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'int'>
+Origin: <WORK>/t.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'int'>"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
