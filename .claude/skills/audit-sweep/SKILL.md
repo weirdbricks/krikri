@@ -92,10 +92,10 @@ and record the cross-repo reference in the ledger as
 
 ## 5. Mark the ledger and commit
 
-Mark each row as soon as its unit is confirmed — never defer all marking to
-the end of the batch: `bin/audit_ledger audit` polls the ledger while the
-batch runs and reports one line per unit, so deferred marking makes a healthy
-run look hung.
+Mark each row as soon as its unit is confirmed, before moving on to the next
+unit — never defer all marking to the end of the batch: `bin/audit_ledger
+audit` polls the ledger while the batch runs and reports one line per unit,
+so deferred marking makes a healthy run look hung.
 
 ```bash
 bin/audit_ledger --mark <path> --status audited --note 'clean: ...'

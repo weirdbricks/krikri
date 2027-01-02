@@ -873,7 +873,7 @@ module AuditLedger
   def audit_prompt(count : Int32, kind_filter : String?) : String
     scope = kind_filter ? " (#{kind_filter} kind only)" : ""
     kind_flag = kind_filter ? " --kind #{kind_filter}" : ""
-    "Read .claude/skills/audit-sweep/SKILL.md and AUDIT.md, then run one audit-sweep batch for the next #{count} units#{scope}: first run bin/audit_ledger --next #{count}#{kind_flag}. Follow the skill's read-only subagent review, central confirmation against real ansible-core 2.21.6, issue filing, --mark, and one commit per batch. Do not fix findings in this run."
+    "Read .claude/skills/audit-sweep/SKILL.md and AUDIT.md, then run one audit-sweep batch for the next #{count} units#{scope}: first run bin/audit_ledger --next #{count}#{kind_flag}. Follow the skill's read-only subagent review, central confirmation against real ansible-core 2.21.6, issue filing, --mark, and one commit per batch. Mark each unit's ledger row with bin/audit_ledger --mark the moment that unit is confirmed, before moving on to the next unit - never in one burst at the end of the batch, so the launcher streams per-unit progress. Do not fix findings in this run."
   end
 
   def audit_args(root : String, count : Int32, kind_filter : String?, model : String?, log_file : String?) : Array(String)
@@ -1086,13 +1086,41 @@ module AuditLedger
       now - last_heartbeat >= AUDIT_HEARTBEAT_SECONDS.seconds
   end
 
+  private def audit_format_bytes(bytes : Int64) : String
+    return "0B" if bytes <= 0
+    if bytes >= 1024_i64 * 1024_i64
+      sprintf("%.1fMB", bytes / (1024.0 * 1024.0))
+    elsif bytes >= 1024
+      sprintf("%.1fKB", bytes / 1024.0)
+    else
+      "#{bytes}B"
+    end
+  end
+
+  private def audit_log_age_seconds(now : Time, log_path : String) : Int64?
+    return nil unless File.exists?(log_path)
+    age = (now - File.info(log_path).modification_time).total_seconds.to_i64
+    age < 0 ? 0_i64 : age
+  rescue
+    nil
+  end
+
   private def audit_print_heartbeat(now : Time, started : Time, last_progress : Time,
-                                    log_path : String, log_size_at_progress : Int64,
-                                    done : Int32, total : Int32) : Nil
+                                    log_path : String, prev_log_size : Int64,
+                                    log_size : Int64, done : Int32, total : Int32) : Nil
     idle_min = ((now - last_progress).total_seconds / 60).to_i
     elapsed_min = ((now - started).total_seconds / 60).to_i
-    log_state = audit_log_size(log_path) > log_size_at_progress ? "log still growing" : "log quiet"
-    puts "#{audit_stamp} (no change for #{idle_min}m - #{done}/#{total} done, #{elapsed_min}m elapsed, #{log_state})"
+    delta = log_size - prev_log_size
+    growth = delta > 0 ? "log +#{audit_format_bytes(delta)}" : "log unchanged"
+    age = audit_log_age_seconds(now, log_path)
+    log_state = if age.nil?
+                  "no log yet"
+                elsif age <= 15
+                  "log active"
+                else
+                  "log quiet for #{age}s"
+                end
+    puts "#{audit_stamp} #{done}/#{total} marked - #{idle_min}m since last mark, #{elapsed_min}m elapsed, #{growth}, #{log_state}"
     STDOUT.flush
   end
 
@@ -1110,7 +1138,7 @@ module AuditLedger
     started = Time.local
     last_progress = started
     last_heartbeat = started
-    log_size_at_progress = audit_log_size(log_path)
+    last_log_size = audit_log_size(log_path)
     status = 0
     loop do
       select
@@ -1123,11 +1151,13 @@ module AuditLedger
         next unless errors.empty?
         if audit_report_progress(picked, rows, before_by_path, printed, counter_width) > 0
           last_progress = now
-          log_size_at_progress = audit_log_size(log_path)
+          last_log_size = audit_log_size(log_path)
         end
         if audit_heartbeat_due?(now, last_progress, last_heartbeat, printed.size, total)
-          audit_print_heartbeat(now, started, last_progress, log_path, log_size_at_progress, printed.size, total)
+          log_size = audit_log_size(log_path)
+          audit_print_heartbeat(now, started, last_progress, log_path, last_log_size, log_size, printed.size, total)
           last_heartbeat = now
+          last_log_size = log_size
         end
       end
     end

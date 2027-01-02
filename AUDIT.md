@@ -80,7 +80,9 @@ Stdlib-only Crystal, built by `./build.sh`; no compile lock at run time.
   `neuralwatt/mimo-v2.6-pro-flex`, medium reasoning effort), passing the skill
   prompt. While the batch runs it polls the ledger and prints one timestamped
   line per unit as it is marked (`[HH:MM:SS] [ 1/12] findings <path> - 2 issues
-  (#N, #M)`), a heartbeat every 5 quiet minutes, and a final
+  (#N, #M)`), a heartbeat every 5 quiet minutes (`done/total marked`, time
+  since the last mark, elapsed time, log growth since the last heartbeat and
+  how recently the log was written), and a final
   `Audit Complete - X/Y units, Z issues total`. By default the log path mirrors
   the unit under `.crush/logs/audit/<path>.log` (batch log for multiple units);
   `--log-file` overrides it, and `--dry-run` prints the command without running it.
