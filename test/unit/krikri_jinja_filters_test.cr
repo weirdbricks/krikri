@@ -1809,6 +1809,18 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
   end
 
+  it "collapses Python-equal bool/int items2dict keys and keeps the first key type (issue #3947)" do
+    # CPython treats True == 1 == 1.0 (False == 0 == 0.0) as one dict key and
+    # keeps the first stored key object; the debug callback's JSON renders
+    # a bool key lower-case ("true"), not Python's "True".
+    render("{{ [{'key': true, 'value': 'a'}, {'key': 1, 'value': 'b'}] | items2dict }}").must_equal("{True: 'b'}")
+    render("{{ [{'key': true, 'value': 'a'}] | items2dict }}").must_equal("{True: 'a'}")
+    render("{{ [{'key': 1, 'value': 'a'}, {'key': true, 'value': 'b'}] | items2dict }}").must_equal("{1: 'b'}")
+    render("{{ [{'key': false, 'value': 'a'}, {'key': 0.0, 'value': 'b'}] | items2dict }}").must_equal("{False: 'b'}")
+    render("{{ [{'key': true, 'value': 'a'}, {'key': 1, 'value': 'b'}] | items2dict | tojson }}")
+      .must_equal(%({"true": "b"}))
+  end
+
   it "rejects keywords do_indent does not take, like Jinja 3" do
     # Rheinwerk.update_consul_config (issue #2207) templates
     # `indent(width=2, indentfirst=False)`: Jinja 3 renamed do_indent's
