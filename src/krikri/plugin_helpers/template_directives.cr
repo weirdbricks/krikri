@@ -28,6 +28,11 @@ module Krikri
       # placeholder (real embeds a per-process <ast.Name object at 0x...>).
       MALFORMED_LITERAL = "malformed node or string on line 1: <ast.Name object at 0x000000000000>"
 
+      # ast.literal_eval parses its argument as a Python expression first, so
+      # text that does not parse at all raises SyntaxError with this text
+      # instead of the ValueError above.
+      INVALID_SYNTAX = "invalid syntax (<unknown>, line 1)"
+
       class Error < Exception
       end
 
@@ -321,7 +326,19 @@ module Krikri
       # read - see #parse for why that pass comes before dataclass validation.
       private def self.literal!(raw : String) : String
         return raw if python_literal_kind(raw)
+        raise error(INVALID_SYNTAX) unless python_expression_syntax_valid?(raw)
         raise error(MALFORMED_LITERAL)
+      end
+
+      # ast.literal_eval parses the text as a Python expression before
+      # converting the AST: not valid Python is SyntaxError, while a valid
+      # non-literal expression (a bare name like `true`, or `1+2`) is the
+      # ValueError MALFORMED_LITERAL. Ansible surfaces both texts unchanged,
+      # so a header value like `True+` must report invalid syntax.
+      private def self.python_expression_syntax_valid?(raw : String) : Bool
+        tokens = PythonExpressionSyntax.tokenize(raw)
+        return false unless tokens
+        PythonExpressionSyntax.valid?(tokens)
       end
 
       private def self.string_field(key : String, literals : Hash(String, String), allow_none : Bool = false) : String?
@@ -654,6 +671,753 @@ module Krikri
             p += 1
           end
           p
+        end
+      end
+
+      private enum PyTokenKind
+        Name
+        Number
+        String
+        Op
+      end
+
+      private struct PyToken
+        getter kind : PyTokenKind
+        getter text : String
+
+        def initialize(@kind : PyTokenKind, @text : String)
+        end
+      end
+
+      # Enough of CPython's expression lexer/parser to tell a SyntaxError
+      # from a ValueError: the header values are one-line Python expressions,
+      # so a tokenizer plus a recursive-descent validator covers the shapes
+      # ast.literal_eval would either reject at parse or convert-and-reject.
+      private class PythonExpressionSyntax
+        KEYWORDS = Set{
+          "False", "None", "True", "and", "as", "assert", "async", "await",
+          "break", "class", "continue", "def", "del", "elif", "else", "except",
+          "finally", "for", "from", "global", "if", "import", "in", "is",
+          "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try",
+          "while", "with", "yield",
+        }
+        NON_ATOM_KEYWORDS = KEYWORDS - Set{"True", "False", "None"}
+        PREFIX_CHARS      = "rRbBuUfF"
+        OPERATORS         = ["**", "//", "<<", ">>", "<=", ">=", "==", "!=", ":=", "...",
+                             "+", "-", "*", "/", "%", "@", "&", "|", "^", "~", "<", ">",
+                             "=", "(", ")", "[", "]", "{", "}", ",", ":", "."]
+        BINARY_OPERATORS = {
+          "or"  => {1, false, 1},
+          "and" => {2, false, 1},
+          "in"  => {4, false, 1},
+          "is"  => {4, false, 1},
+          "<"   => {4, false, 1},
+          ">"   => {4, false, 1},
+          "<="  => {4, false, 1},
+          ">="  => {4, false, 1},
+          "=="  => {4, false, 1},
+          "!="  => {4, false, 1},
+          "|"   => {5, false, 1},
+          "^"   => {6, false, 1},
+          "&"   => {7, false, 1},
+          "<<"  => {8, false, 1},
+          ">>"  => {8, false, 1},
+          "+"   => {9, false, 1},
+          "-"   => {9, false, 1},
+          "*"   => {10, false, 1},
+          "/"   => {10, false, 1},
+          "//"  => {10, false, 1},
+          "%"   => {10, false, 1},
+          "@"   => {10, false, 1},
+          "**"  => {12, true, 1},
+          ":="  => {0, true, 1},
+        }
+
+        getter tokens : Array(PyToken)
+
+        def self.tokenize(text : String) : Array(PyToken)?
+          scanner = new(text)
+          scanner.scan_all ? scanner.tokens : nil
+        end
+
+        def self.valid?(tokens : Array(PyToken)) : Bool
+          new("", tokens).parse_program
+        end
+
+        def initialize(@text : String, tokens : Array(PyToken)? = nil)
+          @tokens = tokens || [] of PyToken
+          @index = 0
+          @pos = 0
+        end
+
+        def scan_all : Bool
+          while @index < @text.size
+            return false unless scan_one_token
+          end
+          true
+        end
+
+        private def scan_one_token : Bool
+          char = @text[@index]
+          if char.whitespace?
+            @index += 1
+            true
+          elsif char == '#'
+            @index = @text.size
+            true
+          elsif (prefix_len = string_prefix_length(@index)) > 0
+            scan_string(prefix_len)
+          elsif quote_char?(char)
+            scan_string(0)
+          elsif char.ascii_number? || (char == '.' && digit_at?(@index + 1))
+            scan_number
+          elsif identifier_start?(char)
+            scan_name
+            true
+          elsif (operator = match_operator)
+            @tokens << PyToken.new(PyTokenKind::Op, operator)
+            @index += operator.size
+            true
+          else
+            false
+          end
+        end
+
+        def parse_program : Bool
+          return false if at_end?
+          return false unless parse_test_or_star
+          while op?(",")
+            @pos += 1
+            break if at_end?
+            return false unless parse_test_or_star
+          end
+          at_end?
+        end
+
+        private def string_prefix_length(index : Int32) : Int32
+          first = @text[index]?
+          return 0 unless first && PREFIX_CHARS.includes?(first)
+          return 1 if quote_at?(index + 1)
+          second = @text[index + 1]?
+          if second && PREFIX_CHARS.includes?(second) && quote_at?(index + 2) &&
+             valid_prefix?("#{first}#{second}".downcase)
+            return 2
+          end
+          0
+        end
+
+        private def valid_prefix?(prefix : String) : Bool
+          ["r", "u", "b", "f", "br", "rb", "fr", "rf"].includes?(prefix)
+        end
+
+        private def scan_string(prefix_len : Int32) : Bool
+          start = @index
+          @index += prefix_len
+          quote = @text[@index]?
+          return false unless quote && quote_char?(quote)
+          if triple_quote_at?(@index, quote)
+            @index += 3
+            return false unless scan_triple_string_body(quote)
+          else
+            @index += 1
+            return false unless scan_single_string_body(quote)
+          end
+          @tokens << PyToken.new(PyTokenKind::String, @text[start...@index])
+          true
+        end
+
+        private def scan_single_string_body(quote : Char) : Bool
+          while @index < @text.size
+            char = @text[@index]
+            if char == '\\'
+              return false if @index + 1 >= @text.size
+              @index += 2
+            elsif char == quote
+              @index += 1
+              return true
+            elsif char == '\n' || char == '\r'
+              return false
+            else
+              @index += 1
+            end
+          end
+          false
+        end
+
+        private def scan_triple_string_body(quote : Char) : Bool
+          while @index < @text.size
+            char = @text[@index]
+            if char == '\\'
+              return false if @index + 1 >= @text.size
+              @index += 2
+            elsif char == quote && triple_quote_at?(@index, quote)
+              @index += 3
+              return true
+            else
+              @index += 1
+            end
+          end
+          false
+        end
+
+        private def triple_quote_at?(index : Int32, quote : Char) : Bool
+          @text[index]? == quote && @text[index + 1]? == quote &&
+            @text[index + 2]? == quote
+        end
+
+        private def quote_char?(char : Char) : Bool
+          char == '\'' || char == '"'
+        end
+
+        private def quote_at?(index : Int32) : Bool
+          char = @text[index]?
+          !char.nil? && quote_char?(char)
+        end
+
+        private def scan_name : Nil
+          start = @index
+          @index += 1
+          while (char = @text[@index]?) && identifier_continue?(char)
+            @index += 1
+          end
+          @tokens << PyToken.new(PyTokenKind::Name, @text[start...@index])
+        end
+
+        private def scan_number : Bool
+          start = @index
+          return false unless scan_number_body
+          @tokens << PyToken.new(PyTokenKind::Number, @text[start...@index])
+          true
+        end
+
+        private def scan_number_body : Bool
+          if @text[@index] == '0' && (marker = @text[@index + 1]?) &&
+             ['x', 'X', 'o', 'O', 'b', 'B'].includes?(marker)
+            return scan_based_integer(marker)
+          end
+          return false unless scan_decimal_number
+          if (suffix = @text[@index]?) && (suffix == 'j' || suffix == 'J')
+            @index += 1
+          end
+          return false if identifier_continue_at?(@index)
+          return false if @text[@index]? == '.'
+          true
+        end
+
+        private def scan_based_integer(marker : Char) : Bool
+          base = case marker.downcase
+                 when 'x' then 16
+                 when 'o' then 8
+                 else          2
+                 end
+          @index += 2
+          return false unless consume_digits_in_base(base)
+          if (suffix = @text[@index]?) && (suffix == 'j' || suffix == 'J')
+            @index += 1
+          end
+          return false if identifier_continue_at?(@index)
+          return false if @text[@index]? == '.'
+          true
+        end
+
+        private def scan_decimal_number : Bool
+          int_digits = consume_digits_in_base(10)
+          has_dot = scan_decimal_point(int_digits)
+          return false if !int_digits && !has_dot
+          scan_exponent
+        end
+
+        private def scan_decimal_point(int_digits : Bool) : Bool
+          return false unless @text[@index]? == '.'
+          return false if !int_digits && !digit_at?(@index + 1)
+          @index += 1
+          consume_digits_in_base(10)
+          true
+        end
+
+        private def scan_exponent : Bool
+          exp = @text[@index]?
+          return true unless exp == 'e' || exp == 'E'
+          @index += 1
+          if (sign = @text[@index]?) && (sign == '+' || sign == '-')
+            @index += 1
+          end
+          consume_digits_in_base(10)
+        end
+
+        private def consume_digits_in_base(base : Int32) : Bool
+          count = 0
+          while (char = @text[@index]?)
+            if digit_in_base?(char, base)
+              count += 1
+              @index += 1
+            elsif char == '_' && count > 0 && digit_in_base_at?(@index + 1, base)
+              @index += 1
+            else
+              break
+            end
+          end
+          count > 0
+        end
+
+        private def digit_in_base_at?(index : Int32, base : Int32) : Bool
+          char = @text[index]?
+          !char.nil? && digit_in_base?(char, base)
+        end
+
+        private def digit_in_base?(char : Char, base : Int32) : Bool
+          value = case char
+                  when '0'..'9' then char.ord - '0'.ord
+                  when 'a'..'f' then char.ord - 'a'.ord + 10
+                  when 'A'..'F' then char.ord - 'A'.ord + 10
+                  else               return false
+                  end
+          value < base
+        end
+
+        private def digit_at?(index : Int32) : Bool
+          char = @text[index]?
+          !char.nil? && char.ascii_number?
+        end
+
+        private def identifier_start?(char : Char) : Bool
+          char.ascii_letter? || char == '_' || char.ord > 127
+        end
+
+        private def identifier_continue?(char : Char) : Bool
+          identifier_start?(char) || char.ascii_number?
+        end
+
+        private def identifier_continue_at?(index : Int32) : Bool
+          char = @text[index]?
+          !char.nil? && identifier_continue?(char)
+        end
+
+        private def match_operator : String?
+          OPERATORS.each do |operator|
+            return operator if @text[@index, operator.size]? == operator
+          end
+          nil
+        end
+
+        private def current : PyToken?
+          @tokens[@pos]?
+        end
+
+        private def at_end? : Bool
+          @pos >= @tokens.size
+        end
+
+        private def name_at?(index : Int32, text : String) : Bool
+          tok = @tokens[index]?
+          !tok.nil? && tok.kind == PyTokenKind::Name && tok.text == text
+        end
+
+        private def name?(text : String) : Bool
+          name_at?(@pos, text)
+        end
+
+        private def op_at?(index : Int32, text : String) : Bool
+          tok = @tokens[index]?
+          !tok.nil? && tok.kind == PyTokenKind::Op && tok.text == text
+        end
+
+        private def op?(text : String) : Bool
+          op_at?(@pos, text)
+        end
+
+        private def plain_name_at? : Bool
+          tok = current
+          !tok.nil? && tok.kind == PyTokenKind::Name &&
+            !KEYWORDS.includes?(tok.text)
+        end
+
+        private def parse_test_or_star : Bool
+          if op?("*")
+            @pos += 1
+            return parse_expr(0)
+          end
+          parse_test
+        end
+
+        private def parse_test : Bool
+          return parse_lambda if name?("lambda")
+          return false unless parse_expr(0)
+          if name?("if")
+            @pos += 1
+            return false unless parse_expr(0)
+            return false unless name?("else")
+            @pos += 1
+            return parse_test
+          end
+          true
+        end
+
+        private def parse_lambda : Bool
+          @pos += 1
+          return parse_lambda_body if op?(":")
+          loop do
+            return false if at_end?
+            return parse_lambda_body if op?(":")
+            return false unless parse_lambda_parameter
+            if op?(",")
+              @pos += 1
+              next
+            end
+            return parse_lambda_body if op?(":")
+            false
+          end
+        end
+
+        private def parse_lambda_parameter : Bool
+          if op?("/")
+            @pos += 1
+          elsif op?("*") || op?("**")
+            @pos += 1
+            return false unless plain_name_at?
+            @pos += 1
+          else
+            return false unless plain_name_at?
+            @pos += 1
+          end
+          if op?("=")
+            @pos += 1
+            return false unless parse_test
+          end
+          true
+        end
+
+        private def parse_lambda_body : Bool
+          return false unless op?(":")
+          @pos += 1
+          parse_test
+        end
+
+        private def parse_expr(min_prec : Int32) : Bool
+          return false unless parse_unary
+          loop do
+            info = binary_operator
+            break unless info
+            prec, right_assoc, count = info
+            break if prec < min_prec
+            @pos += count
+            next_min = right_assoc ? prec : prec + 1
+            return false unless parse_expr(next_min)
+          end
+          true
+        end
+
+        private def binary_operator : {Int32, Bool, Int32}?
+          tok = current
+          return nil unless tok
+          text = tok.text
+          if text == "is" && name_at?(@pos + 1, "not")
+            return {4, false, 2}
+          end
+          if text == "not"
+            return {4, false, 2} if name_at?(@pos + 1, "in")
+            return nil
+          end
+          BINARY_OPERATORS[text]?
+        end
+
+        private def parse_unary : Bool
+          if name?("not")
+            @pos += 1
+            return parse_expr(3)
+          end
+          if name?("await")
+            @pos += 1
+            return parse_expr(11)
+          end
+          if op?("+") || op?("-") || op?("~")
+            @pos += 1
+            return parse_expr(11)
+          end
+          parse_postfix_atom
+        end
+
+        private def parse_postfix_atom : Bool
+          return false unless parse_atom
+          loop do
+            if op?(".")
+              @pos += 1
+              return false unless plain_name_at?
+              @pos += 1
+            elsif op?("(")
+              return false unless parse_arguments(true)
+            elsif op?("[")
+              return false unless parse_subscript
+            else
+              break
+            end
+          end
+          true
+        end
+
+        private def parse_atom : Bool
+          tok = current
+          return false unless tok
+          case tok.kind
+          when PyTokenKind::Name
+            return false if NON_ATOM_KEYWORDS.includes?(tok.text)
+            @pos += 1
+            true
+          when PyTokenKind::Number
+            @pos += 1
+            true
+          when PyTokenKind::String
+            @pos += 1
+            skip_adjacent_strings
+            true
+          when PyTokenKind::Op
+            case tok.text
+            when "("   then parse_arguments(false)
+            when "["   then parse_list_display
+            when "{"   then parse_brace_display
+            when "..." then @pos += 1; true
+            else            false
+            end
+          else
+            false
+          end
+        end
+
+        private def skip_adjacent_strings : Nil
+          loop do
+            nxt = current
+            break unless nxt && nxt.kind == PyTokenKind::String
+            @pos += 1
+          end
+        end
+
+        private def parse_arguments(allow_kwargs : Bool) : Bool
+          @pos += 1
+          if op?(")")
+            @pos += 1
+            return true
+          end
+          loop do
+            return false unless parse_argument(allow_kwargs)
+            if name?("for")
+              return false unless parse_comprehension
+              return false unless op?(")")
+              @pos += 1
+              return true
+            end
+            if op?(",")
+              @pos += 1
+              if op?(")")
+                @pos += 1
+                return true
+              end
+              next
+            end
+            return false unless op?(")")
+            @pos += 1
+            return true
+          end
+        end
+
+        private def parse_argument(allow_kwargs : Bool) : Bool
+          if op?("*") || op?("**")
+            @pos += 1
+            return parse_test
+          end
+          if allow_kwargs && plain_name_at? && op_at?(@pos + 1, "=")
+            @pos += 2
+            return parse_test
+          end
+          parse_test
+        end
+
+        private def parse_list_display : Bool
+          @pos += 1
+          if op?("]")
+            @pos += 1
+            return true
+          end
+          loop do
+            return false unless parse_starred_test
+            if name?("for")
+              return false unless parse_comprehension
+              return false unless op?("]")
+              @pos += 1
+              return true
+            end
+            if op?(",")
+              @pos += 1
+              if op?("]")
+                @pos += 1
+                return true
+              end
+              next
+            end
+            return false unless op?("]")
+            @pos += 1
+            return true
+          end
+        end
+
+        private def parse_starred_test : Bool
+          if op?("*")
+            @pos += 1
+          end
+          parse_test
+        end
+
+        private def parse_brace_display : Bool
+          @pos += 1
+          if op?("}")
+            @pos += 1
+            return true
+          end
+          loop do
+            return false unless parse_brace_item
+            return finish_comprehension_or_close("}") if name?("for")
+            if op?(",")
+              @pos += 1
+              if op?("}")
+                @pos += 1
+                return true
+              end
+              next
+            end
+            return close_if("}")
+          end
+        end
+
+        private def parse_brace_item : Bool
+          if op?("**")
+            @pos += 1
+            return parse_test
+          end
+          starred = op?("*")
+          @pos += 1 if starred
+          return false unless parse_test
+          if !starred && op?(":")
+            @pos += 1
+            return parse_test
+          end
+          true
+        end
+
+        private def finish_comprehension_or_close(closer : String) : Bool
+          return false unless parse_comprehension
+          close_if(closer)
+        end
+
+        private def close_if(text : String) : Bool
+          return false unless op?(text)
+          @pos += 1
+          true
+        end
+
+        private def parse_comprehension : Bool
+          saw_for = false
+          loop do
+            if name?("for")
+              saw_for = true
+              @pos += 1
+              return false unless parse_for_target
+              return false unless name?("in")
+              @pos += 1
+              return false unless parse_expr(0)
+            elsif name?("if")
+              return false unless saw_for
+              @pos += 1
+              return false unless parse_expr(0)
+            else
+              break
+            end
+          end
+          saw_for
+        end
+
+        private def parse_for_target : Bool
+          return false unless parse_target_item
+          while op?(",")
+            @pos += 1
+            return true if name?("in")
+            return false unless parse_target_item
+          end
+          true
+        end
+
+        private def parse_target_item : Bool
+          @pos += 1 if op?("*")
+          return parse_bracket_target if op?("(") || op?("[")
+          return false unless plain_name_at?
+          @pos += 1
+          parse_target_postfix
+        end
+
+        private def parse_bracket_target : Bool
+          opener = op?("(") ? "(" : "["
+          closer = opener == "(" ? ")" : "]"
+          @pos += 1
+          if op?(closer)
+            @pos += 1
+            return true
+          end
+          return false unless parse_for_target
+          close_if(closer)
+        end
+
+        private def parse_target_postfix : Bool
+          loop do
+            if op?(".")
+              @pos += 1
+              return false unless plain_name_at?
+              @pos += 1
+            elsif op?("[")
+              return false unless parse_subscript
+            else
+              return true
+            end
+          end
+        end
+
+        private def parse_subscript : Bool
+          @pos += 1
+          return false if op?("]")
+          loop do
+            return false unless parse_subscript_item
+            if op?(",")
+              @pos += 1
+              if op?("]")
+                @pos += 1
+                return true
+              end
+              next
+            end
+            return close_if("]")
+          end
+        end
+
+        private def parse_subscript_item : Bool
+          if op?(":")
+            @pos += 1
+            return parse_subscript_slice_tail
+          end
+          @pos += 1 if op?("*")
+          return false unless parse_test
+          return true unless op?(":")
+          @pos += 1
+          parse_subscript_slice_tail
+        end
+
+        private def parse_subscript_slice_tail : Bool
+          unless op?(":") || op?(",") || op?("]")
+            return false unless parse_test
+          end
+          if op?(":")
+            @pos += 1
+            unless op?(",") || op?("]")
+              return false unless parse_test
+            end
+          end
+          true
         end
       end
     end
