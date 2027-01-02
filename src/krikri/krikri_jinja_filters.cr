@@ -1,6 +1,7 @@
 require "json"
 require "c/sys/stat"
 require "krikri-jinja/krikri_jinja"
+require "./jinja_parser_test_call_args"
 require "./attribute_miss_wording"
 require "./filter_signatures"
 require "./python_repr"

@@ -56,6 +56,21 @@ describe Krikri::KrikriJinjaFilters do
     end
   end
 
+  it "rejects a positional argument after a keyword argument in a test call" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid syntax for function call expression") do
+      render("{{ 1 is eq(a=1, 2) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid syntax for function call expression") do
+      render("{{ 1 is equalto(a=1, 2) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "invalid syntax for function call expression") do
+      render("{{ [1] is issubset(a=[1], 2) }}")
+    end
+  end
+
   it "registers pytruthy with Python truthiness" do
     render("{{ value | pytruthy }}", {"value" => JSON::Any.new("")}).must_equal("False")
     render("{{ value | pytruthy }}", {"value" => JSON.parse("[]")}).must_equal("False")
