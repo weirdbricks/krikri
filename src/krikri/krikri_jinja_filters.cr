@@ -1632,33 +1632,39 @@ module Krikri
       end
     end
 
-    # Real calls dict_to_list_of_dict_key_value_elements(mydict,
-    # key_name='key', value_name='value'), so CPython's argument binding
-    # runs before the body. It walks keyword arguments in call order and
-    # reports the first unknown or colliding name before checking whether
-    # the positional count overflowed (live-verified against 2.21.6).
-    private def self.validate_dict2items_arguments(args : Array(JSON::Any), kwargs : Hash(String, JSON::Any)) : Nil
+    # Real calls dict_to_list_of_dict_key_value_elements(mydict, key_name='key',
+    # value_name='value') for dict2items and
+    # list_of_dict_key_value_elements_to_dict(mylist, key_name='key',
+    # value_name='value') for items2dict, so CPython's argument binding runs
+    # before the body. It walks keyword arguments in call order and reports
+    # the first unknown or colliding name before checking whether the
+    # positional count overflowed (live-verified against 2.21.6).
+    private def self.validate_key_value_arguments(filter_name : String, python_func : String,
+                                                  first_param : String,
+                                                  args : Array(JSON::Any), kwargs : Hash(String, JSON::Any)) : Nil
       positional_count = args.size + 1
       kwargs.each_key do |name|
         index = case name
-                when "mydict"     then 0
+                when first_param  then 0
                 when "key_name"   then 1
                 when "value_name" then 2
                 end
-        raise_dict2items_binding_error("got an unexpected keyword argument '#{name}'") unless index
+        raise_key_value_binding_error(filter_name, python_func,
+          "got an unexpected keyword argument '#{name}'") unless index
         if index < positional_count
-          raise_dict2items_binding_error("got multiple values for argument '#{name}'")
+          raise_key_value_binding_error(filter_name, python_func,
+            "got multiple values for argument '#{name}'")
         end
       end
       return unless positional_count > 3
-      raise_dict2items_binding_error(
+      raise_key_value_binding_error(filter_name, python_func,
         "takes from 1 to 3 positional arguments but #{positional_count} were given")
     end
 
-    private def self.raise_dict2items_binding_error(detail : String) : NoReturn
+    private def self.raise_key_value_binding_error(filter_name : String, python_func : String,
+                                                   detail : String) : NoReturn
       raise KrikriJinja::TemplateError.new(
-        PluginFailure.message("filter", "ansible.builtin.dict2items",
-          "dict_to_list_of_dict_key_value_elements() #{detail}"), 0)
+        PluginFailure.message("filter", filter_name, "#{python_func}() #{detail}"), 0)
     end
 
     # dict2items' key_name/value_name become dict keys in real; Python's
@@ -5279,7 +5285,8 @@ module Krikri
       # dict2items/items2dict are implemented here rather than delegated, so
       # they do not route back through the engine that called them.
       KrikriJinjaFilters.register_json_filter("dict2items") do |value, args, kwargs|
-        validate_dict2items_arguments(args, kwargs)
+        validate_key_value_arguments("ansible.builtin.dict2items",
+          "dict_to_list_of_dict_key_value_elements", "mydict", args, kwargs)
         hash = value.as_h?
         unless hash
           raise KrikriJinja::TemplateError.new(
@@ -5312,6 +5319,8 @@ module Krikri
       # `[{'k': 1, 'v': 'x'}] | items2dict(key_name='k', value_name='v')`
       # is `{1: 'x'}`).
       KrikriJinjaFilters.register_json_filter("items2dict") do |value, args, kwargs|
+        validate_key_value_arguments("ansible.builtin.items2dict",
+          "list_of_dict_key_value_elements_to_dict", "mylist", args, kwargs)
         key_name = (args[0]? || kwargs["key_name"]?).try(&.as_s?) || "key"
         value_name = (args[1]? || kwargs["value_name"]?).try(&.as_s?) || "value"
         unless items = value.as_a?
