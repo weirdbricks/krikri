@@ -199,6 +199,26 @@ describe "BasePlugin#atomic_move" do
     end
   end
 
+  it "fails the first rename with basic.py's Could not replace crash" do
+    with_temp_dir do |dir|
+      src = File.join(dir, "src.conf")
+      dest = File.join(dir, "missing", "dest.conf")
+      File.write(src, "payload\n")
+
+      error : Exception? = nil
+      begin
+        probe.move(src, dest)
+      rescue ex
+        error = ex
+      end
+      crash = error.as?(Krikri::AtomicMoveCrash) || raise "expected AtomicMoveCrash"
+      crash.message.must_equal("Could not replace '#{dest}' with '#{src}'.")
+      crash.detail.must_equal(
+        "Could not replace '#{dest}' with '#{src}': [Errno 2] No such file or directory: b'#{src}' -> b'#{dest}'")
+      File.exists?(src).must_equal(true)
+    end
+  end
+
   it "preserves an existing dest's full st_mode - setuid included - for the moved file" do
     # issue #3792: the dest's mode went through File::Info#permissions,
     # which carries only the 0o777 bits, so a 4755 dest came back 0755.

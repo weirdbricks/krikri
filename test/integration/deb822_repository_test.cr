@@ -477,6 +477,27 @@ describe "deb822_repository plugin" do
       end
     end
 
+    it "crashes with basic.py's Could not replace wording when the target parent dir is missing" do
+      require_python3_debian
+      sources, keyrings = scratch_tree
+      target = File.join(sources, "scratch-missing/repo.sources")
+
+      result = run_with_tree({
+        "name"       => "scratch-missing/repo",
+        "types"      => "deb",
+        "uris"       => "http://example.org/debian",
+        "suites"     => "stable",
+        "components" => "main",
+      }, sources, keyrings)
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      msg = result["msg"].as_s
+      msg.starts_with?("Task failed: Module failed: Could not replace '#{target}' with '").must_equal(true)
+      msg.must_include("[Errno 2] No such file or directory: b'")
+      msg.ends_with?("' -> b'#{target}'").must_equal(true)
+    end
+
     it "reports a failed signed_by URL download as real's uncaught module crash" do
       require_python3_debian
       sources, keyrings = scratch_tree

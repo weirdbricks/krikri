@@ -8,6 +8,7 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/http_download"
 require "../src/krikri/plugin_helpers/deb822_repository_content"
 require "../src/krikri/plugin_helpers/python_lib_gate"
+require "../src/krikri/plugin_helpers/fetch_tempfile"
 
 module Krikri
   # Deb822_repository plugin - adds/removes a DEB822-format (`.sources`)
@@ -490,13 +491,22 @@ module Krikri
       File.join(dir, "deb822-signed-by-#{Process.pid}-#{Random::Secure.hex(6)}.tmp")
     end
 
-    # The module stages the rendered .sources file with
-    # tempfile.mkstemp(dir=module.tmpdir) before module.atomic_move puts it
-    # next to the destination (issue #3963).
-    private def sources_temp_path : String
-      dir = module_remote_tmp || Dir.tempdir
-      Dir.mkdir_p(dir)
-      File.join(dir, "tmp#{Random::Secure.hex(4)}")
+    # tempfile.mkstemp(dir=module.tmpdir): the executor's per-task
+    # ansible-tmp dir with Python's default "tmp" prefix and 8 random
+    # chars. The staged file carries 0666 & ~umask so a not-yet-existing
+    # dest lands with the mode real's atomic_move creating branch gives it.
+    private def stage_repo_content(content : String) : String
+      dir = PluginHelpers::FetchTempfile.module_tmpdir
+      stage = PluginHelpers::FetchTempfile.create("tmp", "", dir)
+      begin
+        File.write(stage, content, perm: 0o600)
+        File.chmod(stage, 0o666 & ~creation_umask)
+      rescue ex
+        File.delete(stage) if File.exists?(stage)
+        PluginHelpers::FetchTempfile.cleanup_module_tmpdir(dir)
+        raise ex
+      end
+      stage
     end
 
     # basic.py's atomic_move crashes the module on an uncaught exception;
@@ -505,6 +515,8 @@ module Krikri
     private def atomic_move_failure(src : String, dest : String) : PluginResult?
       atomic_move(src, dest)
       nil
+    rescue ex : AtomicMoveCrash
+      PluginResult.module_crash(ex.detail)
     rescue ex : AtomicMoveError
       PluginResult.module_crash(ex.crash_detail)
     end
@@ -579,14 +591,14 @@ module Krikri
         # File.write default is 0644), which is what a task whose mode:
         # never lands - an invalid one, or an explicit null - leaves
         # behind and reports in its result's stat block.
-        tmp = sources_temp_path
+        stage = stage_repo_content(new_content)
         begin
-          File.write(tmp, new_content, perm: 0o666)
-          if failure = atomic_move_failure(tmp, target)
+          if failure = atomic_move_failure(stage, target)
             return failure
           end
         ensure
-          File.delete(tmp) if File.exists?(tmp)
+          File.delete(stage) if File.exists?(stage)
+          PluginHelpers::FetchTempfile.cleanup_module_tmpdir(File.dirname(stage))
         end
       end
 

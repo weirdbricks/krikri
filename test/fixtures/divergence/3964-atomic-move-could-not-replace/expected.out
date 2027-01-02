@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [write a repository entry with a missing parent dir] **********************
+[ERROR]: Task failed: Module failed: Could not replace '/etc/apt/sources.list.d/krikri-triage-3870-nonexistent/repo.sources' with '<ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/tmp<RND>': [Errno 2] No such file or directory: b'<ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/tmp<RND>' -> b'/etc/apt/sources.list.d/krikri-triage-3870-nonexistent/repo.sources'
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: write a repository entry with a missing parent dir
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: Could not replace '/etc/apt/sources.list.d/krikri-triage-3870-nonexistent/repo.sources' with '<ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/tmp<RND>': [Errno 2] No such file or directory: b'<ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/tmp<RND>' -> b'/etc/apt/sources.list.d/krikri-triage-3870-nonexistent/repo.sources'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
