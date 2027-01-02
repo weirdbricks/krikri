@@ -224,6 +224,19 @@ describe "template plugin param coverage" do
       delete_files(src, dest, playbook)
     end
 
+    it "normalizes literal newlines past a balanced nested dict tag (issue #3988)" do
+      src = tmp_path("nl_nested_dict.j2")
+      dest = tmp_path("nl_nested_dict.out")
+      File.write(src, "{{ {'a': {'b': 1}} ~ \"x\ny\" }}\n")
+
+      playbook = render_playbook(src, dest, "newline_sequence: \"\\r\\n\"")
+      run_playbook(playbook)
+
+      File.read(dest).must_equal("{'a': {'b': 1}}x\r\ny\r\n")
+    ensure
+      delete_files(src, dest, playbook)
+    end
+
     it "normalizes raw newlines inside string literals but keeps escaped ones (issue #3914)" do
       raw_src = tmp_path("nl_raw_lit.j2")
       raw_dest = tmp_path("nl_raw_lit.out")
