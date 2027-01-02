@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: write a repository entry with a missing parent dir
+      deb822_repository:
+        name: krikri-triage-3870-nonexistent/repo
+        types: deb
+        uris: http://example.invalid/debian
+        suites: stable
+        components: main

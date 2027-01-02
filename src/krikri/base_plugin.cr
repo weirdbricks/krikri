@@ -476,6 +476,18 @@ module Krikri
     end
   end
 
+  # atomic_move's first rename refused with an errno basic.py does not work
+  # around: real raises `Exception(f'Could not replace {dest!r} with
+  # {src!r}.')` from the OSError, so the module dies with the outer message's
+  # trailing period stripped and the OSError joined after ": ".
+  class AtomicMoveCrash < Exception
+    getter detail : String
+
+    def initialize(outer : String, @detail : String)
+      super(outer)
+    end
+  end
+
   # A digest name basic.py's digest_from_file has no entry for
   # (AVAILABLE_HASH_ALGORITHMS[algorithm] KeyError -> fail_json with
   # "Could not hash file '<path>' with algorithm '<name>'. Available
@@ -1459,6 +1471,9 @@ module Krikri
       # even when the result JSON is consumed silently.
       STDERR.puts ex.message.to_s
       rescued_failure_json(ex.message || "Failed to spawn process", remote_tmp_warning)
+    rescue ex : AtomicMoveCrash
+      result = PluginResult.module_crash(ex.detail)
+      finalize_result(attach_remote_tmp_warning(result, remote_tmp_warning)).to_json
     rescue ex : Exception
       # The engine-internal crash shape ("Plugin execution failed: ")
       # deliberately does NOT carry the init warning: real's module crash
@@ -1837,7 +1852,7 @@ module Krikri
     # and this repo's own spec helpers use; the window where a
     # concurrent creator would inherit the temporary mask is two
     # adjacent syscalls, and plugin module code is single-threaded.
-    private def creation_umask : Int32
+    protected def creation_umask : Int32
       umask = LibC.umask(0o077)
       LibC.umask(umask)
       umask.to_i32
@@ -1923,7 +1938,12 @@ module Krikri
         return
       rescue ex : File::Error
         errno = ex.os_error.try(&.value)
-        raise ex unless errno && ATOMIC_MOVE_FALLBACK_ERRNOS.includes?(errno)
+        raise ex unless errno
+        unless ATOMIC_MOVE_FALLBACK_ERRNOS.includes?(errno)
+          outer = "Could not replace #{PythonRepr.string(dest)} with #{PythonRepr.string(src)}."
+          raise AtomicMoveCrash.new(outer,
+            "#{outer.rstrip(". ")}: #{atomic_move_rename_error_text(ex, src, dest)}")
+        end
       end
 
       stage_file = create_atomic_move_stage(dest)

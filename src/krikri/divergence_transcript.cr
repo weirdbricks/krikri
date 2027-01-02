@@ -183,6 +183,14 @@ module Krikri
     # around it still compare.
     ATOMIC_MOVE_STAGE_RAND = /(\.ansible_tmp)[a-z0-9_]{8}/
 
+    # tempfile.mkstemp(dir=module.tmpdir)'s default "tmp" + 8 random chars
+    # (issue #3964): an atomic_move crash names the staged source, so the
+    # per-run basename inside the already-masked ansible-tmp dir moves
+    # between runs of either engine. The "tmp" prefix and the surrounding
+    # paths/messages still compare.
+    MODULE_TMPFILE     = /(\/\.ansible\/tmp\/ansible-tmp-[\d.]+-\d+-\d+\/)tmp[a-z0-9_]{8}(?![a-z0-9_])/
+    MODULE_TMPFILE_RND = "\\1tmp<RND>"
+
     # Ansible's per-module ansiballz payload directory (issue #3120): the
     # wrapper stages the module payload in
     # `tempfile.mkdtemp(prefix='ansible_<module>_payload_')` under the
@@ -458,6 +466,7 @@ module Krikri
       text = text.gsub(ATOMIC_MOVE_STAGE_RAND) do |_match, captures|
         "#{captures[1]}<RND>"
       end
+      text = text.gsub(MODULE_TMPFILE, MODULE_TMPFILE_RND)
       text = text.gsub(STAGED_ANSIBLE_TMP, STAGED_ANSIBLE_RND)
       text = text.gsub(STAGED_ANSIBLE_TMP_NAME, STAGED_ANSIBLE_TMP_NAME_RND)
       text = text.gsub(ANSIBLE_PAYLOAD_DIR, ANSIBLE_PAYLOAD_RND)

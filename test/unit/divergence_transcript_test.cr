@@ -37,6 +37,24 @@ describe "divergence transcript" do
                   "and /tmp/case-lookalike/playbook.yml\n")
   end
 
+  it "masks the random mkstemp basename inside a module tmpdir (issue #3964)" do
+    # atomic_move's "Could not replace ..." crash names the staged source;
+    # tempfile.mkstemp(prefix="tmp") draws its 8-char suffix per run, so only
+    # the suffix collapses while the tmpdir shape and message compare.
+    text = "Could not replace '/etc/apt/x/repo.sources' with " \
+           "'/home/u/.ansible/tmp/ansible-tmp-1798863867.2730405-3579919-144876585480326/tmpygfdnbhn': " \
+           "[Errno 2] No such file or directory: " \
+           "b'/home/u/.ansible/tmp/ansible-tmp-1798863867.2730405-3579919-144876585480326/tmpygfdnbhn' -> " \
+           "b'/etc/apt/x/repo.sources'\n"
+    normalized = Krikri::DivergenceTranscript.normalize(text, "")
+    normalized.must_include(
+      "<ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/tmp<RND>")
+    normalized.must_include("[Errno 2] No such file or directory: b'<ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/tmp<RND>'")
+    # A different staged basename must still differ outside that one slot.
+    Krikri::DivergenceTranscript.normalize(text.sub("/etc/apt/x", "/etc/apt/y"), "")
+      .wont_equal(normalized)
+  end
+
   it "returns the text unchanged for an empty work directory" do
     text = "PLAY RECAP\nlocalhost : ok=1\n"
     Krikri::DivergenceTranscript.normalize(text, "").must_equal(text)
